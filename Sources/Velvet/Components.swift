@@ -1,5 +1,6 @@
 import SwiftUI
 import SwiftDraw
+import UIKit
 
 extension Color {
     static let velvetRed = Color(red: 229 / 255, green: 9 / 255, blue: 20 / 255)
@@ -300,6 +301,83 @@ struct SectionHeader: View {
     }
 }
 
+// MARK: - Hold menu
+
+/// Long-press menu for a title: My List, trailer and share, over a preview card with the
+/// backdrop, metadata and synopsis.
+struct MediaContextMenu: ViewModifier {
+    @Environment(MyList.self) private var myList
+    @Environment(\.openURL) private var openURL
+    let item: MediaItem
+
+    func body(content: Content) -> some View {
+        content.contextMenu {
+            let inList = myList.contains(item)
+            Button {
+                withAnimation { myList.toggle(item) }
+            } label: {
+                Label(inList ? "Remove from My List" : "Add to My List", systemImage: inList ? "minus.circle" : "plus")
+            }
+
+            Button("Play Trailer", systemImage: "play.rectangle", action: playTrailer)
+
+            ShareLink(item: item.shareURL) {
+                Label("Share", systemImage: "square.and.arrow.up")
+            }
+        } preview: {
+            MediaPreview(item: item)
+        }
+    }
+
+    /// Details are fetched on demand to find the trailer; buzzes if there isn't one.
+    private func playTrailer() {
+        Task {
+            if let url = try? await TMDB.details(item).trailerURL {
+                openURL(url)
+            } else {
+                UINotificationFeedbackGenerator().notificationOccurred(.error)
+            }
+        }
+    }
+}
+
+extension View {
+    func mediaContextMenu(_ item: MediaItem) -> some View { modifier(MediaContextMenu(item: item)) }
+}
+
+/// The card shown above the hold menu.
+private struct MediaPreview: View {
+    let item: MediaItem
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 0) {
+            Color.clear
+                .aspectRatio(16 / 9, contentMode: .fit)
+                .overlay { RemoteImage(url: TMDB.image(item.backdropPath, size: "w780"), fallbackText: item.title) }
+                .clipped()
+
+            VStack(alignment: .leading, spacing: 6) {
+                Text(item.title)
+                    .font(.headline)
+                    .foregroundStyle(.white)
+                    .lineLimit(2)
+                MetadataLine(parts: [item.year, item.mediaType.label].compactMap { $0 } + item.genreNames.prefix(1), rating: item.rating)
+                    .font(.caption)
+                if !item.overview.isEmpty {
+                    Text(item.overview)
+                        .font(.footnote)
+                        .foregroundStyle(.white.opacity(0.75))
+                        .lineLimit(4)
+                }
+            }
+            .padding(14)
+        }
+        .frame(width: 320)
+        .background(Color.velvetCard)
+        .environment(\.colorScheme, .dark)
+    }
+}
+
 /// Titled horizontal row of posters; each opens the details page.
 struct MediaRow: View {
     let title: String
@@ -320,6 +398,7 @@ struct MediaRow: View {
                             }
                         }
                         .buttonStyle(.plain)
+                        .mediaContextMenu(item)
                     }
                 }
                 .padding(.horizontal)

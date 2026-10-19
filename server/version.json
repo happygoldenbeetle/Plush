@@ -1,6 +1,6 @@
 {
-  "build": 36,
-  "version": "1.0.36",
-  "notes": "Subtler skeleton shimmer",
+  "build": 37,
+  "version": "1.0.37",
+  "notes": "Hold a Home poster for My List, trailer and share, with a preview",
   "ipa": "com.spotify.client.ipa"
 }

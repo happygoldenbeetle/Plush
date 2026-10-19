@@ -28,6 +28,8 @@ struct MediaItem: Codable, Hashable, Identifiable, Sendable {
     var posterURL: URL? { TMDB.image(posterPath, size: "w342") }
     var backdropURL: URL? { TMDB.image(backdropPath, size: "w1280") }
     var genreNames: [String] { genreIDs.compactMap { Genres.names[$0] } }
+    /// Public TMDB page, used for sharing.
+    var shareURL: URL { URL(string: "https://www.themoviedb.org/\(mediaType.rawValue)/\(tmdbID)")! }
 }
 
 struct CastMember: Hashable, Identifiable, Sendable {

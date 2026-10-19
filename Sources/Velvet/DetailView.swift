@@ -46,7 +46,7 @@ struct DetailView: View {
         .navigationBarTitleDisplayMode(.inline)
         .toolbar {
             ToolbarItem(placement: .topBarTrailing) {
-                ShareLink(item: URL(string: "https://www.themoviedb.org/\(item.mediaType.rawValue)/\(item.tmdbID)")!)
+                ShareLink(item: item.shareURL)
                     .labelStyle(.iconOnly)
                     .tint(.white)
             }
