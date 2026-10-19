@@ -1,6 +1,6 @@
 {
-  "build": 64,
-  "version": "1.0.64",
-  "notes": "Switching category no longer whizzes the hero back to the first title; the new one fades in on its first page.",
+  "build": 65,
+  "version": "1.0.65",
+  "notes": "New Home tab icon.",
   "ipa": "com.spotify.client.ipa"
 }

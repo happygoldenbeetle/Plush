@@ -1,4 +1,5 @@
 import SwiftUI
+import SwiftDraw
 
 @main
 struct VelvetApp: App {
@@ -67,7 +68,7 @@ struct RootView: View {
 
     var body: some View {
         TabView(selection: tabSelection) {
-            Tab(value: .home) { HomeView(showSettings: $showSettings, reselected: homeReselected) } label: { tabLabel("Home", systemImage: "house.fill") }
+            Tab(value: .home) { HomeView(showSettings: $showSettings, reselected: homeReselected) } label: { tabLabel("Home", image: Image(uiImage: TabIcon.home)) }
             Tab(value: .newHot) { NewHotView() } label: { tabLabel("New & Hot", systemImage: "flame.fill") }
             Tab(value: .myList) { MyListView() } label: { tabLabel("My List", systemImage: "bookmark.fill") }
             // A regular tab (not role: .search) so the search field sits at the top of the page.
@@ -116,13 +117,31 @@ struct RootView: View {
     }
 
     /// Icon with its title underneath, or just the icon when labels are turned off in Settings.
-    @ViewBuilder
     private func tabLabel(_ title: String, systemImage: String) -> some View {
+        tabLabel(title, image: Image(systemName: systemImage))
+    }
+
+    @ViewBuilder
+    private func tabLabel(_ title: String, image: Image) -> some View {
         if showTabLabels {
-            Label(title, systemImage: systemImage)
+            Label { Text(title) } icon: { image }
         } else {
-            Image(systemName: systemImage)
+            image
                 .accessibilityLabel(title)
         }
+    }
+}
+
+/// Tab icons that aren't SF Symbols, drawn from SVG once and tinted by the tab bar like a symbol.
+enum TabIcon {
+    /// Phosphor's filled house (MIT licence), which the user preferred over SF's `house.fill`.
+    static let home = make(#"<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 256 256"><path fill="black" d="M224,120v96a8,8,0,0,1-8,8H160a8,8,0,0,1-8-8V164a4,4,0,0,0-4-4H108a4,4,0,0,0-4,4v52a8,8,0,0,1-8,8H40a8,8,0,0,1-8-8V120a16,16,0,0,1,4.69-11.31l80-80a16,16,0,0,1,22.62,0l80,80A16,16,0,0,1,224,120Z"/></svg>"#)
+
+    /// 32 pt canvas; the glyph fills about 24 pt of it, matching the SF Symbols beside it.
+    private static func make(_ svg: String) -> UIImage {
+        guard let image = SVG(data: Data(svg.utf8))?.rasterize(size: CGSize(width: 32, height: 32)) else {
+            return UIImage(systemName: "house.fill") ?? UIImage()
+        }
+        return image.withRenderingMode(.alwaysTemplate)
     }
 }
