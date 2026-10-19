@@ -70,7 +70,7 @@ struct RootView: View {
         TabView(selection: tabSelection) {
             Tab(value: .home) { HomeView(showSettings: $showSettings, reselected: homeReselected) } label: { tabLabel("Home", image: Image(uiImage: TabIcon.home)) }
             Tab(value: .newHot) { NewHotView() } label: { tabLabel("New & Hot", systemImage: "flame.fill") }
-            Tab(value: .myList) { MyListView() } label: { tabLabel("My List", systemImage: "bookmark.fill") }
+            Tab(value: .myList) { MyListView() } label: { tabLabel("My List", image: Image(uiImage: TabIcon.myList)) }
             // A regular tab (not role: .search) so the search field sits at the top of the page.
             Tab(value: .search) { SearchView(reselected: searchReselected) } label: { tabLabel("Search", systemImage: "magnifyingglass") }
         }
@@ -132,15 +132,19 @@ struct RootView: View {
     }
 }
 
-/// Tab icons that aren't SF Symbols, drawn from SVG once and tinted by the tab bar like a symbol.
+/// Tab icons from Phosphor instead of SF Symbols (closer to Apple Music's), drawn from SVG once
+/// and tinted by the tab bar like a symbol.
 enum TabIcon {
     /// Phosphor's filled house (MIT licence), which the user preferred over SF's `house.fill`.
     static let home = make(#"<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 256 256"><path fill="black" d="M224,120v96a8,8,0,0,1-8,8H160a8,8,0,0,1-8-8V164a4,4,0,0,0-4-4H108a4,4,0,0,0-4,4v52a8,8,0,0,1-8,8H40a8,8,0,0,1-8-8V120a16,16,0,0,1,4.69-11.31l80-80a16,16,0,0,1,22.62,0l80,80A16,16,0,0,1,224,120Z"/></svg>"#)
 
+    /// Phosphor's filled bookmark-simple (MIT licence).
+    static let myList = make(#"<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 256 256"><path fill="black" d="M184,32H72A16,16,0,0,0,56,48V224a8,8,0,0,0,12.24,6.78L128,193.43l59.77,37.35A8,8,0,0,0,200,224V48A16,16,0,0,0,184,32Z"/></svg>"#)
+
     /// 32 pt canvas; the glyph fills about 24 pt of it, matching the SF Symbols beside it.
     private static func make(_ svg: String) -> UIImage {
         guard let image = SVG(data: Data(svg.utf8))?.rasterize(size: CGSize(width: 32, height: 32)) else {
-            return UIImage(systemName: "house.fill") ?? UIImage()
+            return UIImage()
         }
         return image.withRenderingMode(.alwaysTemplate)
     }

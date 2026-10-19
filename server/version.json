@@ -1,6 +1,6 @@
 {
-  "build": 65,
-  "version": "1.0.65",
-  "notes": "New Home tab icon.",
+  "build": 66,
+  "version": "1.0.66",
+  "notes": "New My List tab icon.",
   "ipa": "com.spotify.client.ipa"
 }
