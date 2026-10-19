@@ -303,7 +303,7 @@ private struct PageDots: View {
 
 /// One title's backdrop, the way Apple Music's artist pages do it: the artwork goes soft towards
 /// the bottom (a heavily blurred copy shows through as the sharp one fades), settles into a flat
-/// colour taken from its bottom edge, and that colour fades to black over `tail` below the hero.
+/// colour taken from its lower part, and that colour fades to black over `tail` below the hero.
 private struct HeroBackdrop: View {
     let hero: BrowseFeed.Hero
     let artwork: UIImage
@@ -316,10 +316,10 @@ private struct HeroBackdrop: View {
                 tint
                 if let blurred = hero.blurred {
                     fill(blurred)
-                        .mask(fade(solidUntil: 0.6, goneBy: 0.92))
+                        .mask(fade(solidUntil: 0.8, goneBy: 0.98))
                 }
                 fill(artwork)
-                    .mask(fade(solidUntil: 0.42, goneBy: 0.72))
+                    .mask(fade(solidUntil: 0.64, goneBy: 0.86))
             }
             LinearGradient(
                 stops: [

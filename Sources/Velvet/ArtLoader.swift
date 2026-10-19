@@ -105,7 +105,7 @@ enum ImageCache {
 }
 
 /// What the hero's artwork melts into, Apple Music style: a heavily blurred copy of the image and
-/// the colour of its bottom edge.
+/// the colour of its lower part.
 struct BackdropParts {
     let blurred: UIImage?
     let tint: UIColor
@@ -129,9 +129,10 @@ struct BackdropParts {
         let blur = small.clampedToExtent().applyingGaussianBlur(sigma: 14).cropped(to: small.extent)
         let blurred = context.createCGImage(blur, from: small.extent).map { UIImage(cgImage: $0) }
 
-        // Average of the bottom 15% (Core Image's origin is the bottom-left corner).
-        let strip = CGRect(x: small.extent.minX, y: small.extent.minY,
-                           width: small.extent.width, height: small.extent.height * 0.15)
+        // Average of the band where the artwork melts away (55-80% down), not the very bottom: some
+        // posters end in a dark strip that turned teal art brown. Core Image's origin is bottom-left.
+        let strip = CGRect(x: small.extent.minX, y: small.extent.minY + small.extent.height * 0.2,
+                           width: small.extent.width, height: small.extent.height * 0.25)
         let average = small.applyingFilter("CIAreaAverage", parameters: [kCIInputExtentKey: CIVector(cgRect: strip)])
         var pixel = [UInt8](repeating: 0, count: 4)
         context.render(average, toBitmap: &pixel, rowBytes: 4, bounds: average.extent,
