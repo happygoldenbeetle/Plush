@@ -29,7 +29,7 @@ struct HomeView: View {
             GeometryReader { geo in
             ScrollView {
                 VStack(alignment: .leading, spacing: 28) {
-                    HeroSection(item: feed.hero, art: feed.heroArt, glow: feed.heroGlow, topInset: geo.safeAreaInsets.top, stretch: stretch, holdingButton: $holdingButton)
+                    HeroSection(item: feed.hero, art: feed.heroArt, glow: feed.heroGlow, loading: feed.hero == nil && feed.error == nil, topInset: geo.safeAreaInsets.top, stretch: stretch, holdingButton: $holdingButton)
 
                     if let error = feed.error, feed.rows.isEmpty {
                         ErrorState(message: error) { await feed.load() }
@@ -83,6 +83,8 @@ private struct HeroSection: View {
     let art: LoadedArt?
     /// Thumbnail glow shown while the full artwork loads.
     let glow: UIImage?
+    /// No hero yet but one is on its way: show the shimmering backdrop placeholder.
+    let loading: Bool
     let topInset: CGFloat
     let stretch: CGFloat
     @Binding var holdingButton: Bool
@@ -133,23 +135,20 @@ private struct HeroSection: View {
                     .scaledToFill()
                     .frame(maxWidth: .infinity, maxHeight: .infinity)
                     .clipped()
-                    .mask {
-                        LinearGradient(
-                            // Long eased fade at the bottom into the glow, then black.
-                            stops: [
-                                .init(color: .black, location: 0),
-                                .init(color: .black, location: 0.45),
-                                .init(color: .black.opacity(0.75), location: 0.65),
-                                .init(color: .black.opacity(0.35), location: 0.85),
-                                .init(color: .clear, location: 1),
-                            ],
-                            startPoint: .top, endPoint: .bottom
-                        )
-                    }
+                    .mask { backdropFade }
                     // Apple Music-style stretchy header: pinned to the top edge while pulling,
                     // growing taller so the fill-scaled artwork zooms into the gap.
                     .padding(.top, -stretch)
                     .id(item.id)
+                    .transition(.opacity)
+            } else if loading {
+                // While the artwork and logo download: a grey shimmering backdrop, with the title's
+                // glow fading in behind it once its thumbnail arrives (as before build 43).
+                Color.velvetCard
+                    .shimmer()
+                    .frame(maxWidth: .infinity, maxHeight: .infinity)
+                    .mask { backdropFade }
+                    .padding(.top, -stretch)
                     .transition(.opacity)
             }
         }
@@ -159,6 +158,20 @@ private struct HeroSection: View {
                 .transition(.opacity)
         }
         .animation(.easeInOut(duration: 0.35), value: item?.id)
+    }
+
+    /// Long eased fade at the bottom of the backdrop into the glow, then black.
+    private var backdropFade: some View {
+        LinearGradient(
+            stops: [
+                .init(color: .black, location: 0),
+                .init(color: .black, location: 0.45),
+                .init(color: .black.opacity(0.75), location: 0.65),
+                .init(color: .black.opacity(0.35), location: 0.85),
+                .init(color: .clear, location: 1),
+            ],
+            startPoint: .top, endPoint: .bottom
+        )
     }
 
     private func actions(for item: MediaItem) -> some View {

@@ -1,6 +1,6 @@
 {
-  "build": 50,
-  "version": "1.0.50",
-  "notes": "Hero loads alongside the rows; glow appears sooner",
+  "build": 51,
+  "version": "1.0.51",
+  "notes": "Hero shows the shimmering placeholder again while loading",
   "ipa": "com.spotify.client.ipa"
 }
