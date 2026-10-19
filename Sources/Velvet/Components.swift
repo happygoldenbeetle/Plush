@@ -101,7 +101,10 @@ struct SkeletonRows: View {
                         .padding(.horizontal)
                     HStack(spacing: 10) {
                         ForEach(0..<4, id: \.self) { _ in
-                            SkeletonBlock(width: 112, height: 168, radius: 8)
+                            Color.clear
+                                .containerRelativeFrame(.horizontal) { width, _ in MediaRow.cardWidth(rowWidth: width) }
+                                .aspectRatio(2 / 3, contentMode: .fit)
+                                .overlay { SkeletonBlock(radius: 8) }
                         }
                     }
                     .padding(.horizontal)
@@ -310,6 +313,7 @@ private struct IMDbLoader: ViewModifier {
 struct RankedCard: View {
     let item: MediaItem
     let rank: Int
+    var width: CGFloat = 104
 
     var body: some View {
         HStack(alignment: .bottom, spacing: -22) {
@@ -322,7 +326,7 @@ struct RankedCard: View {
                 .shadow(color: .white.opacity(0.9), radius: 0, x: -1.5, y: 1.5)
                 .frame(minWidth: 60)
                 .offset(y: 18)
-            PosterCard(item: item, width: 104)
+            PosterCard(item: item, width: width)
         }
         .padding(.trailing, 4)
     }
@@ -344,6 +348,15 @@ struct MediaRow: View {
     let title: String
     let items: [MediaItem]
     var ranked = false
+    @State private var rowWidth: CGFloat = 0
+
+    /// Same size as a poster in the three-across More Like This grid (16 pt margins, 8 pt gaps),
+    /// so a row shows three cards with the next one peeking in.
+    static func cardWidth(rowWidth: CGFloat) -> CGFloat {
+        max((rowWidth - 32 - 16) / 3, 100)
+    }
+
+    private var cardWidth: CGFloat { rowWidth > 0 ? Self.cardWidth(rowWidth: rowWidth) : 112 }
 
     var body: some View {
         VStack(alignment: .leading, spacing: 10) {
@@ -354,9 +367,9 @@ struct MediaRow: View {
                         // Tap or tap the hold-menu preview → details (via the screen's openTitle).
                         HoldMenuCard(item: item) {
                             if ranked {
-                                RankedCard(item: item, rank: index + 1)
+                                RankedCard(item: item, rank: index + 1, width: cardWidth)
                             } else {
-                                PosterCard(item: item)
+                                PosterCard(item: item, width: cardWidth)
                             }
                         }
                     }
@@ -367,6 +380,7 @@ struct MediaRow: View {
             // Let a held card grow past the row's edges while it lifts, instead of being cut off.
             .scrollClipDisabled()
         }
+        .onGeometryChange(for: CGFloat.self) { $0.size.width } action: { rowWidth = $0 }
     }
 }
 
