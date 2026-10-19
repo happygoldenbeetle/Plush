@@ -12,36 +12,50 @@ extension Color {
 
 /// A soft highlight sweeping diagonally (top-left → bottom-right) across the view, for skeleton
 /// placeholders. Static when Reduce Motion is on.
+///
+/// Driven by a clock rather than a repeating animation: a `repeatForever` started on appear also
+/// captured the view's first layout, so the highlight's size kept animating and it overflowed.
+/// The clock also keeps every placeholder on screen shining in sync.
 struct Shimmer: ViewModifier {
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
-    @State private var phase: CGFloat = -1
+
+    private static let sweep = 1.3   // seconds the highlight takes to cross
+    private static let period = 1.8  // sweep plus a short pause
 
     func body(content: Content) -> some View {
         content
             .overlay {
                 if !reduceMotion {
-                    // A view-sized diagonal gradient (bright band across its middle) slid along the
-                    // diagonal from fully above-left of the view to fully below-right of it.
-                    GeometryReader { geo in
-                        LinearGradient(
-                            stops: [
-                                .init(color: .clear, location: 0.3),
-                                .init(color: .white.opacity(0.08), location: 0.5),
-                                .init(color: .clear, location: 0.7),
-                            ],
-                            startPoint: .topLeading, endPoint: .bottomTrailing
-                        )
-                        .frame(width: geo.size.width, height: geo.size.height)
-                        .offset(x: phase * geo.size.width, y: phase * geo.size.height)
+                    TimelineView(.animation) { timeline in
+                        let phase = Self.phase(at: timeline.date)
+                        // A view-sized diagonal gradient (bright band across its middle) slid along the
+                        // diagonal from fully above-left of the view to fully below-right of it.
+                        GeometryReader { geo in
+                            LinearGradient(
+                                stops: [
+                                    .init(color: .clear, location: 0.3),
+                                    .init(color: .white.opacity(0.08), location: 0.5),
+                                    .init(color: .clear, location: 0.7),
+                                ],
+                                startPoint: .topLeading, endPoint: .bottomTrailing
+                            )
+                            .frame(width: geo.size.width, height: geo.size.height)
+                            .offset(x: phase * geo.size.width, y: phase * geo.size.height)
+                        }
                     }
+                    .clipped()
                     .mask(content)
                     .allowsHitTesting(false)
                 }
             }
-            .onAppear {
-                guard !reduceMotion else { return }
-                withAnimation(.easeInOut(duration: 1.3).repeatForever(autoreverses: false)) { phase = 1 }
-            }
+    }
+
+    /// −1 (off the top-left) → 1 (off the bottom-right), eased, then held off-view for the pause.
+    private static func phase(at date: Date) -> CGFloat {
+        let t = date.timeIntervalSinceReferenceDate.truncatingRemainder(dividingBy: period)
+        guard t < sweep else { return 1 }
+        let eased = (1 - cos(.pi * t / sweep)) / 2
+        return CGFloat(eased * 2 - 1)
     }
 }
 

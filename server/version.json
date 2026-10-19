@@ -1,6 +1,6 @@
 {
-  "build": 33,
-  "version": "1.0.33",
-  "notes": "Skeleton shimmer sweeps diagonally",
+  "build": 34,
+  "version": "1.0.34",
+  "notes": "Skeleton shimmer covers the whole placeholder and shines in sync",
   "ipa": "com.spotify.client.ipa"
 }
