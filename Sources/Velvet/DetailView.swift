@@ -406,22 +406,24 @@ private struct EpisodeRow: View {
     var body: some View {
         VStack(alignment: .leading, spacing: 8) {
             HStack(spacing: 12) {
-                RemoteImage(url: episode.stillURL, fallbackText: "E\(episode.episodeNumber)")
-                    .frame(width: 130, height: 73)
-                    .clipShape(.rect(cornerRadius: 6))
-                VStack(alignment: .leading, spacing: 4) {
-                    Text("\(episode.episodeNumber). \(episode.name)")
-                        .font(.subheadline.weight(.semibold))
-                        .foregroundStyle(.white)
-                        .lineLimit(2)
-                    HStack(spacing: 6) {
-                        if let runtimeText { Text(runtimeText) }
-                        if let airDateText { Text(airDateText) }
+                HStack(spacing: 12) {
+                    RemoteImage(url: episode.stillURL, fallbackText: "E\(episode.episodeNumber)")
+                        .frame(width: 130, height: 73)
+                        .clipShape(.rect(cornerRadius: 6))
+                    VStack(alignment: .leading, spacing: 4) {
+                        Text("\(episode.episodeNumber). \(episode.name)")
+                            .font(.subheadline.weight(.semibold))
+                            .foregroundStyle(.white)
+                            .lineLimit(2)
+                        HStack(spacing: 6) {
+                            if let runtimeText { Text(runtimeText) }
+                            if let airDateText { Text(airDateText) }
+                        }
+                        .font(.caption)
+                        .foregroundStyle(.secondary)
                     }
-                    .font(.caption)
-                    .foregroundStyle(.secondary)
+                    .frame(maxWidth: .infinity, alignment: .leading)
                 }
-                .frame(maxWidth: .infinity, alignment: .leading)
                 .contentShape(.rect)
                 // Hold the still or title, like a poster on Home: a bigger look at the episode
                 // (without the synopsis, which could spoil it) and a couple of actions.
@@ -437,6 +439,8 @@ private struct EpisodeRow: View {
                 } preview: {
                     preview
                 }
+                // Menu items take the tint; white like the poster hold menus, not the app's red.
+                .tint(.white)
 
                 if hasInfo {
                     // The hero's Info button, smaller; it stays the same whether open or not.

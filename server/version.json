@@ -1,6 +1,6 @@
 {
-  "build": 96,
-  "version": "1.0.96",
-  "notes": "Hold an episode for a preview, synopsis and share.",
+  "build": 97,
+  "version": "1.0.97",
+  "notes": "Episode hold menu covers the still too; white menu items.",
   "ipa": "com.spotify.client.ipa"
 }
