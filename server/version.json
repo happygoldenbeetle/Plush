@@ -1,6 +1,6 @@
 {
-  "build": 38,
-  "version": "1.0.38",
-  "notes": "Hold-menu preview artwork reaches the top edge",
+  "build": 39,
+  "version": "1.0.39",
+  "notes": "White hold-menu icons; held cards no longer clipped while lifting",
   "ipa": "com.spotify.client.ipa"
 }

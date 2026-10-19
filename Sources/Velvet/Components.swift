@@ -311,7 +311,10 @@ struct MediaContextMenu: ViewModifier {
     let item: MediaItem
 
     func body(content: Content) -> some View {
-        content.contextMenu {
+        content
+            // Lift the card with the poster's rounded corners rather than a plain rectangle.
+            .contentShape(.contextMenuPreview, .rect(cornerRadius: 8))
+            .contextMenu {
             let inList = myList.contains(item)
             Button {
                 withAnimation { myList.toggle(item) }
@@ -327,6 +330,8 @@ struct MediaContextMenu: ViewModifier {
         } preview: {
             MediaPreview(item: item)
         }
+        // Menu items take the environment tint; keep them white rather than the accent colour.
+        .tint(.white)
     }
 
     /// Details are fetched on demand to find the trailer; buzzes if there isn't one.
@@ -406,6 +411,8 @@ struct MediaRow: View {
                 .padding(.horizontal)
             }
             .scrollIndicators(.hidden)
+            // Let a held card grow past the row's edges while it lifts, instead of being cut off.
+            .scrollClipDisabled()
         }
     }
 }
