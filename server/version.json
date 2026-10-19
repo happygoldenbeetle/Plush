@@ -1,6 +1,6 @@
 {
-  "build": 91,
-  "version": "1.0.91",
-  "notes": "IMDb ratings instead of TMDB scores; cast above episodes for shows; Status line removed.",
+  "build": 92,
+  "version": "1.0.92",
+  "notes": "Episode ratings from IMDb too.",
   "ipa": "com.spotify.client.ipa"
 }

@@ -285,7 +285,9 @@ struct DetailView: View {
 
             if let list = episodes[season] {
                 LazyVStack(alignment: .leading, spacing: 18) {
-                    ForEach(list) { EpisodeRow(episode: $0) }
+                    ForEach(list) {
+                        EpisodeRow(episode: $0, rating: IMDb.shared.rating(show: item, season: season, episode: $0.episodeNumber))
+                    }
                 }
                 .padding(.horizontal)
             } else {
@@ -305,7 +307,11 @@ struct DetailView: View {
                 .accessibilityLabel("Loading episodes")
             }
         }
-        .task(id: season) { await loadSeason(season) }
+        .task(id: season) {
+            async let ratings: Void = IMDb.shared.loadSeason(show: item, season: season)
+            await loadSeason(season)
+            await ratings
+        }
     }
 
     /// Director (or a show's creators) first, a thin divider, then the cast.
@@ -386,6 +392,8 @@ struct DetailView: View {
 
 private struct EpisodeRow: View {
     let episode: Episode
+    /// The episode's IMDb rating.
+    let rating: String?
     @State private var expanded = false
 
     var body: some View {
@@ -430,10 +438,10 @@ private struct EpisodeRow: View {
             // ratings down the list was distracting.
             if expanded {
                 VStack(alignment: .leading, spacing: 6) {
-                    if episode.voteAverage > 0 {
+                    if let rating {
                         HStack(spacing: 4) {
                             Image(systemName: "star.fill").foregroundStyle(Color.ratingYellow)
-                            Text(String(format: "%.1f", episode.voteAverage))
+                            Text(rating)
                         }
                         .font(.caption.weight(.semibold))
                         .foregroundStyle(.secondary)
@@ -449,5 +457,5 @@ private struct EpisodeRow: View {
         }
     }
 
-    private var hasInfo: Bool { !episode.overview.isEmpty || episode.voteAverage > 0 }
+    private var hasInfo: Bool { !episode.overview.isEmpty || rating != nil }
 }
