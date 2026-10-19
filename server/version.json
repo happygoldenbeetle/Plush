@@ -1,6 +1,6 @@
 {
-  "build": 41,
-  "version": "1.0.41",
-  "notes": "Hold-menu preview metadata stays on one line",
+  "build": 42,
+  "version": "1.0.42",
+  "notes": "Hold-menu preview shows the title logo on the artwork",
   "ipa": "com.spotify.client.ipa"
 }

@@ -149,9 +149,11 @@ struct HoldMenuCard<Card: View>: UIViewRepresentable {
     }
 }
 
-/// The card shown above the hold menu.
+/// The card shown above the hold menu: artwork with the title's logo on it, then metadata and synopsis.
 struct MediaPreview: View {
     let item: MediaItem
+    @State private var logo: LogoArt?
+    @State private var logoResolved = false
 
     var body: some View {
         VStack(alignment: .leading, spacing: 0) {
@@ -160,12 +162,26 @@ struct MediaPreview: View {
             RemoteImage(url: TMDB.image(item.backdropPath, size: "w780"), fallbackText: item.title)
                 .frame(width: 320, height: 180)
                 .clipped()
+                .overlay {
+                    // Soft shade so a white logo stays readable on bright artwork.
+                    LinearGradient(colors: [.clear, .black.opacity(0.55)], startPoint: .center, endPoint: .bottom)
+                }
+                .overlay(alignment: .bottomLeading) {
+                    TitleLogo(isResolved: logoResolved, logo: logo, maxWidth: 170, height: 56, alignment: .bottomLeading) {
+                        Text(item.title)
+                            .font(.title3.weight(.bold))
+                            .foregroundStyle(.white)
+                            .lineLimit(2)
+                    }
+                    .shadow(color: .black.opacity(0.4), radius: 8)
+                    .padding(14)
+                }
+                .task {
+                    logo = await TMDB.heroArt(for: item).logo
+                    logoResolved = true
+                }
 
             VStack(alignment: .leading, spacing: 6) {
-                Text(item.title)
-                    .font(.headline)
-                    .foregroundStyle(.white)
-                    .lineLimit(2)
                 MetadataLine(parts: [item.year, item.mediaType.label].compactMap { $0 } + item.genreNames.prefix(1), rating: item.rating)
                     .font(.caption)
                     // One line: a long genre ("Sci-Fi & Fantasy") truncates instead of wrapping.
