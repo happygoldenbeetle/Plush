@@ -464,7 +464,7 @@ private struct InfoGlyph: View {
 
 /// Heavily blurred copy of the hero artwork behind the hero. It reaches far above the page so
 /// pulling down reveals the glow instead of a dark gap, and fades to black by the hero's bottom edge.
-private struct AmbientGlow: View {
+struct AmbientGlow: View {
     let image: UIImage?
     private let overscroll: CGFloat = 800
     /// How far the glow keeps fading below the hero, behind the first row.

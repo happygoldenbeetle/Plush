@@ -11,14 +11,24 @@ struct DetailView: View {
     @State private var episodes: [Int: [Episode]] = [:]
     @State private var expandedOverview = false
     @State private var listTaps = 0
+    /// The banner artwork, decoded once so the ambient glow behind it can reuse it.
+    @State private var backdrop: UIImage?
+    @State private var backdropLoaded = false
+    /// The soft top blur only appears once you scroll, so the banner stays crisp at rest.
+    @State private var atTop = true
+    /// How far past the top the user is pulling; the banner stretches by this much.
+    @State private var stretch: CGFloat = 0
 
     /// Shown right away from the row data, then replaced by the fuller details.
     private var shown: MediaItem { details?.item ?? item }
 
     var body: some View {
+        // The reader respects the safe area, so it knows the status bar + nav bar height; the
+        // scroll view inside runs under them so the artwork reaches the top edge.
+        GeometryReader { geo in
         ScrollView {
             VStack(alignment: .leading, spacing: 22) {
-                header
+                header(topInset: geo.safeAreaInsets.top)
                 VStack(alignment: .leading, spacing: 16) {
                     titleBlock
                     actionButtons
@@ -40,9 +50,17 @@ struct DetailView: View {
             }
             .padding(.bottom, 32)
         }
-        .background(Color.velvetBackground)
         .scrollEdgeEffectStyle(.soft, for: .all)
+        .scrollEdgeEffectHidden(atTop, for: .top)
+        .onScrollGeometryChange(for: Bool.self) { $0.contentOffset.y + $0.contentInsets.top < 12 } action: { _, top in
+            withAnimation(.easeOut(duration: 0.2)) { atTop = top }
+        }
+        .onScrollGeometryChange(for: CGFloat.self) { max(0, -($0.contentOffset.y + $0.contentInsets.top)) } action: { _, pull in
+            stretch = pull
+        }
         .ignoresSafeArea(edges: .top)
+        }
+        .background(Color.velvetBackground)
         .navigationBarTitleDisplayMode(.inline)
         .toolbar {
             ToolbarItem(placement: .topBarTrailing) {
@@ -52,25 +70,54 @@ struct DetailView: View {
             }
         }
         .task { await load() }
+        .task(id: shown.backdropURL) {
+            backdrop = await LoadedArt.image(shown.backdropURL ?? shown.posterURL)
+            backdropLoaded = true
+        }
     }
 
     // MARK: Sections
 
-    private var header: some View {
+    /// Landscape artwork running up under the top bar, so the part below the Dynamic Island is
+    /// still a full 16:9 picture. It fades at the bottom into a blurred glow of itself (as on Home),
+    /// and stretches when pulled down.
+    private func header(topInset: CGFloat) -> some View {
         Color.clear
-            .aspectRatio(16 / 10, contentMode: .fit)
-            .overlay { RemoteImage(url: shown.backdropURL ?? shown.posterURL, fallbackText: shown.title) }
-            .overlay {
-                LinearGradient(
-                    stops: [
-                        .init(color: .black.opacity(0.35), location: 0),
-                        .init(color: .clear, location: 0.35),
-                        .init(color: Color.velvetBackground, location: 1),
-                    ],
-                    startPoint: .top, endPoint: .bottom
-                )
+            .aspectRatio(16 / 9, contentMode: .fit)
+            .padding(.top, topInset)
+            .background {
+                if let backdrop {
+                    Image(uiImage: backdrop)
+                        .resizable()
+                        .scaledToFill()
+                        .frame(maxWidth: .infinity, maxHeight: .infinity)
+                        .clipped()
+                        .mask { bannerFade }
+                        .padding(.top, -stretch)
+                        .transition(.opacity)
+                } else if !backdropLoaded {
+                    Color.velvetCard
+                        .shimmer()
+                        .mask { bannerFade }
+                        .padding(.top, -stretch)
+                        .transition(.opacity)
+                }
             }
-            .clipped()
+            .background { AmbientGlow(image: backdrop) }
+            .animation(.easeInOut(duration: 0.35), value: backdrop != nil)
+    }
+
+    /// Solid at the top, easing out at the bottom into the glow.
+    private var bannerFade: some View {
+        LinearGradient(
+            stops: [
+                .init(color: .black, location: 0),
+                .init(color: .black, location: 0.55),
+                .init(color: .black.opacity(0.6), location: 0.78),
+                .init(color: .clear, location: 1),
+            ],
+            startPoint: .top, endPoint: .bottom
+        )
     }
 
     private var titleBlock: some View {

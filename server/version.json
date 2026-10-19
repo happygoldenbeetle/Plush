@@ -1,6 +1,6 @@
 {
-  "build": 77,
-  "version": "1.0.77",
-  "notes": "Page dots no longer slide in from the right.",
+  "build": 78,
+  "version": "1.0.78",
+  "notes": "Details banner now runs under the Dynamic Island with a full picture below it, an ambient glow, stretch on pull-down, and no blur at rest.",
   "ipa": "com.spotify.client.ipa"
 }
