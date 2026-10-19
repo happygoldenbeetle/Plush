@@ -11,9 +11,11 @@ struct DetailView: View {
     @State private var episodes: [Int: [Episode]] = [:]
     @State private var expandedOverview = false
     @State private var listTaps = 0
-    /// The banner artwork, decoded once so the ambient glow behind it can reuse it.
-    @State private var backdrop: UIImage?
-    @State private var backdropLoaded = false
+    /// The banner artwork and logo, downloaded together so they appear at the same moment (as in
+    /// the hold preview). The artwork is also reused for the ambient glow.
+    @State private var art: LoadedArt?
+    /// The title's colour, filling the page below the banner instead of black.
+    @State private var accent: Color?
     /// The soft top blur only appears once you scroll, so the banner stays crisp at rest.
     @State private var atTop = true
     /// How far past the top the user is pulling; the banner stretches by this much.
@@ -21,6 +23,7 @@ struct DetailView: View {
 
     /// Shown right away from the row data, then replaced by the fuller details.
     private var shown: MediaItem { details?.item ?? item }
+    private var backdrop: UIImage? { art?.artwork }
 
     var body: some View {
         // The reader respects the safe area, so it knows the status bar + nav bar height; the
@@ -60,7 +63,8 @@ struct DetailView: View {
         }
         .ignoresSafeArea(edges: .top)
         }
-        .background(Color.velvetBackground)
+        .background(accent ?? Color.velvetBackground)
+        .animation(.easeInOut(duration: 0.5), value: accent)
         .navigationBarTitleDisplayMode(.inline)
         .toolbar {
             ToolbarItem(placement: .topBarTrailing) {
@@ -70,10 +74,22 @@ struct DetailView: View {
             }
         }
         .task { await load() }
-        .task(id: shown.backdropURL) {
-            backdrop = await LoadedArt.image(shown.backdropURL ?? shown.posterURL)
-            backdropLoaded = true
+        .task(id: item.id) { await loadArt() }
+    }
+
+    /// Same logo choice as Home and the preview, then the artwork and logo in one go, and the
+    /// accent colour picked from the artwork before any of it shows.
+    private func loadArt() async {
+        let logo: LogoArt?
+        if let known = LogoChoice.known(for: item) {
+            logo = known
+        } else {
+            logo = (try? await TMDB.heroArt(for: item))?.logo ?? nil
         }
+        let loaded = await LoadedArt.load(artwork: item.backdropURL ?? item.posterURL, logo: logo)
+        let colour = if let artwork = loaded.artwork { await AccentColor.of(artwork) } else { Color?.none }
+        art = loaded
+        accent = colour
     }
 
     // MARK: Sections
@@ -98,7 +114,7 @@ struct DetailView: View {
                             .clipped()
                             .mask { bannerFade }
                             .transition(.opacity)
-                    } else if !backdropLoaded {
+                    } else if art == nil {
                         Color.velvetCard
                             .shimmer()
                             .mask { bannerFade }
@@ -109,7 +125,7 @@ struct DetailView: View {
             }
             // Lighter than Home's, so the strip above the picture doesn't read as a dark band.
             .background { AmbientGlow(image: backdrop, dimming: 0.12) }
-            .animation(.easeInOut(duration: 0.35), value: backdrop != nil)
+            .animation(.easeInOut(duration: 0.35), value: art != nil)
     }
 
     /// Long, eased fade-in at the top where it meets the glow (a short one read as a line),
@@ -131,10 +147,17 @@ struct DetailView: View {
 
     private var titleBlock: some View {
         VStack(alignment: .leading, spacing: 10) {
-            // Details (which include the logo path) load after the page opens; until then keep the space empty.
-            TitleLogo(isResolved: details != nil || loadError != nil, logo: details?.logo) {
-                titleText
+            // Arrives with the banner; until then keep the space empty.
+            Group {
+                if let art {
+                    LogoImage(logo: art.logo, maxWidth: 260, height: 90, alignment: .leading) {
+                        titleText
+                    }
+                } else {
+                    Color.clear.frame(height: 90)
+                }
             }
+            .animation(.easeInOut(duration: 0.35), value: art != nil)
 
             MetadataLine(
                 parts: [shown.year, details?.runtimeText].compactMap { $0 },

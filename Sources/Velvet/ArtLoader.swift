@@ -102,3 +102,60 @@ enum ImageCache {
         cache.setObject(image, forKey: url as NSURL, cost: Int(pixels) * 4)
     }
 }
+
+/// A title's signature colour, picked from its artwork for the details page background. Rather than
+/// averaging every pixel (which turns teal-and-orange into brown), the pixels are grouped by hue and
+/// the most vivid group wins; the result is darkened so white text stays readable on it.
+enum AccentColor {
+    static func of(_ image: UIImage) async -> Color? {
+        guard let cgImage = image.cgImage else { return nil }
+        return await Task.detached(priority: .userInitiated) { pick(cgImage) }.value
+    }
+
+    private static func pick(_ cgImage: CGImage) -> Color? {
+        let width = 40, height = 24
+        var pixels = [UInt8](repeating: 0, count: width * height * 4)
+        let drawn = pixels.withUnsafeMutableBytes { buffer -> Bool in
+            guard let context = CGContext(
+                data: buffer.baseAddress, width: width, height: height, bitsPerComponent: 8,
+                bytesPerRow: width * 4, space: CGColorSpaceCreateDeviceRGB(),
+                bitmapInfo: CGImageAlphaInfo.premultipliedLast.rawValue
+            ) else { return false }
+            context.interpolationQuality = .medium
+            context.draw(cgImage, in: CGRect(x: 0, y: 0, width: width, height: height))
+            return true
+        }
+        guard drawn else { return nil }
+
+        // 12 hue buckets, each pixel weighted by how colourful and bright it is.
+        let bucketCount = 12
+        var weight = [Double](repeating: 0, count: bucketCount)
+        var sums = [(r: Double, g: Double, b: Double)](repeating: (0, 0, 0), count: bucketCount)
+        var total = (r: 0.0, g: 0.0, b: 0.0)
+        for i in stride(from: 0, to: pixels.count, by: 4) {
+            let r = Double(pixels[i]) / 255, g = Double(pixels[i + 1]) / 255, b = Double(pixels[i + 2]) / 255
+            total.r += r; total.g += g; total.b += b
+            var hue: CGFloat = 0, saturation: CGFloat = 0, brightness: CGFloat = 0
+            UIColor(red: r, green: g, blue: b, alpha: 1).getHue(&hue, saturation: &saturation, brightness: &brightness, alpha: nil)
+            // Near-grey and near-black pixels say little about the title's colour.
+            guard saturation > 0.2, brightness > 0.15 else { continue }
+            let w = Double(saturation * saturation * brightness)
+            let bucket = min(Int(hue * CGFloat(bucketCount)), bucketCount - 1)
+            weight[bucket] += w
+            sums[bucket].r += r * w; sums[bucket].g += g * w; sums[bucket].b += b * w
+        }
+
+        let count = Double(pixels.count / 4)
+        let base: UIColor
+        if let best = weight.indices.max(by: { weight[$0] < weight[$1] }), weight[best] > count * 0.01 {
+            let w = weight[best]
+            base = UIColor(red: sums[best].r / w, green: sums[best].g / w, blue: sums[best].b / w, alpha: 1)
+        } else {
+            // A black-and-white or washed-out picture: a dark take on its overall tone.
+            base = UIColor(red: total.r / count, green: total.g / count, blue: total.b / count, alpha: 1)
+        }
+        var hue: CGFloat = 0, saturation: CGFloat = 0, brightness: CGFloat = 0
+        base.getHue(&hue, saturation: &saturation, brightness: &brightness, alpha: nil)
+        return Color(hue: hue, saturation: min(saturation, 0.6), brightness: min(max(brightness, 0.16), 0.24))
+    }
+}

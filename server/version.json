@@ -1,6 +1,6 @@
 {
-  "build": 84,
-  "version": "1.0.84",
-  "notes": "No star ratings on More Like This posters.",
+  "build": 85,
+  "version": "1.0.85",
+  "notes": "Details page takes on the title's colour below the banner; banner and logo appear together.",
   "ipa": "com.spotify.client.ipa"
 }
