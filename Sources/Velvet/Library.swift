@@ -172,8 +172,11 @@ final class BrowseFeed {
     private(set) var rows: [LoadedRow] = []
     private(set) var isLoading = false
     private(set) var error: String?
-    /// True while a hero is being picked and its art downloaded (drives the hero skeleton).
+    /// True while a hero is being picked and its art downloaded.
     private(set) var isLoadingHero = false
+    /// Rows (by index into `category.rows`) whose request failed, as opposed to coming back empty.
+    private var failedRows: Set<Int> = []
+    private var isRetryingRows = false
     /// Popular titles with a backdrop that the hero is picked from.
     private var heroPool: [MediaItem] = []
 
@@ -185,9 +188,9 @@ final class BrowseFeed {
         if rows.isEmpty {
             guard !isLoading else { return }
             await load()
-        } else if hero == nil {
-            // Rows loaded but the hero didn't (e.g. a bad network) — try it again.
-            await loadHero()
+        } else {
+            // Some of it failed earlier (e.g. a bad network): try the hero and missing rows again.
+            await retryMissing(waitFirst: false)
         }
     }
 
@@ -202,24 +205,62 @@ final class BrowseFeed {
             for (index, spec) in specs.enumerated() {
                 group.addTask { (index, try? await spec.load()) }
             }
+            // A failed request leaves its index out, so failures can be told apart from empty rows.
             var results = [Int: [MediaItem]]()
             for await (index, items) in group { results[index] = items }
             return results
         }
 
-        let newRows = specs.enumerated().compactMap { index, spec -> LoadedRow? in
-            let items = (loaded[index] ?? []).filter { $0.posterPath != nil }
-            return items.isEmpty ? nil : LoadedRow(id: index, title: spec.title, ranked: spec.ranked, items: spec.ranked ? Array(items.prefix(10)) : items)
-        }
-
+        let newRows = specs.indices.compactMap { index in loaded[index].flatMap { Self.row(index, specs[index], $0) } }
         if newRows.isEmpty {
             error = "Couldn't load titles. Check your internet connection and try again."
             return
         }
         rows = newRows
+        failedRows = Set(specs.indices.filter { loaded[$0] == nil })
 
         heroPool = Self.heroPool(from: await heroCandidates)
-        await loadHero()
+        await retryMissing(waitFirst: true)
+    }
+
+    /// Loads the hero and any rows that failed, side by side, each retrying until it arrives.
+    private func retryMissing(waitFirst: Bool) async {
+        async let hero: Void = loadHero()
+        async let rows: Void = retryFailedRows(waitFirst: waitFirst)
+        _ = await (hero, rows)
+    }
+
+    /// Re-requests rows whose request failed, with growing pauses, slotting each one back into its
+    /// place as it arrives. Stops when the category's task ends; `loadIfNeeded` picks it up again.
+    private func retryFailedRows(waitFirst: Bool) async {
+        guard !failedRows.isEmpty, !isRetryingRows else { return }
+        isRetryingRows = true
+        defer { isRetryingRows = false }
+
+        let specs = category.rows
+        var pause = 2.0
+        if waitFirst { try? await Task.sleep(for: .seconds(pause)) }
+        while !failedRows.isEmpty, !Task.isCancelled {
+            for index in failedRows.sorted() {
+                guard let items = try? await specs[index].load() else { continue }
+                failedRows.remove(index)
+                if let row = Self.row(index, specs[index], items) {
+                    withAnimation {
+                        rows.append(row)
+                        rows.sort { $0.id < $1.id }
+                    }
+                }
+            }
+            if failedRows.isEmpty { return }
+            pause = min(pause * 2, 15)
+            try? await Task.sleep(for: .seconds(pause))
+        }
+    }
+
+    /// A displayable row, or nil when nothing in it has a poster.
+    private static func row(_ index: Int, _ spec: RowSpec, _ items: [MediaItem]) -> LoadedRow? {
+        let items = items.filter { $0.posterPath != nil }
+        return items.isEmpty ? nil : LoadedRow(id: index, title: spec.title, ranked: spec.ranked, items: spec.ranked ? Array(items.prefix(10)) : items)
     }
 
     /// Picks a hero and downloads its artwork and logo before showing it, so they appear together as

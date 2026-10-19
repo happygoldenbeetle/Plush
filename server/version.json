@@ -1,6 +1,6 @@
 {
-  "build": 47,
-  "version": "1.0.47",
-  "notes": "Remove the hero controls skeleton",
+  "build": 48,
+  "version": "1.0.48",
+  "notes": "Rows that fail on a bad network retry and slot back in",
   "ipa": "com.spotify.client.ipa"
 }
