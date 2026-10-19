@@ -1,6 +1,6 @@
 {
-  "build": 37,
-  "version": "1.0.37",
-  "notes": "Hold a Home poster for My List, trailer and share, with a preview",
+  "build": 38,
+  "version": "1.0.38",
+  "notes": "Hold-menu preview artwork reaches the top edge",
   "ipa": "com.spotify.client.ipa"
 }

@@ -351,9 +351,10 @@ private struct MediaPreview: View {
 
     var body: some View {
         VStack(alignment: .leading, spacing: 0) {
-            Color.clear
-                .aspectRatio(16 / 9, contentMode: .fit)
-                .overlay { RemoteImage(url: TMDB.image(item.backdropPath, size: "w780"), fallbackText: item.title) }
+            // Fixed size: context-menu previews are sized from the ideal size, and a bare aspect ratio
+            // left the card taller than its content, with a gap above the artwork.
+            RemoteImage(url: TMDB.image(item.backdropPath, size: "w780"), fallbackText: item.title)
+                .frame(width: 320, height: 180)
                 .clipped()
 
             VStack(alignment: .leading, spacing: 6) {
@@ -371,8 +372,9 @@ private struct MediaPreview: View {
                 }
             }
             .padding(14)
+            .frame(width: 320, alignment: .leading)
+            .fixedSize(horizontal: false, vertical: true)
         }
-        .frame(width: 320)
         .background(Color.velvetCard)
         .environment(\.colorScheme, .dark)
     }
