@@ -1,6 +1,6 @@
 {
-  "build": 39,
-  "version": "1.0.39",
-  "notes": "White hold-menu icons; held cards no longer clipped while lifting",
+  "build": 40,
+  "version": "1.0.40",
+  "notes": "Tap a hold-menu preview to open the title",
   "ipa": "com.spotify.client.ipa"
 }

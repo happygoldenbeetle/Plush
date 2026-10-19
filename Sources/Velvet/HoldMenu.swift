@@ -1,0 +1,185 @@
+import SwiftUI
+import UIKit
+
+extension EnvironmentValues {
+    /// Pushes a title's details page; set by screens whose cards use `HoldMenuCard`.
+    @Entry var openTitle: (@MainActor (MediaItem) -> Void)? = nil
+}
+
+/// A media card with a hold menu (My List, trailer, share over a preview card) whose preview opens
+/// the title when tapped. Built on UIKit's context-menu API because SwiftUI's `contextMenu` can't
+/// react to taps on its preview. A normal tap also opens the title.
+struct HoldMenuCard<Card: View>: UIViewRepresentable {
+    let item: MediaItem
+    @ViewBuilder let card: () -> Card
+
+    @Environment(MyList.self) private var myList
+    @Environment(\.openURL) private var openURL
+    @Environment(\.openTitle) private var openTitle
+
+    func makeCoordinator() -> Coordinator { Coordinator(parent: self) }
+
+    func makeUIView(context: Context) -> UIView {
+        let host = UIHostingController(rootView: AnyView(card()))
+        host.view.backgroundColor = .clear
+        host.sizingOptions = .intrinsicContentSize
+        // Menu items take the source view's tint; keep them white rather than the accent colour.
+        host.view.tintColor = .white
+        host.view.addInteraction(UIContextMenuInteraction(delegate: context.coordinator))
+        host.view.addGestureRecognizer(UITapGestureRecognizer(target: context.coordinator, action: #selector(Coordinator.tapped)))
+        host.view.isAccessibilityElement = true
+        host.view.accessibilityLabel = item.title
+        host.view.accessibilityTraits = .button
+        context.coordinator.host = host
+        return host.view
+    }
+
+    func updateUIView(_ view: UIView, context: Context) {
+        context.coordinator.parent = self
+        context.coordinator.host?.rootView = AnyView(card())
+        view.accessibilityLabel = item.title
+    }
+
+    func sizeThatFits(_ proposal: ProposedViewSize, uiView: UIView, context: Context) -> CGSize? {
+        context.coordinator.host?.sizeThatFits(in: CGSize(
+            width: proposal.width ?? .greatestFiniteMagnitude,
+            height: proposal.height ?? .greatestFiniteMagnitude
+        ))
+    }
+
+    @MainActor
+    final class Coordinator: NSObject, UIContextMenuInteractionDelegate {
+        var parent: HoldMenuCard
+        var host: UIHostingController<AnyView>?
+
+        init(parent: HoldMenuCard) { self.parent = parent }
+
+        private var item: MediaItem { parent.item }
+
+        @objc func tapped() { open() }
+
+        private func open() { parent.openTitle?(item) }
+
+        func contextMenuInteraction(
+            _ interaction: UIContextMenuInteraction,
+            configurationForMenuAtLocation location: CGPoint
+        ) -> UIContextMenuConfiguration? {
+            UIContextMenuConfiguration(identifier: nil) { [item] in
+                let preview = UIHostingController(rootView: MediaPreview(item: item))
+                preview.view.backgroundColor = .clear
+                preview.preferredContentSize = preview.sizeThatFits(in: CGSize(width: 320, height: CGFloat.greatestFiniteMagnitude))
+                return preview
+            } actionProvider: { [weak self] _ in
+                self?.menu()
+            }
+        }
+
+        /// Tapping the preview: close the menu, then open the title.
+        func contextMenuInteraction(
+            _ interaction: UIContextMenuInteraction,
+            willPerformPreviewActionForMenuWith configuration: UIContextMenuConfiguration,
+            animator: any UIContextMenuInteractionCommitAnimating
+        ) {
+            animator.preferredCommitStyle = .dismiss
+            animator.addCompletion { [weak self] in self?.open() }
+        }
+
+        /// Lift the card with the poster's rounded corners.
+        func contextMenuInteraction(
+            _ interaction: UIContextMenuInteraction,
+            configuration: UIContextMenuConfiguration,
+            highlightPreviewForItemWithIdentifier identifier: any NSCopying
+        ) -> UITargetedPreview? {
+            targetedPreview(for: interaction)
+        }
+
+        func contextMenuInteraction(
+            _ interaction: UIContextMenuInteraction,
+            configuration: UIContextMenuConfiguration,
+            dismissalPreviewForItemWithIdentifier identifier: any NSCopying
+        ) -> UITargetedPreview? {
+            targetedPreview(for: interaction)
+        }
+
+        private func targetedPreview(for interaction: UIContextMenuInteraction) -> UITargetedPreview? {
+            guard let view = interaction.view else { return nil }
+            let parameters = UIPreviewParameters()
+            parameters.backgroundColor = .clear
+            parameters.visiblePath = UIBezierPath(roundedRect: view.bounds, cornerRadius: 8)
+            return UITargetedPreview(view: view, parameters: parameters)
+        }
+
+        private func menu() -> UIMenu {
+            let inList = parent.myList.contains(item)
+            let toggle = UIAction(
+                title: inList ? "Remove from My List" : "Add to My List",
+                image: UIImage(systemName: inList ? "minus.circle" : "plus")
+            ) { [weak self] _ in
+                guard let self else { return }
+                withAnimation { self.parent.myList.toggle(self.item) }
+            }
+            let trailer = UIAction(title: "Play Trailer", image: UIImage(systemName: "play.rectangle")) { [weak self] _ in
+                self?.playTrailer()
+            }
+            let share = UIAction(title: "Share", image: UIImage(systemName: "square.and.arrow.up")) { [weak self] _ in
+                self?.share()
+            }
+            return UIMenu(children: [toggle, trailer, share])
+        }
+
+        /// Details are fetched on demand to find the trailer; buzzes if there isn't one.
+        private func playTrailer() {
+            let item = item, openURL = parent.openURL
+            Task {
+                if let url = try? await TMDB.details(item).trailerURL {
+                    openURL(url)
+                } else {
+                    UINotificationFeedbackGenerator().notificationOccurred(.error)
+                }
+            }
+        }
+
+        private func share() {
+            guard let source = host?.view, var presenter = source.window?.rootViewController else { return }
+            while let presented = presenter.presentedViewController { presenter = presented }
+            let sheet = UIActivityViewController(activityItems: [item.shareURL], applicationActivities: nil)
+            sheet.popoverPresentationController?.sourceView = source
+            presenter.present(sheet, animated: true)
+        }
+    }
+}
+
+/// The card shown above the hold menu.
+struct MediaPreview: View {
+    let item: MediaItem
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 0) {
+            // Fixed size: previews are sized from the ideal size, and a bare aspect ratio left the
+            // card taller than its content, with a gap above the artwork.
+            RemoteImage(url: TMDB.image(item.backdropPath, size: "w780"), fallbackText: item.title)
+                .frame(width: 320, height: 180)
+                .clipped()
+
+            VStack(alignment: .leading, spacing: 6) {
+                Text(item.title)
+                    .font(.headline)
+                    .foregroundStyle(.white)
+                    .lineLimit(2)
+                MetadataLine(parts: [item.year, item.mediaType.label].compactMap { $0 } + item.genreNames.prefix(1), rating: item.rating)
+                    .font(.caption)
+                if !item.overview.isEmpty {
+                    Text(item.overview)
+                        .font(.footnote)
+                        .foregroundStyle(.white.opacity(0.75))
+                        .lineLimit(4)
+                }
+            }
+            .padding(14)
+            .frame(width: 320, alignment: .leading)
+            .fixedSize(horizontal: false, vertical: true)
+        }
+        .background(Color.velvetCard)
+        .environment(\.colorScheme, .dark)
+    }
+}

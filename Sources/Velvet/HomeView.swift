@@ -12,6 +12,8 @@ struct HomeView: View {
     @State private var stretch: CGFloat = 0
     /// True while a hero button is held, so dragging wobbles the glass instead of scrolling the page.
     @State private var holdingButton = false
+    /// Lets the poster cards (and their hold-menu previews) push a title in code.
+    @State private var path = NavigationPath()
 
     private var feed: BrowseFeed { feeds.feed(for: category) }
 
@@ -21,7 +23,7 @@ struct HomeView: View {
     }
 
     var body: some View {
-        NavigationStack {
+        NavigationStack(path: $path) {
             // The reader respects the safe area, so it knows the status bar + nav bar height;
             // the scroll view inside runs under them so the artwork reaches the top edge.
             GeometryReader { geo in
@@ -67,6 +69,7 @@ struct HomeView: View {
             }
             .navigationBarTitleDisplayMode(.inline)
             .navigationDestination(for: MediaItem.self) { DetailView(item: $0) }
+            .environment(\.openTitle) { path.append($0) }
         }
     }
 }
