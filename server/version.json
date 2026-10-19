@@ -1,6 +1,6 @@
 {
-  "build": 101,
-  "version": "1.0.101",
-  "notes": "Full cast as a grid of rounded-square photo cards.",
+  "build": 102,
+  "version": "1.0.102",
+  "notes": "Rounded-square cast photos on the details page.",
   "ipa": "com.spotify.client.ipa"
 }

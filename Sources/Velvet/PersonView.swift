@@ -222,15 +222,19 @@ extension CastMember {
     }
 }
 
-/// Round photo with the name and role underneath, as in the cast row.
+/// Rounded-square photo with the name and role underneath, as in the cast row; the same shape as
+/// the tiles in the full cast grid.
 struct PersonCard: View {
     let member: CastMember
 
     var body: some View {
         VStack(spacing: 6) {
+            // Portrait photo, top-aligned in the square so the face shows rather than the chest.
             RemoteImage(url: member.photoURL, fallbackText: String(member.name.prefix(1)))
-                .frame(width: 76, height: 76)
-                .clipShape(.circle)
+                .frame(width: 76, height: 114)
+                .offset(y: -6)
+                .frame(width: 76, height: 76, alignment: .top)
+                .clipShape(.rect(cornerRadius: 16, style: .continuous))
             Text(member.name)
                 .font(.caption.weight(.semibold))
                 .lineLimit(2)
