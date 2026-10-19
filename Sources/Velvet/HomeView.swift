@@ -29,7 +29,7 @@ struct HomeView: View {
             GeometryReader { geo in
             ScrollView {
                 VStack(alignment: .leading, spacing: 28) {
-                    HeroSection(item: feed.hero, art: feed.heroArt, loading: feed.hero == nil && feed.error == nil, topInset: geo.safeAreaInsets.top, stretch: stretch, holdingButton: $holdingButton)
+                    HeroSection(item: feed.hero, art: feed.heroArt, topInset: geo.safeAreaInsets.top, stretch: stretch, holdingButton: $holdingButton)
 
                     if let error = feed.error, feed.rows.isEmpty {
                         ErrorState(message: error) { await feed.load() }
@@ -81,8 +81,6 @@ private struct HeroSection: View {
     @Environment(\.openURL) private var openURL
     let item: MediaItem?
     let art: LoadedArt?
-    /// No hero yet but one is on its way: show the shimmering placeholder.
-    let loading: Bool
     let topInset: CGFloat
     let stretch: CGFloat
     @Binding var holdingButton: Bool
@@ -118,8 +116,6 @@ private struct HeroSection: View {
                 .transition(.opacity)
 
                 actions(for: item)
-            } else if loading {
-                skeleton
             }
         }
         .padding(.horizontal)
@@ -161,23 +157,6 @@ private struct HeroSection: View {
                 .transition(.opacity)
         }
         .animation(.easeInOut(duration: 0.35), value: item?.id)
-    }
-
-    /// Placeholder in the hero's shape (logo, genre line, the three buttons) while it loads.
-    private var skeleton: some View {
-        VStack(spacing: 14) {
-            SkeletonBlock(width: 230, height: 70, radius: 12)
-            SkeletonBlock(width: 160, height: 12, radius: 6)
-            HStack(spacing: 30) {
-                SkeletonBlock(shape: Circle(), width: 54, height: 54)
-                SkeletonBlock(shape: Circle(), width: 78, height: 78)
-                SkeletonBlock(shape: Circle(), width: 54, height: 54)
-            }
-            .padding(.top, 6)
-        }
-        .transition(.opacity)
-        .accessibilityElement()
-        .accessibilityLabel("Loading")
     }
 
     private func actions(for item: MediaItem) -> some View {

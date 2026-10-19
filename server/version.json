@@ -1,6 +1,6 @@
 {
-  "build": 46,
-  "version": "1.0.46",
-  "notes": "Hero shows a skeleton while loading and retries until its art arrives",
+  "build": 47,
+  "version": "1.0.47",
+  "notes": "Remove the hero controls skeleton",
   "ipa": "com.spotify.client.ipa"
 }
