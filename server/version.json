@@ -1,6 +1,6 @@
 {
-  "build": 54,
-  "version": "1.0.54",
-  "notes": "Swipe between 3 featured titles on Home, with page dots. Tap Home again to go back or jump to the top; tap Search again to open the keyboard.",
+  "build": 55,
+  "version": "1.0.55",
+  "notes": "Fix the next featured title showing through the current one on Home.",
   "ipa": "com.spotify.client.ipa"
 }

@@ -160,6 +160,9 @@ private struct HeroSection: View {
                 ForEach(heroes) { hero in
                     HeroPage(hero: hero, topInset: topInset, stretch: stretch, holdingButton: $holdingButton)
                         .containerRelativeFrame(.horizontal)
+                        // Fill-scaled artwork must never spill sideways onto the neighbouring
+                        // page; only the sides are clipped so pulling down still stretches it up.
+                        .clipShape(SideClip())
                 }
             }
             .scrollTargetLayout()
@@ -190,6 +193,13 @@ private struct PageDots: View {
         .allowsHitTesting(false)
         .accessibilityElement()
         .accessibilityLabel("Featured title \(current + 1) of \(count)")
+    }
+}
+
+/// Clips only left and right, leaving the top and bottom open (for the stretchy pull-down).
+private struct SideClip: Shape {
+    func path(in rect: CGRect) -> Path {
+        Path(rect.insetBy(dx: 0, dy: -4000))
     }
 }
 
