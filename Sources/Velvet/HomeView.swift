@@ -92,6 +92,28 @@ struct HomeView: View {
 /// their way already have a page (a shimmering placeholder), so the dots and swiping match.
 private struct HeroSection: View {
     let heroes: [BrowseFeed.Hero]
+    let glow: UIImage?
+    let loading: Bool
+    let stillLoading: Bool
+    let topInset: CGFloat
+    let stretch: CGFloat
+    @Binding var holdingButton: Bool
+
+    var body: some View {
+        // A fresh carousel per set of titles: switching category starts the new one on its first
+        // page, cross-fading in, instead of the old position visibly scrolling back to the start.
+        ZStack {
+            HeroCarousel(heroes: heroes, glow: glow, loading: loading, stillLoading: stillLoading,
+                         topInset: topInset, stretch: stretch, holdingButton: $holdingButton)
+                .id(heroes.first?.id)
+                .transition(.opacity)
+        }
+        .animation(.easeInOut(duration: 0.35), value: heroes.first?.id)
+    }
+}
+
+private struct HeroCarousel: View {
+    let heroes: [BrowseFeed.Hero]
     /// Thumbnail glow shown while the first title's full artwork loads.
     let glow: UIImage?
     /// No hero yet but one is on its way: show the shimmering backdrop placeholder.
@@ -130,9 +152,6 @@ private struct HeroSection: View {
                 Color.clear
             } else {
                 pager
-                    // A new category's titles cross-fade in rather than sliding the old pages along.
-                    .id(heroes.first?.id)
-                    .transition(.opacity)
             }
 
             if pageCount > 1, loading || !heroes.isEmpty {
@@ -164,10 +183,6 @@ private struct HeroSection: View {
         }
         .animation(.easeInOut(duration: 0.35), value: current?.id)
         .animation(.easeInOut(duration: 0.35), value: heroes.count)
-        .onChange(of: heroes.first?.id) {
-            page = 0
-            progress = 0
-        }
         // Loading ended with fewer titles than placeholders: don't sit on a page that's gone.
         .onChange(of: pageCount) {
             if let page, page >= pageCount { self.page = max(pageCount - 1, 0) }
@@ -223,8 +238,6 @@ private struct HeroSection: View {
         // Apple Music-style stretchy header: pinned to the top edge while pulling,
         // growing taller so the fill-scaled artwork zooms into the gap.
         .padding(.top, -stretch)
-        .id(heroes.first?.id)
-        .transition(.opacity)
     }
 
     private var pager: some View {

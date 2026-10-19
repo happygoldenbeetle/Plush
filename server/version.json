@@ -1,6 +1,6 @@
 {
-  "build": 63,
-  "version": "1.0.63",
-  "notes": "Hero logo no longer jumps from the right while the other titles load; their pages shimmer until ready.",
+  "build": 64,
+  "version": "1.0.64",
+  "notes": "Switching category no longer whizzes the hero back to the first title; the new one fades in on its first page.",
   "ipa": "com.spotify.client.ipa"
 }
