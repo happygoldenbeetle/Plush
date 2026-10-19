@@ -171,7 +171,20 @@ final class BrowseFeed {
     struct Hero: Identifiable {
         let item: MediaItem
         let art: LoadedArt
+        /// Small, heavily blurred copy of the artwork, which its bottom melts into.
+        let blurred: UIImage?
+        /// Colour of the artwork's bottom edge (toned down for white text), which the blur settles
+        /// into before fading to black.
+        let tint: UIColor
         var id: String { item.id }
+
+        init(item: MediaItem, art: LoadedArt) {
+            self.item = item
+            self.art = art
+            let parts = art.artwork.map { BackdropParts(image: $0) } ?? BackdropParts(blurred: nil, tint: .black)
+            blurred = parts.blurred
+            tint = parts.tint
+        }
     }
 
     /// How many titles the hero pages through.

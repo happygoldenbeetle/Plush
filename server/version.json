@@ -1,6 +1,6 @@
 {
-  "build": 68,
-  "version": "1.0.68",
-  "notes": "New Search tab icon; all tab icons now match.",
+  "build": 69,
+  "version": "1.0.69",
+  "notes": "Hero artwork now melts into a blur and its own colour like Apple Music, fading to black behind the rows.",
   "ipa": "com.spotify.client.ipa"
 }
