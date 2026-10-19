@@ -1,6 +1,6 @@
 {
-  "build": 78,
-  "version": "1.0.78",
-  "notes": "Details banner now runs under the Dynamic Island with a full picture below it, an ambient glow, stretch on pull-down, and no blur at rest.",
+  "build": 79,
+  "version": "1.0.79",
+  "notes": "No more dark flash when the hero first loads; it fades in over the shimmer.",
   "ipa": "com.spotify.client.ipa"
 }

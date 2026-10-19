@@ -32,7 +32,7 @@ struct HomeView: View {
             GeometryReader { geo in
             ScrollView {
                 VStack(alignment: .leading, spacing: 28) {
-                    HeroSection(heroes: feed.heroes, glow: feed.heroGlow, loading: feed.heroes.isEmpty && feed.error == nil, stillLoading: feed.isLoadingHero, topInset: geo.safeAreaInsets.top, stretch: stretch, holdingButton: $holdingButton)
+                    HeroSection(category: category, heroes: feed.heroes, glow: feed.heroGlow, loading: feed.heroes.isEmpty && feed.error == nil, stillLoading: feed.isLoadingHero, topInset: geo.safeAreaInsets.top, stretch: stretch, holdingButton: $holdingButton)
 
                     if let error = feed.error, feed.rows.isEmpty {
                         ErrorState(message: error) { await feed.load() }
@@ -91,6 +91,7 @@ struct HomeView: View {
 /// underneath show which one is in view, the current one stretched into a pill. Titles still on
 /// their way already have a page (a shimmering placeholder), so the dots and swiping match.
 private struct HeroSection: View {
+    let category: Category
     let heroes: [BrowseFeed.Hero]
     let glow: UIImage?
     let loading: Bool
@@ -100,17 +101,19 @@ private struct HeroSection: View {
     @Binding var holdingButton: Bool
 
     var body: some View {
-        // A fresh carousel per set of titles: switching category starts the new one on its first
-        // page, cross-fading in, instead of the old position visibly scrolling back to the start.
+        // A fresh carousel per category: switching starts the new one on its first page,
+        // cross-fading in, instead of the old position visibly scrolling back to the start. (Keyed
+        // by category, not by first title, so the first title arriving doesn't swap the whole
+        // carousel, which cross-faded the shimmer out and the hero in and dipped to black between.)
         ZStack {
             HeroCarousel(heroes: heroes, glow: glow, loading: loading, stillLoading: stillLoading,
                          topInset: topInset, stretch: stretch, holdingButton: $holdingButton)
                 // Settles its own layout before fading in, rather than its contents flying into place.
                 .geometryGroup()
-                .id(heroes.first?.id)
+                .id(category)
                 .transition(.opacity)
         }
-        .animation(.easeInOut(duration: 0.35), value: heroes.first?.id)
+        .animation(.easeInOut(duration: 0.35), value: category)
     }
 }
 
@@ -184,9 +187,11 @@ private struct HeroCarousel: View {
                     .frame(maxWidth: .infinity, maxHeight: .infinity)
                     .mask { HeroBackdropFade() }
                     .padding(.top, -stretch)
-                    .transition(.opacity)
+                    // Stays until the artwork has faded in over it, so there's no dark dip between.
+                    .transition(.asymmetric(insertion: .opacity, removal: .opacity.animation(.easeOut(duration: 0.2).delay(0.35))))
             } else {
                 artwork
+                    .transition(.opacity)
             }
         }
         .background {
