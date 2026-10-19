@@ -1,6 +1,6 @@
 {
-  "build": 98,
-  "version": "1.0.98",
-  "notes": "Cast members: hold for a preview, tap for their page with biography and Known For.",
+  "build": 99,
+  "version": "1.0.99",
+  "notes": "Season menu button no longer flies when scrolling right after choosing a season.",
   "ipa": "com.spotify.client.ipa"
 }

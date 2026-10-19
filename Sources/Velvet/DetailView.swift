@@ -277,11 +277,14 @@ struct DetailView: View {
                     }
                 } label: {
                     DropdownLabel(title: details.seasons.first { $0.seasonNumber == season }?.name ?? "Season \(season)")
+                        .padding(.horizontal, 14)
+                        .padding(.vertical, 9)
+                        // Plain (not interactive) glass: the system glass button morphed into the
+                        // menu and back, and scrolling during that flew it across the screen; the
+                        // interactive one stretched past its capsule and got cut off at the sides.
+                        .glassEffect(.regular, in: .capsule)
+                        .contentShape(.capsule)
                 }
-                // The system glass button, like the Trailer / My List buttons: it grows and morphs
-                // into the menu itself, where a hand-made glass capsule got cut off at the sides.
-                .buttonStyle(.glass)
-                .buttonBorderShape(.capsule)
                 .fixedSize()
                 .sensoryFeedback(.selection, trigger: season)
             }
