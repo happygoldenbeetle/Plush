@@ -1,6 +1,6 @@
 {
-  "build": 60,
-  "version": "1.0.60",
-  "notes": "Hero stays on the first title while the others load, instead of sliding away to the last.",
+  "build": 61,
+  "version": "1.0.61",
+  "notes": "Hero artwork slides like a carousel again, with a soft blend between titles. Page dots appear together once all titles have loaded.",
   "ipa": "com.spotify.client.ipa"
 }

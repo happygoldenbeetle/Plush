@@ -32,7 +32,7 @@ struct HomeView: View {
             GeometryReader { geo in
             ScrollView {
                 VStack(alignment: .leading, spacing: 28) {
-                    HeroSection(heroes: feed.heroes, glow: feed.heroGlow, loading: feed.heroes.isEmpty && feed.error == nil, topInset: geo.safeAreaInsets.top, stretch: stretch, holdingButton: $holdingButton)
+                    HeroSection(heroes: feed.heroes, glow: feed.heroGlow, loading: feed.heroes.isEmpty && feed.error == nil, stillLoading: feed.isLoadingHero, topInset: geo.safeAreaInsets.top, stretch: stretch, holdingButton: $holdingButton)
 
                     if let error = feed.error, feed.rows.isEmpty {
                         ErrorState(message: error) { await feed.load() }
@@ -95,6 +95,8 @@ private struct HeroSection: View {
     let glow: UIImage?
     /// No hero yet but one is on its way: show the shimmering backdrop placeholder.
     let loading: Bool
+    /// More titles are still on their way.
+    let stillLoading: Bool
     let topInset: CGFloat
     let stretch: CGFloat
     @Binding var holdingButton: Bool
@@ -102,8 +104,10 @@ private struct HeroSection: View {
     /// while the others are added after it (left unset, the scroll view drifted along to the last).
     @State private var currentID: String?
     /// How far through the pages the swipe is (1.5 = halfway from the second to the third),
-    /// which drives the artwork cross-fade.
+    /// which slides the artwork along with the pages.
     @State private var progress: CGFloat = 0
+    /// Width of the soft blend where one title's artwork meets the next.
+    private let seam: CGFloat = 50
 
     private var currentIndex: Int {
         heroes.firstIndex { $0.id == currentID } ?? 0
@@ -124,7 +128,8 @@ private struct HeroSection: View {
                     .transition(.opacity)
             }
 
-            if heroes.count > 1 {
+            // Shown once every title is in, so the dots don't pop in one at a time.
+            if heroes.count > 1, !stillLoading {
                 PageDots(count: heroes.count, current: currentIndex)
                     .padding(.bottom, 8)
                     .transition(.opacity)
@@ -153,6 +158,7 @@ private struct HeroSection: View {
         }
         .animation(.easeInOut(duration: 0.35), value: current?.id)
         .animation(.easeInOut(duration: 0.35), value: heroes.count)
+        .animation(.easeInOut(duration: 0.35), value: stillLoading)
         .onChange(of: heroes.first?.id, initial: true) {
             currentID = heroes.first?.id
             progress = 0
@@ -164,22 +170,38 @@ private struct HeroSection: View {
         }
     }
 
-    /// The titles' artwork stays put behind the sliding logos and buttons and cross-fades as you
-    /// swipe, so there's never a hard seam between pages or past the last one. Each title fades in
-    /// over the one before it, so halfway through it's a clean blend rather than a dim mix.
+    /// The titles' artwork, drawn behind the pager and slid along with it like a carousel. Each one
+    /// overlaps the one before it by `seam` and fades in across that overlap, so neighbours blend
+    /// softly instead of meeting at a hard edge. Past the first or last page the artwork stays put
+    /// and only the logo and buttons move.
     private var artwork: some View {
-        let shown = min(max(progress, 0), CGFloat(heroes.count - 1))
-        return ZStack {
-            ForEach(Array(heroes.enumerated()), id: \.element.id) { index, hero in
-                if let artwork = hero.art.artwork {
-                    Image(uiImage: artwork)
-                        .resizable()
-                        .scaledToFill()
-                        .frame(maxWidth: .infinity, maxHeight: .infinity)
-                        .clipped()
-                        .opacity(index == 0 ? 1 : min(max(shown - CGFloat(index - 1), 0), 1))
+        GeometryReader { geo in
+            let width = geo.size.width
+            let shown = min(max(progress, 0), CGFloat(heroes.count - 1))
+            let fullWidth = width + seam * 2
+            ZStack {
+                ForEach(Array(heroes.enumerated()), id: \.element.id) { index, hero in
+                    if let artwork = hero.art.artwork {
+                        Image(uiImage: artwork)
+                            .resizable()
+                            .scaledToFill()
+                            .frame(width: fullWidth, height: geo.size.height)
+                            .clipped()
+                            .mask {
+                                LinearGradient(
+                                    stops: [
+                                        .init(color: index == 0 ? .black : .clear, location: 0),
+                                        .init(color: .black, location: seam * 2 / fullWidth),
+                                        .init(color: .black, location: 1),
+                                    ],
+                                    startPoint: .leading, endPoint: .trailing
+                                )
+                            }
+                            .offset(x: (CGFloat(index) - shown) * width)
+                    }
                 }
             }
+            .frame(width: width, height: geo.size.height)
         }
         .mask { HeroBackdropFade() }
         // Apple Music-style stretchy header: pinned to the top edge while pulling,
