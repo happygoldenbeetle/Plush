@@ -128,7 +128,9 @@ enum TMDB {
 
     static func get<T: Decodable & Sendable>(_ path: String, _ params: [String: String] = [:]) async throws -> T {
         var components = URLComponents(url: base.appending(path: path), resolvingAgainstBaseURL: false)!
-        components.queryItems = [URLQueryItem(name: "api_key", value: apiKey), URLQueryItem(name: "language", value: "en-US")]
+        // English unless the caller says otherwise; an empty value leaves the parameter out.
+        let params = ["language": "en-US"].merging(params) { $1 }.filter { !$0.value.isEmpty }
+        components.queryItems = [URLQueryItem(name: "api_key", value: apiKey)]
             + params.sorted { $0.key < $1.key }.map { URLQueryItem(name: $0.key, value: $0.value) }
         let url = components.url!
 
@@ -181,7 +183,8 @@ enum TMDB {
     /// cuts the subject off.
     /// Throws when the lookup fails, so callers can tell "no logo" apart from "couldn't check".
     static func heroArt(for item: MediaItem) async throws -> (logo: LogoArt?, poster: String?) {
-        let raw: RawImages = try await get("/\(item.mediaType.rawValue)/\(item.tmdbID)/images", ["include_image_language": "en,null"])
+        // No language filter, so a title with only foreign-language logos still gets one.
+        let raw: RawImages = try await get("/\(item.mediaType.rawValue)/\(item.tmdbID)/images", ["language": ""])
         let textless = (raw.posters ?? []).filter { $0.iso6391 == nil }
         let poster = textless.max { ($0.voteAverage ?? 0, $0.width ?? 0) < ($1.voteAverage ?? 0, $1.width ?? 0) }
         return (bestLogo(raw), poster?.filePath)
@@ -191,11 +194,13 @@ enum TMDB {
         Date.now.formatted(.iso8601.year().month().day())
     }
 
-    /// Best English (else language-less) logo: the top PNG, plus the top SVG as a backup.
+    /// Best logo: English, else language-less, and only when neither exists one in another language
+    /// (e.g. a Chinese show's own logo). The top PNG, plus the top SVG as a backup.
     fileprivate static func bestLogo(_ images: RawImages) -> LogoArt? {
         let logos = images.logos ?? []
         let english = logos.filter { $0.iso6391 == "en" }
-        let pool = english.isEmpty ? logos.filter { $0.iso6391 == nil } : english
+        let plain = logos.filter { $0.iso6391 == nil }
+        let pool = !english.isEmpty ? english : !plain.isEmpty ? plain : logos
         func best(_ list: [RawImages.Logo]) -> String? {
             list.max { ($0.voteAverage ?? 0, $0.width ?? 0) < ($1.voteAverage ?? 0, $1.width ?? 0) }?.filePath
         }
