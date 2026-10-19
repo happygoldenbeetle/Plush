@@ -88,7 +88,8 @@ struct HomeView: View {
 
 /// Apple Music–style featured titles: full-width artwork running under the top bar, fading into an
 /// ambient glow, with the logo and round actions on top. Swipe sideways between them; the dots
-/// underneath show which one is in view, the current one stretched into a pill.
+/// underneath show which one is in view, the current one stretched into a pill. Titles still on
+/// their way already have a page (a shimmering placeholder), so the dots and swiping match.
 private struct HeroSection: View {
     let heroes: [BrowseFeed.Hero]
     /// Thumbnail glow shown while the first title's full artwork loads.
@@ -100,22 +101,23 @@ private struct HeroSection: View {
     let topInset: CGFloat
     let stretch: CGFloat
     @Binding var holdingButton: Bool
-    /// The page in view. Pinned to the first title as soon as it loads, so the pager stays on it
-    /// while the others are added after it (left unset, the scroll view drifted along to the last).
-    @State private var currentID: String?
+    /// The page in view, by position. Pinned to the first so the pager stays put as titles arrive.
+    @State private var page: Int? = 0
     /// How far through the pages the swipe is (1.5 = halfway from the second to the third),
     /// which slides the artwork along with the pages.
     @State private var progress: CGFloat = 0
+    /// True while the user is dragging or the pager is settling, so only real swipes buzz.
+    @State private var swiping = false
     /// Width of the soft blend where one title's artwork meets the next.
     private let seam: CGFloat = 50
 
-    private var currentIndex: Int {
-        heroes.firstIndex { $0.id == currentID } ?? 0
+    /// One page per title, counting the ones still on their way.
+    private var pageCount: Int {
+        stillLoading ? max(BrowseFeed.heroCount, heroes.count) : heroes.count
     }
 
-    /// One dot per title, counting the ones still on their way.
-    private var dotCount: Int {
-        stillLoading ? max(BrowseFeed.heroCount, heroes.count) : heroes.count
+    private var currentIndex: Int {
+        min(max(page ?? 0, 0), max(pageCount - 1, 0))
     }
 
     private var current: BrowseFeed.Hero? {
@@ -133,9 +135,8 @@ private struct HeroSection: View {
                     .transition(.opacity)
             }
 
-            // All the dots show straight away, even while the later titles are still loading.
-            if dotCount > 1, loading || !heroes.isEmpty {
-                PageDots(count: dotCount, current: currentIndex)
+            if pageCount > 1, loading || !heroes.isEmpty {
+                PageDots(count: pageCount, current: currentIndex)
                     .padding(.bottom, 8)
                     .transition(.opacity)
             }
@@ -157,21 +158,21 @@ private struct HeroSection: View {
             }
         }
         .background {
-            AmbientGlow(image: current?.art.artwork ?? glow)
+            AmbientGlow(image: current?.art.artwork ?? heroes.first?.art.artwork ?? glow)
                 .id(current?.id)
                 .transition(.opacity)
         }
         .animation(.easeInOut(duration: 0.35), value: current?.id)
         .animation(.easeInOut(duration: 0.35), value: heroes.count)
-        .onChange(of: heroes.first?.id, initial: true) {
-            currentID = heroes.first?.id
+        .onChange(of: heroes.first?.id) {
+            page = 0
             progress = 0
         }
-        // Buzz on a swipe between this category's titles, not when switching category resets it.
-        .sensoryFeedback(trigger: currentID) { old, new in
-            guard let old, new != nil, heroes.contains(where: { $0.id == old }) else { return nil }
-            return .selection
+        // Loading ended with fewer titles than placeholders: don't sit on a page that's gone.
+        .onChange(of: pageCount) {
+            if let page, page >= pageCount { self.page = max(pageCount - 1, 0) }
         }
+        .sensoryFeedback(trigger: page) { _, _ in swiping ? .selection : nil }
     }
 
     /// The titles' artwork, drawn behind the pager and slid along with it like a carousel. While
@@ -182,32 +183,38 @@ private struct HeroSection: View {
     private var artwork: some View {
         GeometryReader { geo in
             let width = geo.size.width
-            let shown = min(max(progress, 0), CGFloat(heroes.count - 1))
+            let shown = min(max(progress, 0), CGFloat(max(pageCount - 1, 0)))
             let blend = seam * sin(.pi * (shown - shown.rounded(.down)))
             // Laid out at a fixed size so the artwork doesn't zoom as the strip grows; the mask
             // decides how much of it shows.
             let fullWidth = width + seam
             ZStack(alignment: .leading) {
-                ForEach(Array(heroes.enumerated()), id: \.element.id) { index, hero in
-                    if let artwork = hero.art.artwork {
-                        Image(uiImage: artwork)
-                            .resizable()
-                            .scaledToFill()
-                            .frame(width: fullWidth, height: geo.size.height)
-                            .clipped()
-                            .mask {
-                                LinearGradient(
-                                    stops: [
-                                        .init(color: index == 0 ? .black : .clear, location: 0),
-                                        .init(color: .black, location: blend / fullWidth),
-                                        .init(color: .black, location: (width + blend) / fullWidth),
-                                        .init(color: .clear, location: min((width + blend) / fullWidth + 0.0001, 1)),
-                                    ],
-                                    startPoint: .leading, endPoint: .trailing
-                                )
-                            }
-                            .offset(x: (CGFloat(index) - shown) * width)
+                ForEach(0..<pageCount, id: \.self) { index in
+                    Group {
+                        if heroes.indices.contains(index), let artwork = heroes[index].art.artwork {
+                            Image(uiImage: artwork)
+                                .resizable()
+                                .scaledToFill()
+                        } else {
+                            // A title still on its way.
+                            Color.velvetCard.shimmer()
+                        }
                     }
+                    .frame(width: fullWidth, height: geo.size.height)
+                    .clipped()
+                    .mask {
+                        LinearGradient(
+                            stops: [
+                                .init(color: index == 0 ? .black : .clear, location: 0),
+                                .init(color: .black, location: blend / fullWidth),
+                                .init(color: .black, location: (width + blend) / fullWidth),
+                                .init(color: .clear, location: min((width + blend) / fullWidth + 0.0001, 1)),
+                            ],
+                            startPoint: .leading, endPoint: .trailing
+                        )
+                    }
+                    .offset(x: (CGFloat(index) - shown) * width)
+                    .transition(.opacity)
                 }
             }
             .frame(width: width, height: geo.size.height, alignment: .leading)
@@ -223,20 +230,29 @@ private struct HeroSection: View {
     private var pager: some View {
         ScrollView(.horizontal) {
             HStack(spacing: 0) {
-                ForEach(heroes) { hero in
-                    HeroPage(hero: hero, topInset: topInset, stretch: stretch, holdingButton: $holdingButton)
-                        .containerRelativeFrame(.horizontal)
+                ForEach(0..<pageCount, id: \.self) { index in
+                    Group {
+                        if heroes.indices.contains(index) {
+                            HeroPage(hero: heroes[index], topInset: topInset, holdingButton: $holdingButton)
+                                .id(heroes[index].id)
+                                .transition(.opacity)
+                        } else {
+                            Color.clear
+                        }
+                    }
+                    .containerRelativeFrame(.horizontal)
+                    .id(index)
                 }
             }
             .scrollTargetLayout()
         }
         .scrollTargetBehavior(.paging)
-        .scrollPosition(id: $currentID)
-        // Titles arrive one by one; keep the pages anchored to the left edge as the row grows.
+        .scrollPosition(id: $page)
         .defaultScrollAnchor(.leading)
         .defaultScrollAnchor(.leading, for: .sizeChanges)
         .scrollIndicators(.hidden)
         .scrollDisabled(holdingButton)
+        .onScrollPhaseChange { _, phase in swiping = phase.isScrolling }
         .onScrollGeometryChange(for: CGFloat.self) { geo in
             (geo.contentOffset.x + geo.contentInsets.leading) / max(geo.containerSize.width, 1)
         } action: { _, value in
@@ -287,7 +303,6 @@ private struct HeroPage: View {
     @Environment(\.openURL) private var openURL
     let hero: BrowseFeed.Hero
     let topInset: CGFloat
-    let stretch: CGFloat
     @Binding var holdingButton: Bool
     /// Bumped only when the user taps My List.
     @State private var listTaps = 0

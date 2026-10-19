@@ -1,6 +1,6 @@
 {
-  "build": 62,
-  "version": "1.0.62",
-  "notes": "No more neighbouring hero artwork peeking in at rest; the blend only appears mid-swipe. Page dots show straight away.",
+  "build": 63,
+  "version": "1.0.63",
+  "notes": "Hero logo no longer jumps from the right while the other titles load; their pages shimmer until ready.",
   "ipa": "com.spotify.client.ipa"
 }
