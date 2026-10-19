@@ -1,0 +1,3 @@
+# Keep LF everywhere: the build scripts run in WSL bash, which breaks on CRLF.
+* text=auto eol=lf
+*.ipa binary
