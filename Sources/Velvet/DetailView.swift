@@ -101,8 +101,10 @@ struct DetailView: View {
     /// clock and back button readable; its bottom fades into the glow and the title's colour. The
     /// logo sits on the lower part of the picture. Pulling down stretches it.
     private var header: some View {
+        // Taller than the 16:9 backdrop, trimming a little off its sides: the look you get when
+        // pulling the page down until the buttons near the middle of the screen.
         Color.clear
-            .aspectRatio(16 / 9, contentMode: .fit)
+            .aspectRatio(6 / 5, contentMode: .fit)
             .background {
                 Group {
                     if let backdrop {

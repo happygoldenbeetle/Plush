@@ -1,6 +1,6 @@
 {
-  "build": 94,
-  "version": "1.0.94",
-  "notes": "Details banner starts at the very top; no side fades.",
+  "build": 95,
+  "version": "1.0.95",
+  "notes": "Taller details banner (6:5).",
   "ipa": "com.spotify.client.ipa"
 }
