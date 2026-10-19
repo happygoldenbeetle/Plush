@@ -198,13 +198,19 @@ final class BrowseFeed {
         }
     }
 
+    /// Loads the rows and the hero side by side, so the hero doesn't wait for every row first.
     func load() async {
         isLoading = true
         error = nil
         defer { isLoading = false }
 
+        async let rowsLoaded: Void = loadRows()
+        async let heroLoaded: Void = loadHero()
+        _ = await (rowsLoaded, heroLoaded)
+    }
+
+    private func loadRows() async {
         let specs = category.rows
-        async let heroCandidates = try? category.heroSource.load()
         let loaded = await withTaskGroup(of: (Int, [MediaItem]?).self) { group in
             for (index, spec) in specs.enumerated() {
                 group.addTask { (index, try? await spec.load()) }
@@ -222,9 +228,7 @@ final class BrowseFeed {
         }
         rows = newRows
         failedRows = Set(specs.indices.filter { loaded[$0] == nil })
-
-        heroPool = Self.heroPool(from: await heroCandidates)
-        await retryMissing(waitFirst: true)
+        await retryFailedRows(waitFirst: true)
     }
 
     /// Loads the hero and any rows that failed, side by side, each retrying until it arrives.
@@ -299,12 +303,13 @@ final class BrowseFeed {
     /// A textless portrait poster is preferred: the hero is tall, and a 16:9 backdrop cropped to
     /// it often cuts the subject off.
     private func art(for pick: MediaItem) async -> LoadedArt? {
-        guard let meta = try? await TMDB.heroArt(for: pick) else { return nil }
-        // Tiny version first, so the hero glows with the title's colours while the rest loads.
-        let thumbnail = meta.poster.flatMap { TMDB.image($0, size: "w92") } ?? TMDB.image(pick.backdropPath, size: "w300")
-        if let glow = await LoadedArt.image(thumbnail) {
+        async let lookup = try? TMDB.heroArt(for: pick)
+        // Meanwhile, a tiny version of the title's own backdrop (known straight away, and blurred
+        // anyway) so the hero glows with its colours while the rest loads.
+        if let glow = await LoadedArt.image(TMDB.image(pick.backdropPath, size: "w300")) {
             withAnimation(.easeInOut(duration: 0.4)) { heroGlow = glow }
         }
+        guard let meta = await lookup else { return nil }
         let artwork = meta.poster.flatMap { TMDB.image($0, size: "w780") } ?? TMDB.image(pick.backdropPath, size: "w1280")
         let art = await LoadedArt.load(artwork: artwork, logo: meta.logo)
         guard art.artwork != nil, meta.logo == nil || art.logo != nil else { return nil }

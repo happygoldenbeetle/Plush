@@ -1,6 +1,6 @@
 {
-  "build": 49,
-  "version": "1.0.49",
-  "notes": "Hero glows with the title's colours while its artwork loads",
+  "build": 50,
+  "version": "1.0.50",
+  "notes": "Hero loads alongside the rows; glow appears sooner",
   "ipa": "com.spotify.client.ipa"
 }
