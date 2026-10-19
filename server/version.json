@@ -1,6 +1,6 @@
 {
-  "build": 51,
-  "version": "1.0.51",
-  "notes": "Hero shows the shimmering placeholder again while loading",
+  "build": 52,
+  "version": "1.0.52",
+  "notes": "Posters stay loaded when scrolled back into view",
   "ipa": "com.spotify.client.ipa"
 }

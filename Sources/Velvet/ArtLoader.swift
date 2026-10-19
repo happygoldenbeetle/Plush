@@ -31,9 +31,14 @@ struct LoadedArt {
         return LoadedArt(artwork: art, logo: loadedLogo)
     }
 
-    /// One image, downloaded and decoded (e.g. a small thumbnail for the loading glow).
+    /// One image, downloaded and decoded (posters, thumbnails), served from memory when it's been
+    /// loaded before.
     static func image(_ url: URL?) async -> UIImage? {
-        await decode(await fetch(url))
+        guard let url else { return nil }
+        if let cached = ImageCache.image(for: url) { return cached }
+        guard let image = await decode(await fetch(url)) else { return nil }
+        ImageCache.insert(image, for: url)
+        return image
     }
 
     private static func fetch(_ url: URL?) async -> Data? {
@@ -74,5 +79,26 @@ struct LogoImage<Fallback: View>: View {
         case nil:
             fallback()
         }
+    }
+}
+
+/// Decoded images kept in memory. Lazy rows throw away cards that scroll off screen, and
+/// `AsyncImage` re-decodes (and fades in) every time one comes back; with this, a card that's
+/// been shown before draws its image instantly. NSCache evicts on its own under memory pressure.
+enum ImageCache {
+    // NSCache is thread-safe.
+    nonisolated(unsafe) private static let cache: NSCache<NSURL, UIImage> = {
+        let cache = NSCache<NSURL, UIImage>()
+        cache.totalCostLimit = 150 * 1024 * 1024
+        return cache
+    }()
+
+    static func image(for url: URL) -> UIImage? {
+        cache.object(forKey: url as NSURL)
+    }
+
+    static func insert(_ image: UIImage, for url: URL) {
+        let pixels = image.size.width * image.scale * image.size.height * image.scale
+        cache.setObject(image, forKey: url as NSURL, cost: Int(pixels) * 4)
     }
 }

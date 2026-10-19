@@ -127,27 +127,49 @@ struct SkeletonLines: View {
     }
 }
 
-/// Remote image with a dark placeholder; falls back to the title when there's no artwork.
+/// Remote image with a shimmering placeholder while it loads; falls back to the title when there's
+/// no artwork. Images seen before come from `ImageCache` and draw instantly — no shimmer or fade
+/// when a card scrolls back into view.
 struct RemoteImage: View {
     let url: URL?
     var fallbackText: String?
 
+    @State private var image: UIImage?
+    @State private var shownURL: URL?
+    @State private var failed = false
+
+    init(url: URL?, fallbackText: String? = nil) {
+        self.url = url
+        self.fallbackText = fallbackText
+        let cached = url.flatMap(ImageCache.image)
+        _image = State(initialValue: cached)
+        _shownURL = State(initialValue: cached == nil ? nil : url)
+    }
+
     var body: some View {
-        AsyncImage(url: url, transaction: Transaction(animation: .easeOut(duration: 0.25))) { phase in
-            switch phase {
-            case .success(let image):
-                image.resizable().scaledToFill()
-            case .failure:
+        Group {
+            if let image, shownURL == url {
+                Image(uiImage: image).resizable().scaledToFill()
+            } else if url == nil || failed {
                 placeholder
-            case .empty:
-                if url != nil {
-                    Color.velvetCard.shimmer()
-                } else {
-                    placeholder
-                }
-            @unknown default:
-                placeholder
+            } else {
+                Color.velvetCard.shimmer()
             }
+        }
+        .task(id: url) { await load() }
+    }
+
+    private func load() async {
+        guard let url, shownURL != url else { return }
+        failed = false
+        if let loaded = await LoadedArt.image(url) {
+            guard !Task.isCancelled else { return }
+            withAnimation(.easeOut(duration: 0.25)) {
+                image = loaded
+                shownURL = url
+            }
+        } else if !Task.isCancelled {
+            failed = true
         }
     }
 
