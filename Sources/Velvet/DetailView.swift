@@ -127,23 +127,11 @@ struct DetailView: View {
                 titleText
             }
 
-            HStack(spacing: 8) {
-                MetadataLine(parts: [shown.year, details?.runtimeText].compactMap { $0 }, rating: shown.rating)
-                if let certification = details?.certification {
-                    Text(certification)
-                        .font(.caption.bold())
-                        .padding(.horizontal, 5)
-                        .padding(.vertical, 1)
-                        .overlay(RoundedRectangle(cornerRadius: 3).stroke(.secondary))
-                        .foregroundStyle(.secondary)
-                }
-            }
-
-            if shown.voteCount > 0 {
-                Text("\(shown.voteCount.formatted()) ratings on TMDB · \(item.mediaType.label)")
-                    .font(.caption)
-                    .foregroundStyle(.tertiary)
-            }
+            MetadataLine(
+                parts: [shown.year, details?.runtimeText].compactMap { $0 },
+                rating: shown.rating,
+                trailing: details?.certification
+            )
         }
     }
 
@@ -186,11 +174,6 @@ struct DetailView: View {
 
     @ViewBuilder
     private var overview: some View {
-        if let tagline = details?.tagline {
-            Text(tagline)
-                .font(.subheadline.italic())
-                .foregroundStyle(.secondary)
-        }
         if !shown.overview.isEmpty {
             Text(shown.overview)
                 .font(.subheadline)
@@ -204,9 +187,6 @@ struct DetailView: View {
     private var credits: some View {
         if let details {
             VStack(alignment: .leading, spacing: 4) {
-                if !details.cast.isEmpty {
-                    creditLine("Starring", details.cast.prefix(3).map(\.name))
-                }
                 if !details.creators.isEmpty {
                     creditLine(item.mediaType == .tv ? "Created by" : "Director", details.creators)
                 }

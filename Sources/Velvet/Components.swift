@@ -358,6 +358,8 @@ struct MediaRow: View {
 struct MetadataLine: View {
     let parts: [String]
     var rating: String?
+    /// Shown after the rating, e.g. the age rating ("PG-13").
+    var trailing: String?
 
     var body: some View {
         HStack(spacing: 6) {
@@ -369,6 +371,10 @@ struct MetadataLine: View {
                 if !parts.isEmpty { Text("•").foregroundStyle(.tertiary) }
                 Image(systemName: "star.fill").foregroundStyle(Color.ratingYellow)
                 Text(rating)
+            }
+            if let trailing {
+                if !parts.isEmpty || rating != nil { Text("•").foregroundStyle(.tertiary) }
+                Text(trailing)
             }
         }
         .font(.subheadline)

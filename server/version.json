@@ -1,6 +1,6 @@
 {
-  "build": 79,
-  "version": "1.0.79",
-  "notes": "No more dark flash when the hero first loads; it fades in over the shimmer.",
+  "build": 80,
+  "version": "1.0.80",
+  "notes": "Cleaner details page: no tagline, no TMDB ratings count, no Starring line; age rating is plain text after the stars.",
   "ipa": "com.spotify.client.ipa"
 }
