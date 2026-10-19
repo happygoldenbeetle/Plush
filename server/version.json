@@ -1,6 +1,6 @@
 {
-  "build": 67,
-  "version": "1.0.67",
-  "notes": "New New & Hot tab icon.",
+  "build": 68,
+  "version": "1.0.68",
+  "notes": "New Search tab icon; all tab icons now match.",
   "ipa": "com.spotify.client.ipa"
 }
