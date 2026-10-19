@@ -1,6 +1,6 @@
 {
-  "build": 81,
-  "version": "1.0.81",
-  "notes": "Details banner now starts below the Dynamic Island, uncropped, with its ambient glow filling the top.",
+  "build": 82,
+  "version": "1.0.82",
+  "notes": "Same logo for a title everywhere: hero, hold preview and details page.",
   "ipa": "com.spotify.client.ipa"
 }

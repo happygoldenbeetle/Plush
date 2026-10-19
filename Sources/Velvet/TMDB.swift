@@ -1,4 +1,5 @@
 import Foundation
+import os
 
 // MARK: - Models
 
@@ -166,11 +167,16 @@ enum TMDB {
             "include_image_language": "en,null",
         ])
         var details = raw.details(type: item.mediaType)
+        if let known = LogoChoice.known(for: item) {
+            details.logo = known
+            return details
+        }
         // Only English and language-less images come with the details; when neither has a logo,
         // look through every language (e.g. a Chinese show's own logo) before falling back to text.
         if details.logo == nil, let all: RawImages = try? await get("/\(item.mediaType.rawValue)/\(item.tmdbID)/images", ["language": ""]) {
             details.logo = bestLogo(all)
         }
+        details.logo = LogoChoice.remember(details.logo, for: item)
         return details
     }
 
@@ -193,7 +199,7 @@ enum TMDB {
         let raw: RawImages = try await get("/\(item.mediaType.rawValue)/\(item.tmdbID)/images", ["language": ""])
         let textless = (raw.posters ?? []).filter { $0.iso6391 == nil }
         let poster = textless.max { ($0.voteAverage ?? 0, $0.width ?? 0) < ($1.voteAverage ?? 0, $1.width ?? 0) }
-        return (bestLogo(raw), poster?.filePath)
+        return (LogoChoice.known(for: item) ?? LogoChoice.remember(bestLogo(raw), for: item), poster?.filePath)
     }
 
     static var todayISO: String {
@@ -409,4 +415,26 @@ enum Genres {
         37: "Western", 10759: "Action & Adventure", 10762: "Kids", 10763: "News", 10764: "Reality",
         10765: "Sci-Fi & Fantasy", 10766: "Soap", 10767: "Talk", 10768: "War & Politics",
     ]
+}
+
+/// The logo picked for each title, remembered for the session so the hero, the hold-menu preview
+/// and the details page all show the same one. TMDB's cached responses can give the same logo
+/// different vote scores depending on the request, so picking afresh each time sometimes chose a
+/// different logo for the same title.
+enum LogoChoice {
+    private static let picks = OSAllocatedUnfairLock<[String: LogoArt?]>(initialState: [:])
+
+    /// The logo already chosen for this title (`.some(nil)` means it has none), or nil if not looked up yet.
+    static func known(for item: MediaItem) -> LogoArt?? {
+        picks.withLock { $0[item.id] }
+    }
+
+    /// Keeps the first choice made for a title and returns whichever one stands.
+    static func remember(_ logo: LogoArt?, for item: MediaItem) -> LogoArt? {
+        picks.withLock { picks in
+            if let existing = picks[item.id] { return existing }
+            picks[item.id] = logo
+            return logo
+        }
+    }
 }
