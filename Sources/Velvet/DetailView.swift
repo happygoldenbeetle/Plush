@@ -114,20 +114,53 @@ struct DetailView: View {
                             .scaledToFill()
                             .frame(maxWidth: .infinity, maxHeight: .infinity)
                             .clipped()
-                            .mask { bannerFade }
+                            .mask { edgeFade }
                             .transition(.opacity)
                     } else if art == nil {
                         Color.velvetFill
                             .shimmer()
-                            .mask { bannerFade }
+                            .mask { edgeFade }
                             .transition(.opacity)
                     }
                 }
                 .padding(.top, imageTop - stretch)
             }
+            .overlay(alignment: .bottomLeading) {
+                // On the lower part of the picture, above where it fades out, so it reads as part
+                // of the artwork rather than floating on the glow.
+                Group {
+                    if let art {
+                        LogoImage(logo: art.logo, maxWidth: 230, height: 70, alignment: .bottomLeading) {
+                            titleText
+                        }
+                        .shadow(color: .black.opacity(0.45), radius: 10)
+                        .transition(.opacity)
+                    }
+                }
+                .padding(.horizontal, 20)
+                .padding(.bottom, 30)
+            }
             // Lighter than Home's, so the strip above the picture doesn't read as a dark band.
             .background { AmbientGlow(image: backdrop, dimming: 0.12) }
             .animation(.easeInOut(duration: 0.35), value: art != nil)
+    }
+
+    /// The banner fades into the glow on every side, so there's no visible rectangle: the usual
+    /// top and bottom fade, combined with a short fade at the left and right edges.
+    private var edgeFade: some View {
+        bannerFade.mask {
+            LinearGradient(
+                stops: [
+                    .init(color: .clear, location: 0),
+                    .init(color: .black.opacity(0.7), location: 0.04),
+                    .init(color: .black, location: 0.1),
+                    .init(color: .black, location: 0.9),
+                    .init(color: .black.opacity(0.7), location: 0.96),
+                    .init(color: .clear, location: 1),
+                ],
+                startPoint: .leading, endPoint: .trailing
+            )
+        }
     }
 
     /// Long, eased fade-in at the top where it meets the glow (a short one read as a line),
@@ -149,18 +182,6 @@ struct DetailView: View {
 
     private var titleBlock: some View {
         VStack(alignment: .leading, spacing: 10) {
-            // Arrives with the banner; until then keep the space empty.
-            Group {
-                if let art {
-                    LogoImage(logo: art.logo, maxWidth: 260, height: 90, alignment: .leading) {
-                        titleText
-                    }
-                } else {
-                    Color.clear.frame(height: 90)
-                }
-            }
-            .animation(.easeInOut(duration: 0.35), value: art != nil)
-
             MetadataLine(
                 parts: [shown.year, details?.runtimeText].compactMap { $0 },
                 rating: IMDb.shared.rating(for: item),

@@ -1,6 +1,6 @@
 {
-  "build": 92,
-  "version": "1.0.92",
-  "notes": "Episode ratings from IMDb too.",
+  "build": 93,
+  "version": "1.0.93",
+  "notes": "Details banner fades into the glow on every side; logo sits on the picture.",
   "ipa": "com.spotify.client.ipa"
 }
