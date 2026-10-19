@@ -132,8 +132,6 @@ private struct HeroCarousel: View {
     @State private var swiping = false
     /// Width of the soft blend where one title's artwork meets the next.
     private let seam: CGFloat = 50
-    /// How far below the hero its colour carries on, fading to black, behind the first rows.
-    private let tail: CGFloat = 300
 
     /// One page per title, counting the ones still on their way.
     private var pageCount: Int {
@@ -188,12 +186,9 @@ private struct HeroCarousel: View {
             }
         }
         .background {
-            // The thumbnail's glow behind the shimmer while loading; loaded artwork brings its own
-            // blur and colour.
-            if heroes.isEmpty {
-                AmbientGlow(image: glow)
-                    .transition(.opacity)
-            }
+            AmbientGlow(image: current?.art.artwork ?? heroes.first?.art.artwork ?? glow)
+                .id(current?.id)
+                .transition(.opacity)
         }
         .animation(.easeInOut(duration: 0.35), value: current?.id)
         .animation(.easeInOut(duration: 0.35), value: heroes.count)
@@ -205,8 +200,8 @@ private struct HeroCarousel: View {
     }
 
     /// The titles' artwork, drawn behind the pager and slid along with it like a carousel. While
-    /// swiping, each title reaches a little under the next one and the two cross-fade across that
-    /// strip, so neighbours blend softly instead of meeting at a hard edge. The strip grows from nothing
+    /// swiping, each title reaches a little under the next one, which fades in across that strip,
+    /// so neighbours blend softly instead of meeting at a hard edge. The strip grows from nothing
     /// at rest to `seam` halfway between pages, so a settled page shows only its own artwork.
     /// Past the first or last page the artwork stays put and only the logo and buttons move.
     private var artwork: some View {
@@ -218,36 +213,15 @@ private struct HeroCarousel: View {
             // decides how much of it shows.
             let fullWidth = width + seam
             ZStack(alignment: .leading) {
-                // The colour stays put rather than sliding with each picture, and cross-fades to
-                // the next title's once the swipe settles on it (as the ambient glow used to).
-                let tint = Color(uiColor: (current ?? heroes.first)?.tint ?? .black)
-                VStack(spacing: 0) {
-                    tint
-                    LinearGradient(
-                        stops: [
-                            .init(color: tint, location: 0),
-                            .init(color: tint.opacity(0.55), location: 0.4),
-                            .init(color: tint.opacity(0.18), location: 0.75),
-                            .init(color: tint.opacity(0), location: 1),
-                        ],
-                        startPoint: .top, endPoint: .bottom
-                    )
-                    .frame(height: tail)
-                }
-                .frame(width: width)
-                .id((current ?? heroes.first)?.id)
-                .transition(.opacity)
-
                 ForEach(0..<pageCount, id: \.self) { index in
                     Group {
                         if heroes.indices.contains(index), let artwork = heroes[index].art.artwork {
-                            HeroBackdrop(hero: heroes[index], artwork: artwork, tail: tail)
+                            Image(uiImage: artwork)
+                                .resizable()
+                                .scaledToFill()
                         } else {
                             // A title still on its way.
-                            VStack(spacing: 0) {
-                                Color.velvetCard.shimmer().mask { HeroBackdropFade() }
-                                Color.clear.frame(height: tail)
-                            }
+                            Color.velvetCard.shimmer()
                         }
                     }
                     .frame(width: fullWidth, height: geo.size.height)
@@ -257,9 +231,7 @@ private struct HeroCarousel: View {
                             stops: [
                                 .init(color: index == 0 ? .black : .clear, location: 0),
                                 .init(color: .black, location: blend / fullWidth),
-                                // The reach under the next title fades out too: where that title's
-                                // artwork melts away at the bottom, a hard edge here showed through.
-                                .init(color: .black, location: width / fullWidth),
+                                .init(color: .black, location: (width + blend) / fullWidth),
                                 .init(color: .clear, location: min((width + blend) / fullWidth + 0.0001, 1)),
                             ],
                             startPoint: .leading, endPoint: .trailing
@@ -271,8 +243,7 @@ private struct HeroCarousel: View {
             }
             .frame(width: width, height: geo.size.height, alignment: .leading)
         }
-        // Runs on below the hero, behind the first rows, where its colour fades to black.
-        .padding(.bottom, -tail)
+        .mask { HeroBackdropFade() }
         // Apple Music-style stretchy header: pinned to the top edge while pulling,
         // growing taller so the fill-scaled artwork zooms into the gap.
         .padding(.top, -stretch)
@@ -332,52 +303,7 @@ private struct PageDots: View {
     }
 }
 
-/// One title's artwork, the way Apple Music's artist pages do it: it goes soft towards the bottom
-/// (a heavily blurred copy shows through as the sharp one fades) and melts away onto the colour
-/// HeroCarousel draws behind it, which fades to black over `tail` below the hero.
-private struct HeroBackdrop: View {
-    let hero: BrowseFeed.Hero
-    let artwork: UIImage
-    let tail: CGFloat
-
-    var body: some View {
-        VStack(spacing: 0) {
-            ZStack {
-                if let blurred = hero.blurred {
-                    fill(blurred)
-                        .mask(fade(solidUntil: 0.8, goneBy: 0.98))
-                }
-                fill(artwork)
-                    .mask(fade(solidUntil: 0.64, goneBy: 0.86))
-            }
-            Color.clear.frame(height: tail)
-        }
-    }
-
-    private func fill(_ image: UIImage) -> some View {
-        Image(uiImage: image)
-            .resizable()
-            .scaledToFill()
-            .frame(maxWidth: .infinity, maxHeight: .infinity)
-            .clipped()
-    }
-
-    /// Opaque down to `solidUntil` (a fraction of the height), eased out to nothing by `goneBy`.
-    private func fade(solidUntil: CGFloat, goneBy: CGFloat) -> LinearGradient {
-        let middle = (solidUntil + goneBy) / 2
-        return LinearGradient(
-            stops: [
-                .init(color: .black, location: 0),
-                .init(color: .black, location: solidUntil),
-                .init(color: .black.opacity(0.5), location: middle),
-                .init(color: .clear, location: goneBy),
-            ],
-            startPoint: .top, endPoint: .bottom
-        )
-    }
-}
-
-/// Long eased fade at the bottom of the loading shimmer into the glow, then black.
+/// Long eased fade at the bottom of the backdrop into the glow, then black.
 private struct HeroBackdropFade: View {
     var body: some View {
         LinearGradient(
