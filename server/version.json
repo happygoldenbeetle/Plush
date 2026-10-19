@@ -1,6 +1,6 @@
 {
-  "build": 52,
-  "version": "1.0.52",
-  "notes": "Posters stay loaded when scrolled back into view",
+  "build": 53,
+  "version": "1.0.53",
+  "notes": "Memory readout in Settings and an optional floating memory meter",
   "ipa": "com.spotify.client.ipa"
 }

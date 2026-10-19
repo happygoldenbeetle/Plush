@@ -6,6 +6,7 @@ struct SettingsView: View {
     @Environment(\.dismiss) private var dismiss
     @AppStorage(TabBarColor.storageKey) private var tabBarColor = ""
     @AppStorage(TabBarColor.showLabelsKey) private var showTabLabels = true
+    @AppStorage(MemoryUsage.showMeterKey) private var showMemoryMeter = false
     @State private var serverText = ""
     @State private var serverTextInvalid = false
     @FocusState private var serverFieldFocused: Bool
@@ -65,6 +66,12 @@ struct SettingsView: View {
                 Section {
                     LabeledContent("Version", value: updates.currentVersion)
                     LabeledContent("Build", value: "\(updates.currentBuild)")
+                    TimelineView(.periodic(from: .now, by: 1)) { _ in
+                        LabeledContent("Memory", value: MemoryUsage.summary)
+                            .monospacedDigit()
+                    }
+                    Toggle("Show memory meter", isOn: $showMemoryMeter)
+                        .tint(pickedColor.wrappedValue)
                     Button {
                         Task { await updates.checkForUpdates() }
                     } label: {
