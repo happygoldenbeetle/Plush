@@ -1,6 +1,6 @@
 {
-  "build": 43,
-  "version": "1.0.43",
-  "notes": "Hero and preview artwork appear together with their logo",
+  "build": 44,
+  "version": "1.0.44",
+  "notes": "Tapping a hold-menu preview expands it into the details page",
   "ipa": "com.spotify.client.ipa"
 }

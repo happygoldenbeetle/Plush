@@ -74,14 +74,21 @@ struct HoldMenuCard<Card: View>: UIViewRepresentable {
             }
         }
 
-        /// Tapping the preview: close the menu, then open the title.
+        /// Tapping the preview (like WhatsApp or Safari): a soft tap, then the preview grows to fill the
+        /// screen and becomes the details page. The page is pushed without its slide animation so the
+        /// expanding preview flows straight into it.
         func contextMenuInteraction(
             _ interaction: UIContextMenuInteraction,
             willPerformPreviewActionForMenuWith configuration: UIContextMenuConfiguration,
             animator: any UIContextMenuInteractionCommitAnimating
         ) {
-            animator.preferredCommitStyle = .dismiss
-            animator.addCompletion { [weak self] in self?.open() }
+            UIImpactFeedbackGenerator(style: .soft).impactOccurred()
+            animator.preferredCommitStyle = .pop
+            animator.addAnimations { [weak self] in
+                var transaction = Transaction()
+                transaction.disablesAnimations = true
+                withTransaction(transaction) { self?.open() }
+            }
         }
 
         /// Lift the card with the poster's rounded corners.
