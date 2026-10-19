@@ -1,6 +1,6 @@
 {
-  "build": 89,
-  "version": "1.0.89",
-  "notes": "Episode ratings moved behind the info button.",
+  "build": 90,
+  "version": "1.0.90",
+  "notes": "Smaller rating star in previews and details.",
   "ipa": "com.spotify.client.ipa"
 }

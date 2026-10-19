@@ -374,7 +374,10 @@ struct MetadataLine: View {
             }
             if let rating {
                 if !parts.isEmpty { Text("•").foregroundStyle(.tertiary) }
-                Image(systemName: "star.fill").foregroundStyle(Color.ratingYellow)
+                // Small, so the solid star doesn't outweigh the text beside it.
+                Image(systemName: "star.fill")
+                    .imageScale(.small)
+                    .foregroundStyle(Color.ratingYellow)
                 Text(rating)
             }
             if let trailing {
