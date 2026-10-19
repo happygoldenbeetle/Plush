@@ -275,6 +275,8 @@ struct PosterCard: View {
 /// Poster that fills its grid cell (My List, search, "More Like This").
 struct GridPoster: View {
     let item: MediaItem
+    /// The star rating in the corner (off under More Like This).
+    var showsRating = true
 
     var body: some View {
         Color.clear
@@ -282,7 +284,7 @@ struct GridPoster: View {
             .overlay { RemoteImage(url: item.posterURL, fallbackText: item.title) }
             .clipShape(.rect(cornerRadius: 8))
             .overlay(alignment: .bottomLeading) {
-                if let rating = item.rating {
+                if showsRating, let rating = item.rating {
                     RatingBadge(rating: rating).padding(5)
                 }
             }

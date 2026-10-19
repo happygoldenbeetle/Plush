@@ -1,6 +1,6 @@
 {
-  "build": 83,
-  "version": "1.0.83",
-  "notes": "Smoother top on the details banner: longer fade and a lighter glow above the picture.",
+  "build": 84,
+  "version": "1.0.84",
+  "notes": "No star ratings on More Like This posters.",
   "ipa": "com.spotify.client.ipa"
 }

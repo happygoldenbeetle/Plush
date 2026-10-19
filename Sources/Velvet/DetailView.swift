@@ -331,7 +331,7 @@ struct DetailView: View {
             SectionHeader(title: "More Like This")
             LazyVGrid(columns: Array(repeating: GridItem(.flexible(), spacing: 8), count: 3), spacing: 8) {
                 ForEach(similar.prefix(12)) { other in
-                    NavigationLink(value: other) { GridPoster(item: other) }
+                    NavigationLink(value: other) { GridPoster(item: other, showsRating: false) }
                         .buttonStyle(.plain)
                 }
             }
