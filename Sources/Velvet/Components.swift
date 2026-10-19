@@ -35,9 +35,9 @@ struct Shimmer: ViewModifier {
                             let w = geo.size.width, h = geo.size.height
                             LinearGradient(
                                 stops: [
-                                    .init(color: .clear, location: 0.43),
-                                    .init(color: .white.opacity(0.08), location: 0.5),
-                                    .init(color: .clear, location: 0.57),
+                                    .init(color: .clear, location: 0.41),
+                                    .init(color: .white.opacity(0.04), location: 0.5),
+                                    .init(color: .clear, location: 0.59),
                                 ],
                                 startPoint: .topLeading, endPoint: .bottomTrailing
                             )
