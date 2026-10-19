@@ -78,40 +78,45 @@ struct DetailView: View {
 
     // MARK: Sections
 
-    /// Landscape artwork running up under the top bar, so the part below the Dynamic Island is
-    /// still a full 16:9 picture. It fades at the bottom into a blurred glow of itself (as on Home),
-    /// and stretches when pulled down.
+    /// Landscape artwork starting just below the Dynamic Island, so nothing at the top of the
+    /// picture is hidden behind it, with the ambient glow (a blurred copy of the same picture)
+    /// filling the strip above and fading into black below, as on Home. The picture fades softly
+    /// into the glow at the top and bottom, and stretches when pulled down.
     private func header(topInset: CGFloat) -> some View {
-        Color.clear
+        // Roughly where the status bar ends; the back and share buttons sit over the picture's top.
+        let imageTop = topInset * 0.55
+        return Color.clear
             .aspectRatio(16 / 9, contentMode: .fit)
-            .padding(.top, topInset)
+            .padding(.top, imageTop)
             .background {
-                if let backdrop {
-                    Image(uiImage: backdrop)
-                        .resizable()
-                        .scaledToFill()
-                        .frame(maxWidth: .infinity, maxHeight: .infinity)
-                        .clipped()
-                        .mask { bannerFade }
-                        .padding(.top, -stretch)
-                        .transition(.opacity)
-                } else if !backdropLoaded {
-                    Color.velvetCard
-                        .shimmer()
-                        .mask { bannerFade }
-                        .padding(.top, -stretch)
-                        .transition(.opacity)
+                Group {
+                    if let backdrop {
+                        Image(uiImage: backdrop)
+                            .resizable()
+                            .scaledToFill()
+                            .frame(maxWidth: .infinity, maxHeight: .infinity)
+                            .clipped()
+                            .mask { bannerFade }
+                            .transition(.opacity)
+                    } else if !backdropLoaded {
+                        Color.velvetCard
+                            .shimmer()
+                            .mask { bannerFade }
+                            .transition(.opacity)
+                    }
                 }
+                .padding(.top, imageTop - stretch)
             }
             .background { AmbientGlow(image: backdrop) }
             .animation(.easeInOut(duration: 0.35), value: backdrop != nil)
     }
 
-    /// Solid at the top, easing out at the bottom into the glow.
+    /// Soft at the top where it meets the glow, solid through the middle, easing out at the bottom.
     private var bannerFade: some View {
         LinearGradient(
             stops: [
-                .init(color: .black, location: 0),
+                .init(color: .clear, location: 0),
+                .init(color: .black, location: 0.14),
                 .init(color: .black, location: 0.55),
                 .init(color: .black.opacity(0.6), location: 0.78),
                 .init(color: .clear, location: 1),

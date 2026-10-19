@@ -1,6 +1,6 @@
 {
-  "build": 80,
-  "version": "1.0.80",
-  "notes": "Cleaner details page: no tagline, no TMDB ratings count, no Starring line; age rating is plain text after the stars.",
+  "build": 81,
+  "version": "1.0.81",
+  "notes": "Details banner now starts below the Dynamic Island, uncropped, with its ambient glow filling the top.",
   "ipa": "com.spotify.client.ipa"
 }
