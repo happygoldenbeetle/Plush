@@ -83,7 +83,7 @@ struct TitleDetails: Sendable {
     let creators: [String]
     let trailerKey: String?
     let similar: [MediaItem]
-    let logo: LogoArt?
+    var logo: LogoArt?
 
     var trailerURL: URL? { trailerKey.flatMap { URL(string: "https://www.youtube.com/watch?v=\($0)") } }
 
@@ -165,7 +165,13 @@ enum TMDB {
                 : "credits,videos,similar,content_ratings,images",
             "include_image_language": "en,null",
         ])
-        return raw.details(type: item.mediaType)
+        var details = raw.details(type: item.mediaType)
+        // Only English and language-less images come with the details; when neither has a logo,
+        // look through every language (e.g. a Chinese show's own logo) before falling back to text.
+        if details.logo == nil, let all: RawImages = try? await get("/\(item.mediaType.rawValue)/\(item.tmdbID)/images", ["language": ""]) {
+            details.logo = bestLogo(all)
+        }
+        return details
     }
 
     static func season(showID: Int, number: Int) async throws -> [Episode] {

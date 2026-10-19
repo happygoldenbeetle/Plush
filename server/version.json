@@ -1,6 +1,6 @@
 {
-  "build": 58,
-  "version": "1.0.58",
-  "notes": "Hero artwork now cross-fades as you swipe (no hard edges), and the current page pill is longer.",
+  "build": 59,
+  "version": "1.0.59",
+  "notes": "Details page also falls back to a title's own-language logo when there is no English one.",
   "ipa": "com.spotify.client.ipa"
 }
