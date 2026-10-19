@@ -10,7 +10,8 @@ extension Color {
 
 // MARK: - Skeleton loading
 
-/// A soft highlight sweeping across the view, for skeleton placeholders. Static when Reduce Motion is on.
+/// A soft highlight sweeping diagonally (top-left → bottom-right) across the view, for skeleton
+/// placeholders. Static when Reduce Motion is on.
 struct Shimmer: ViewModifier {
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
     @State private var phase: CGFloat = -1
@@ -19,13 +20,19 @@ struct Shimmer: ViewModifier {
         content
             .overlay {
                 if !reduceMotion {
+                    // A view-sized diagonal gradient (bright band across its middle) slid along the
+                    // diagonal from fully above-left of the view to fully below-right of it.
                     GeometryReader { geo in
                         LinearGradient(
-                            colors: [.clear, .white.opacity(0.07), .clear],
-                            startPoint: .leading, endPoint: .trailing
+                            stops: [
+                                .init(color: .clear, location: 0.3),
+                                .init(color: .white.opacity(0.08), location: 0.5),
+                                .init(color: .clear, location: 0.7),
+                            ],
+                            startPoint: .topLeading, endPoint: .bottomTrailing
                         )
-                        .frame(width: geo.size.width * 0.8)
-                        .offset(x: phase * geo.size.width * 1.4)
+                        .frame(width: geo.size.width, height: geo.size.height)
+                        .offset(x: phase * geo.size.width, y: phase * geo.size.height)
                     }
                     .mask(content)
                     .allowsHitTesting(false)
