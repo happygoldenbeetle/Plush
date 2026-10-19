@@ -1,6 +1,6 @@
 {
-  "build": 103,
-  "version": "1.0.103",
-  "notes": "Bigger Home cards, the same size as More Like This posters.",
+  "build": 104,
+  "version": "1.0.104",
+  "notes": "Fix launch: bigger Home cards without measuring the rows.",
   "ipa": "com.spotify.client.ipa"
 }
