@@ -430,17 +430,17 @@ private struct EpisodeRow: View {
                 .frame(maxWidth: .infinity, alignment: .leading)
 
                 if !episode.overview.isEmpty {
+                    // The hero's Info button, smaller; it stays the same whether open or not.
                     Button {
-                        withAnimation(.snappy) { expanded.toggle() }
+                        withAnimation(.easeOut(duration: 0.2)) { expanded.toggle() }
                     } label: {
-                        Image(systemName: expanded ? "info.circle.fill" : "info.circle")
-                            .font(.title3)
-                            .foregroundStyle(.white.opacity(expanded ? 0.95 : 0.6))
-                            .contentTransition(.symbolEffect(.replace))
+                        InfoGlyph(scale: 0.8)
+                            .foregroundStyle(.white)
                             .frame(width: 36, height: 36)
-                            .contentShape(.rect)
+                            .contentShape(.circle)
                     }
                     .buttonStyle(.plain)
+                    .glassEffect(.regular.interactive(), in: .circle)
                     .accessibilityLabel(expanded ? "Hide episode synopsis" : "Show episode synopsis")
                     .sensoryFeedback(.selection, trigger: expanded)
                 }
@@ -450,7 +450,7 @@ private struct EpisodeRow: View {
                 Text(episode.overview)
                     .font(.caption)
                     .foregroundStyle(.white.opacity(0.75))
-                    .transition(.opacity.combined(with: .move(edge: .top)))
+                    .transition(.opacity)
             }
         }
     }

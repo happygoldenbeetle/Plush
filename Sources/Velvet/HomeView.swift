@@ -458,11 +458,14 @@ private struct PressReporting: ButtonStyle {
 
 /// A sans "i" drawn from a dot and a rounded stem on one centre line, so it sits exactly centred
 /// in its circle (the SF `info` glyph's serif flag makes it look off-centre). Matches the plus's weight.
-private struct InfoGlyph: View {
+/// Also used, scaled down, for the episode info buttons on the details page.
+struct InfoGlyph: View {
+    var scale: CGFloat = 1
+
     var body: some View {
-        VStack(spacing: 2.6) {
-            Circle().frame(width: 4.4, height: 4.4)
-            Capsule().frame(width: 3.2, height: 12.5)
+        VStack(spacing: 2.6 * scale) {
+            Circle().frame(width: 4.4 * scale, height: 4.4 * scale)
+            Capsule().frame(width: 3.2 * scale, height: 12.5 * scale)
         }
     }
 }

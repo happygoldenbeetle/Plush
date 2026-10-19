@@ -1,6 +1,6 @@
 {
-  "build": 87,
-  "version": "1.0.87",
-  "notes": "Season menu no longer clipped; episode synopses hidden behind an info button; director/creators lead the cast row.",
+  "build": 88,
+  "version": "1.0.88",
+  "notes": "Episode info buttons match the hero Info button, without the icon animation.",
   "ipa": "com.spotify.client.ipa"
 }
