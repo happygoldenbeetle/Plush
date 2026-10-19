@@ -105,6 +105,8 @@ private struct HeroSection: View {
         ZStack {
             HeroCarousel(heroes: heroes, glow: glow, loading: loading, stillLoading: stillLoading,
                          topInset: topInset, stretch: stretch, holdingButton: $holdingButton)
+                // Settles its own layout before fading in, rather than its contents flying into place.
+                .geometryGroup()
                 .id(heroes.first?.id)
                 .transition(.opacity)
         }
@@ -280,6 +282,10 @@ private struct HeroCarousel: View {
         } action: { _, value in
             progress = value
         }
+        // The first title arrives inside an animation, and the pager's first layout (page widths,
+        // scroll offset) was animated with it, sliding the logo in from the right. Lay it out
+        // instantly instead; the carousel still fades in as a whole.
+        .transaction { $0.animation = nil }
     }
 }
 

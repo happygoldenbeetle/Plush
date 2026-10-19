@@ -1,6 +1,6 @@
 {
-  "build": 75,
-  "version": "1.0.75",
-  "notes": "Details page: Trailer and My List are now rounded system glass buttons.",
+  "build": 76,
+  "version": "1.0.76",
+  "notes": "Hero no longer slides in from the right when it first appears.",
   "ipa": "com.spotify.client.ipa"
 }
