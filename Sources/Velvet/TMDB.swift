@@ -463,3 +463,77 @@ enum CoverChoice {
         }
     }
 }
+
+/// A cast or crew member's own page: who they are and what they're known for.
+struct PersonDetails: Sendable {
+    let id: Int
+    let name: String
+    let biography: String
+    /// "Acting", "Directing", …
+    let department: String?
+    let birthday: Date?
+    let deathday: Date?
+    let placeOfBirth: String?
+    let profilePath: String?
+    /// Films and shows they acted in or directed/created, best-known first.
+    let credits: [MediaItem]
+
+    var photoURL: URL? { TMDB.image(profilePath, size: "h632") }
+    var shareURL: URL { URL(string: "https://www.themoviedb.org/person/\(id)")! }
+}
+
+extension TMDB {
+    static func person(_ id: Int) async throws -> PersonDetails {
+        let raw: RawPerson = try await get("/person/\(id)", ["append_to_response": "combined_credits"])
+        return raw.details
+    }
+}
+
+private struct RawPerson: Decodable, Sendable {
+    struct Credits: Decodable, Sendable {
+        let cast: [RawItem]?
+        let crew: [CrewItem]?
+    }
+    /// Crew entries also say what the person did; only directing and creating count as known-for.
+    struct CrewItem: Decodable, Sendable {
+        let job: String?
+        let item: RawItem
+
+        init(from decoder: any Decoder) throws {
+            enum Keys: String, CodingKey { case job }
+            job = try decoder.container(keyedBy: Keys.self).decodeIfPresent(String.self, forKey: .job)
+            item = try RawItem(from: decoder)
+        }
+    }
+
+    let id: Int
+    let name: String
+    let biography: String?
+    let knownForDepartment: String?
+    let birthday: String?
+    let deathday: String?
+    let placeOfBirth: String?
+    let profilePath: String?
+    let combinedCredits: Credits?
+
+    var details: PersonDetails {
+        let crew = (combinedCredits?.crew ?? []).filter { ["Director", "Creator"].contains($0.job ?? "") }.map(\.item)
+        var seen = Set<String>()
+        let credits = ((combinedCredits?.cast ?? []) + crew)
+            .compactMap { $0.item(defaultType: nil) }
+            // Talk and news shows are guest spots as themselves, not work they're known for.
+            .filter { !$0.genreIDs.contains(where: [10767, 10763].contains) }
+            .filter { $0.posterPath != nil && seen.insert($0.id).inserted }
+            // Most-voted first, which tracks what they're best known for.
+            .sorted { $0.voteCount > $1.voteCount }
+        func date(_ text: String?) -> Date? {
+            text.flatMap { try? Date($0, strategy: .iso8601.year().month().day()) }
+        }
+        return PersonDetails(
+            id: id, name: name, biography: biography ?? "", department: knownForDepartment,
+            birthday: date(birthday), deathday: date(deathday),
+            placeOfBirth: placeOfBirth.flatMap { $0.isEmpty ? nil : $0 },
+            profilePath: profilePath, credits: credits
+        )
+    }
+}

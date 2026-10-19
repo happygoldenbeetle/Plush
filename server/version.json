@@ -1,6 +1,6 @@
 {
-  "build": 97,
-  "version": "1.0.97",
-  "notes": "Episode hold menu covers the still too; white menu items.",
+  "build": 98,
+  "version": "1.0.98",
+  "notes": "Cast members: hold for a preview, tap for their page with biography and Known For.",
   "ipa": "com.spotify.client.ipa"
 }

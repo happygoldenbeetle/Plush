@@ -22,6 +22,8 @@ struct DetailView: View {
     @State private var stretch: CGFloat = 0
     /// A More Like This title opened by tapping its card or its hold-menu preview.
     @State private var opened: MediaItem?
+    /// A cast or crew member opened from the cast row.
+    @State private var openedPerson: CastMember?
 
     /// Shown right away from the row data, then replaced by the fuller details.
     private var shown: MediaItem { details?.item ?? item }
@@ -325,7 +327,7 @@ struct DetailView: View {
             SectionHeader(title: "Cast")
             ScrollView(.horizontal) {
                 LazyHStack(alignment: .top, spacing: 14) {
-                    ForEach(details.creators) { personCard($0) }
+                    ForEach(details.creators) { castCard($0) }
                     if !details.creators.isEmpty, !details.cast.isEmpty {
                         // See-through white, so it reads on black and on any title colour alike.
                         Capsule()
@@ -333,11 +335,21 @@ struct DetailView: View {
                             .frame(width: 1, height: 64)
                             .padding(.top, 6)
                     }
-                    ForEach(details.cast) { personCard($0) }
+                    ForEach(details.cast) { castCard($0) }
                 }
                 .padding(.horizontal)
             }
             .scrollIndicators(.hidden)
+            // Let a held card grow past the row's edges while it lifts, instead of being cut off.
+            .scrollClipDisabled()
+            .navigationDestination(item: $openedPerson) { PersonView(person: $0) }
+        }
+    }
+
+    /// Tap for their page; hold for a preview of them.
+    private func castCard(_ member: CastMember) -> some View {
+        PersonHoldCard(person: member, open: { openedPerson = member }) {
+            personCard(member)
         }
     }
 
