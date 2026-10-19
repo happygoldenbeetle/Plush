@@ -1,6 +1,6 @@
 {
-  "build": 40,
-  "version": "1.0.40",
-  "notes": "Tap a hold-menu preview to open the title",
+  "build": 41,
+  "version": "1.0.41",
+  "notes": "Hold-menu preview metadata stays on one line",
   "ipa": "com.spotify.client.ipa"
 }

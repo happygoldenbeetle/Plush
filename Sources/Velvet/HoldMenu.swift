@@ -168,6 +168,8 @@ struct MediaPreview: View {
                     .lineLimit(2)
                 MetadataLine(parts: [item.year, item.mediaType.label].compactMap { $0 } + item.genreNames.prefix(1), rating: item.rating)
                     .font(.caption)
+                    // One line: a long genre ("Sci-Fi & Fantasy") truncates instead of wrapping.
+                    .lineLimit(1)
                 if !item.overview.isEmpty {
                     Text(item.overview)
                         .font(.footnote)
