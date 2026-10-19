@@ -1,0 +1,6 @@
+{
+  "build": 31,
+  "version": "1.0.31",
+  "notes": "Hero logo cross-fades when switching categories instead of morphing",
+  "ipa": "com.spotify.client.ipa"
+}

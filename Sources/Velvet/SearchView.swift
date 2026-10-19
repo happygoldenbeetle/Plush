@@ -1,0 +1,101 @@
+import SwiftUI
+
+struct SearchView: View {
+    @State private var query = ""
+    @State private var results: [MediaItem] = []
+    @State private var topSearches: [MediaItem] = []
+    @State private var isSearching = false
+    @State private var error: String?
+
+    private let columns = Array(repeating: GridItem(.flexible(), spacing: 8), count: 3)
+
+    var body: some View {
+        NavigationStack {
+            ScrollView {
+                if query.trimmingCharacters(in: .whitespaces).isEmpty {
+                    topSearchList
+                } else if let error {
+                    ContentUnavailableView("Search failed", systemImage: "wifi.exclamationmark", description: Text(error))
+                        .padding(.top, 80)
+                } else if results.isEmpty && !isSearching {
+                    ContentUnavailableView.search(text: query)
+                        .padding(.top, 80)
+                } else {
+                    LazyVGrid(columns: columns, spacing: 8) {
+                        ForEach(results) { item in
+                            NavigationLink(value: item) { GridPoster(item: item) }
+                                .buttonStyle(.plain)
+                        }
+                    }
+                    .padding(.horizontal)
+                }
+            }
+            .background(Color.velvetBackground)
+            .scrollEdgeEffectStyle(.soft, for: .all)
+            .pageTitle("Search")
+            .searchable(text: $query, placement: .navigationBarDrawer(displayMode: .always), prompt: "Movies, shows, anime…")
+            .navigationDestination(for: MediaItem.self) { DetailView(item: $0) }
+            .task(id: query) { await search() }
+            .task { await loadTopSearches() }
+        }
+    }
+
+    private var topSearchList: some View {
+        VStack(alignment: .leading, spacing: 12) {
+            SectionHeader(title: "Top Searches")
+            LazyVStack(spacing: 6) {
+                ForEach(topSearches) { item in
+                    NavigationLink(value: item) {
+                        HStack(spacing: 12) {
+                            RemoteImage(url: TMDB.image(item.backdropPath, size: "w300"), fallbackText: item.title)
+                                .frame(width: 130, height: 73)
+                                .clipShape(.rect(cornerRadius: 6))
+                            VStack(alignment: .leading, spacing: 4) {
+                                Text(item.title)
+                                    .font(.subheadline.weight(.semibold))
+                                    .foregroundStyle(.white)
+                                    .lineLimit(2)
+                                MetadataLine(parts: [item.year, item.mediaType.label].compactMap { $0 }, rating: item.rating)
+                                    .font(.caption)
+                            }
+                            Spacer()
+                            Image(systemName: "chevron.right")
+                                .foregroundStyle(.tertiary)
+                        }
+                        .padding(.horizontal)
+                        .contentShape(.rect)
+                    }
+                    .buttonStyle(.plain)
+                }
+            }
+        }
+    }
+
+    private func search() async {
+        let text = query.trimmingCharacters(in: .whitespaces)
+        guard !text.isEmpty else {
+            results = []
+            error = nil
+            return
+        }
+        // Debounce: .task(id:) cancels this when the query changes again.
+        try? await Task.sleep(for: .milliseconds(350))
+        guard !Task.isCancelled else { return }
+        isSearching = true
+        defer { isSearching = false }
+        do {
+            let found = try await TMDB.search(text)
+            guard !Task.isCancelled else { return }
+            results = found.filter { $0.posterPath != nil }
+            error = nil
+        } catch is CancellationError {
+        } catch {
+            if !Task.isCancelled { self.error = error.localizedDescription }
+        }
+    }
+
+    private func loadTopSearches() async {
+        guard topSearches.isEmpty else { return }
+        topSearches = (try? await TMDB.list("/trending/all/day")) ?? []
+    }
+}

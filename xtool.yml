@@ -1,0 +1,3 @@
+version: 1
+bundleID: com.spotify.client
+infoPath: Info.plist

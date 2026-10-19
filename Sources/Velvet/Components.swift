@@ -1,0 +1,283 @@
+import SwiftUI
+import SwiftDraw
+
+extension Color {
+    static let velvetRed = Color(red: 229 / 255, green: 9 / 255, blue: 20 / 255)
+    static let velvetBackground = Color.black
+    static let velvetCard = Color(white: 0.13)
+    static let ratingYellow = Color(red: 245 / 255, green: 197 / 255, blue: 24 / 255)
+}
+
+/// Remote image with a dark placeholder; falls back to the title when there's no artwork.
+struct RemoteImage: View {
+    let url: URL?
+    var fallbackText: String?
+
+    var body: some View {
+        AsyncImage(url: url, transaction: Transaction(animation: .easeOut(duration: 0.25))) { phase in
+            switch phase {
+            case .success(let image):
+                image.resizable().scaledToFill()
+            case .failure:
+                placeholder
+            case .empty:
+                placeholder.overlay {
+                    if url != nil { ProgressView().tint(.secondary) }
+                }
+            @unknown default:
+                placeholder
+            }
+        }
+    }
+
+    private var placeholder: some View {
+        ZStack {
+            Color.velvetCard
+            if url == nil, let fallbackText {
+                Text(fallbackText)
+                    .font(.caption.bold())
+                    .multilineTextAlignment(.center)
+                    .foregroundStyle(.secondary)
+                    .padding(8)
+            }
+        }
+    }
+}
+
+/// A title's logo artwork: the PNG (it looks more natural on the artwork), else — or if it fails — the
+/// SVG. While we don't yet know whether there is a logo, or while it downloads, the space stays empty;
+/// the plain-text title only shows when there's no logo or every version fails to load.
+struct TitleLogo<Fallback: View>: View {
+    /// False until the logo lookup has finished (nil `logo` then means "this title has no logo").
+    let isResolved: Bool
+    let logo: LogoArt?
+    var maxWidth: CGFloat = 260
+    var height: CGFloat = 90
+    var alignment: Alignment = .leading
+    @ViewBuilder let fallback: () -> Fallback
+
+    var body: some View {
+        if !isResolved {
+            Color.clear.frame(height: height)
+        } else if let url = logo?.png {
+            AsyncImage(url: url, transaction: Transaction(animation: .easeOut(duration: 0.25))) { phase in
+                switch phase {
+                case .success(let image):
+                    image.resizable().scaledToFit()
+                        .frame(maxWidth: maxWidth, maxHeight: height, alignment: alignment)
+                case .failure:
+                    svg
+                default:
+                    Color.clear.frame(height: height)
+                }
+            }
+        } else {
+            svg
+        }
+    }
+
+    @ViewBuilder
+    private var svg: some View {
+        if let url = logo?.svg {
+            AsyncSVGView(url: url, transaction: Transaction(animation: .easeOut(duration: 0.25))) { phase in
+                switch phase {
+                case .success(let image):
+                    SVGView(svg: image)
+                        .resizable()
+                        .aspectRatio(image.size, contentMode: .fit)
+                        .frame(maxWidth: maxWidth, maxHeight: height, alignment: alignment)
+                case .failure:
+                    fallback()
+                case .empty:
+                    Color.clear.frame(height: height)
+                }
+            }
+        } else {
+            fallback()
+        }
+    }
+}
+
+struct RatingBadge: View {
+    let rating: String
+
+    var body: some View {
+        HStack(spacing: 3) {
+            Image(systemName: "star.fill")
+                .foregroundStyle(Color.ratingYellow)
+            Text(rating)
+                .foregroundStyle(.white)
+        }
+        .font(.caption2.bold())
+        .padding(.horizontal, 6)
+        .padding(.vertical, 3)
+        .background(.black.opacity(0.65), in: .capsule)
+    }
+}
+
+/// Clean portrait poster for the Home rows (no rating badge; the details page shows it).
+struct PosterCard: View {
+    let item: MediaItem
+    var width: CGFloat = 112
+
+    var body: some View {
+        RemoteImage(url: item.posterURL, fallbackText: item.title)
+            .frame(width: width, height: width * 1.5)
+            .clipShape(.rect(cornerRadius: 8))
+            .contentShape(.rect)
+            .accessibilityLabel("\(item.title)\(item.rating.map { ", rated \($0)" } ?? "")")
+    }
+}
+
+/// Poster that fills its grid cell (My List, search, "More Like This").
+struct GridPoster: View {
+    let item: MediaItem
+
+    var body: some View {
+        Color.clear
+            .aspectRatio(2 / 3, contentMode: .fit)
+            .overlay { RemoteImage(url: item.posterURL, fallbackText: item.title) }
+            .clipShape(.rect(cornerRadius: 8))
+            .overlay(alignment: .bottomLeading) {
+                if let rating = item.rating {
+                    RatingBadge(rating: rating).padding(5)
+                }
+            }
+            .contentShape(.rect)
+    }
+}
+
+/// Netflix-style Top 10 card: big outlined rank number tucked behind the poster.
+struct RankedCard: View {
+    let item: MediaItem
+    let rank: Int
+
+    var body: some View {
+        HStack(alignment: .bottom, spacing: -22) {
+            Text("\(rank)")
+                .font(.system(size: 120, weight: .black, design: .rounded))
+                .foregroundStyle(Color.velvetBackground)
+                .shadow(color: .white.opacity(0.9), radius: 0, x: 1.5, y: 1.5)
+                .shadow(color: .white.opacity(0.9), radius: 0, x: -1.5, y: -1.5)
+                .shadow(color: .white.opacity(0.9), radius: 0, x: 1.5, y: -1.5)
+                .shadow(color: .white.opacity(0.9), radius: 0, x: -1.5, y: 1.5)
+                .frame(minWidth: 60)
+                .offset(y: 18)
+            PosterCard(item: item, width: 104)
+        }
+        .padding(.trailing, 4)
+    }
+}
+
+struct SectionHeader: View {
+    let title: String
+
+    var body: some View {
+        Text(title)
+            .font(.title3.bold())
+            .foregroundStyle(.white)
+            .padding(.horizontal)
+    }
+}
+
+/// Titled horizontal row of posters; each opens the details page.
+struct MediaRow: View {
+    let title: String
+    let items: [MediaItem]
+    var ranked = false
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 10) {
+            SectionHeader(title: title)
+            ScrollView(.horizontal) {
+                LazyHStack(spacing: 10) {
+                    ForEach(Array(items.enumerated()), id: \.element.id) { index, item in
+                        NavigationLink(value: item) {
+                            if ranked {
+                                RankedCard(item: item, rank: index + 1)
+                            } else {
+                                PosterCard(item: item)
+                            }
+                        }
+                        .buttonStyle(.plain)
+                    }
+                }
+                .padding(.horizontal)
+            }
+            .scrollIndicators(.hidden)
+        }
+    }
+}
+
+/// "2024 • ★ 7.8 • Series" style line.
+struct MetadataLine: View {
+    let parts: [String]
+    var rating: String?
+
+    var body: some View {
+        HStack(spacing: 6) {
+            ForEach(Array(parts.enumerated()), id: \.offset) { index, part in
+                if index > 0 { Text("•").foregroundStyle(.tertiary) }
+                Text(part)
+            }
+            if let rating {
+                if !parts.isEmpty { Text("•").foregroundStyle(.tertiary) }
+                Image(systemName: "star.fill").foregroundStyle(Color.ratingYellow)
+                Text(rating)
+            }
+        }
+        .font(.subheadline)
+        .foregroundStyle(.secondary)
+    }
+}
+
+extension View {
+    /// Tab page heading pinned top-left in the bar (same row as Home's wordmark, just under the
+    /// Dynamic Island), instead of the large title that sits a row lower.
+    func pageTitle(_ title: String) -> some View {
+        navigationBarTitleDisplayMode(.inline)
+            .toolbar {
+                ToolbarItem(placement: .topBarLeading) {
+                    Text(title)
+                        .font(.largeTitle.bold())
+                        .foregroundStyle(.white)
+                        .fixedSize()
+                        .accessibilityAddTraits(.isHeader)
+                }
+                .sharedBackgroundVisibility(.hidden)
+            }
+    }
+}
+
+/// "Title ⌄" label shared by the drop-down menus (categories, seasons).
+struct DropdownLabel: View {
+    let title: String
+
+    var body: some View {
+        // Baseline-aligned small symbol: iOS centres it optically on the text, like an inline symbol.
+        HStack(alignment: .firstTextBaseline, spacing: 4) {
+            Text(title)
+            Image(systemName: "chevron.down")
+                .imageScale(.small)
+        }
+        .font(.subheadline.weight(.semibold))
+        .foregroundStyle(.white)
+    }
+}
+
+struct ErrorState: View {
+    let message: String
+    let retry: () async -> Void
+
+    var body: some View {
+        ContentUnavailableView {
+            Label("Nothing to show", systemImage: "wifi.exclamationmark")
+        } description: {
+            Text(message)
+        } actions: {
+            Button("Try Again") { Task { await retry() } }
+                .buttonStyle(.borderedProminent)
+                .tint(.velvetRed)
+        }
+    }
+}

@@ -1,0 +1,398 @@
+import Foundation
+
+// MARK: - Models
+
+enum MediaType: String, Codable, Hashable, Sendable {
+    case movie, tv
+
+    var label: String { self == .movie ? "Movie" : "Series" }
+}
+
+/// A movie or show as it appears in rows, search results and My List.
+struct MediaItem: Codable, Hashable, Identifiable, Sendable {
+    let tmdbID: Int
+    let mediaType: MediaType
+    let title: String
+    let overview: String
+    let posterPath: String?
+    let backdropPath: String?
+    let voteAverage: Double
+    let voteCount: Int
+    let releaseDate: String?
+    let genreIDs: [Int]
+
+    /// Movies and shows can share TMDB ids, so the type is part of identity.
+    var id: String { "\(mediaType.rawValue)-\(tmdbID)" }
+    var year: String? { releaseDate.flatMap { $0.count >= 4 ? String($0.prefix(4)) : nil } }
+    var rating: String? { voteCount > 0 ? String(format: "%.1f", voteAverage) : nil }
+    var posterURL: URL? { TMDB.image(posterPath, size: "w342") }
+    var backdropURL: URL? { TMDB.image(backdropPath, size: "w1280") }
+    var genreNames: [String] { genreIDs.compactMap { Genres.names[$0] } }
+}
+
+struct CastMember: Hashable, Identifiable, Sendable {
+    let id: Int
+    let name: String
+    let character: String
+    let profilePath: String?
+
+    var photoURL: URL? { TMDB.image(profilePath, size: "w185") }
+}
+
+struct SeasonSummary: Hashable, Identifiable, Sendable {
+    let seasonNumber: Int
+    let name: String
+    let episodeCount: Int
+
+    var id: Int { seasonNumber }
+}
+
+struct Episode: Hashable, Identifiable, Sendable {
+    let id: Int
+    let episodeNumber: Int
+    let name: String
+    let overview: String
+    let stillPath: String?
+    let runtime: Int?
+    let airDate: String?
+    let voteAverage: Double
+
+    var stillURL: URL? { TMDB.image(stillPath, size: "w300") }
+}
+
+/// Everything the details page shows for one title.
+/// A title's logo: the PNG is preferred; the SVG is a backup for titles with no usable PNG.
+struct LogoArt: Hashable, Sendable {
+    let svg: URL?
+    let png: URL?
+}
+
+struct TitleDetails: Sendable {
+    let item: MediaItem
+    let tagline: String?
+    let genres: [String]
+    let runtimeMinutes: Int?
+    let numberOfSeasons: Int?
+    let numberOfEpisodes: Int?
+    let seasons: [SeasonSummary]
+    let certification: String?
+    let status: String?
+    let cast: [CastMember]
+    let creators: [String]
+    let trailerKey: String?
+    let similar: [MediaItem]
+    let logo: LogoArt?
+
+    var trailerURL: URL? { trailerKey.flatMap { URL(string: "https://www.youtube.com/watch?v=\($0)") } }
+
+    var runtimeText: String? {
+        if let numberOfSeasons, item.mediaType == .tv {
+            return numberOfSeasons == 1 ? "1 Season" : "\(numberOfSeasons) Seasons"
+        }
+        guard let runtimeMinutes, runtimeMinutes > 0 else { return nil }
+        let h = runtimeMinutes / 60, m = runtimeMinutes % 60
+        return h > 0 ? "\(h)h \(m)m" : "\(m)m"
+    }
+}
+
+// MARK: - Client
+
+enum TMDBError: LocalizedError {
+    case badStatus(Int)
+
+    var errorDescription: String? {
+        switch self {
+        case .badStatus(401): "TMDB rejected the API key."
+        case .badStatus(let code): "TMDB answered with error \(code)."
+        }
+    }
+}
+
+/// Thin wrapper over the TMDB v3 API (same key and endpoints as the Electron app's api.js).
+enum TMDB {
+    private static let apiKey = "0cc7f9b606eed786b0c5d01c1bb8e676"
+    private static let base = URL(string: "https://api.themoviedb.org/3")!
+
+    private static let decoder: JSONDecoder = {
+        let decoder = JSONDecoder()
+        decoder.keyDecodingStrategy = .convertFromSnakeCase
+        return decoder
+    }()
+
+    static func image(_ path: String?, size: String) -> URL? {
+        guard let path, !path.isEmpty else { return nil }
+        return URL(string: "https://image.tmdb.org/t/p/\(size)\(path)")
+    }
+
+    static func get<T: Decodable & Sendable>(_ path: String, _ params: [String: String] = [:]) async throws -> T {
+        var components = URLComponents(url: base.appending(path: path), resolvingAgainstBaseURL: false)!
+        components.queryItems = [URLQueryItem(name: "api_key", value: apiKey), URLQueryItem(name: "language", value: "en-US")]
+            + params.sorted { $0.key < $1.key }.map { URLQueryItem(name: $0.key, value: $0.value) }
+        let url = components.url!
+
+        for attempt in 0..<3 {
+            let (data, response) = try await URLSession.shared.data(from: url)
+            let status = (response as? HTTPURLResponse)?.statusCode ?? 200
+            if status == 429, attempt < 2 {
+                // Rate limited — back off briefly and retry.
+                try await Task.sleep(for: .seconds(1))
+                continue
+            }
+            guard status == 200 else { throw TMDBError.badStatus(status) }
+            return try decoder.decode(T.self, from: data)
+        }
+        throw TMDBError.badStatus(429)
+    }
+
+    /// Fetches a TMDB list endpoint. `type` is required for endpoints whose results lack `media_type`.
+    static func list(_ path: String, _ params: [String: String] = [:], type: MediaType? = nil) async throws -> [MediaItem] {
+        let page: Page = try await get(path, params)
+        return page.results.compactMap { $0.item(defaultType: type) }
+    }
+
+    static func search(_ query: String) async throws -> [MediaItem] {
+        try await list("/search/multi", ["query": query, "include_adult": "false"])
+    }
+
+    static func details(_ item: MediaItem) async throws -> TitleDetails {
+        let raw: RawDetails = try await get("/\(item.mediaType.rawValue)/\(item.tmdbID)", [
+            "append_to_response": item.mediaType == .movie
+                ? "credits,videos,similar,release_dates,images"
+                : "credits,videos,similar,content_ratings,images",
+            "include_image_language": "en,null",
+        ])
+        return raw.details(type: item.mediaType)
+    }
+
+    static func season(showID: Int, number: Int) async throws -> [Episode] {
+        let raw: RawSeason = try await get("/tv/\(showID)/season/\(number)")
+        return raw.episodes.map {
+            Episode(
+                id: $0.id, episodeNumber: $0.episodeNumber, name: $0.name, overview: $0.overview ?? "",
+                stillPath: $0.stillPath, runtime: $0.runtime, airDate: $0.airDate, voteAverage: $0.voteAverage ?? 0
+            )
+        }
+    }
+
+    /// Logo plus portrait artwork for the Home hero. The hero is tall, so a textless poster (portrait key
+    /// art framed for that shape) is used when TMDB has one; a 16:9 backdrop cropped to portrait often
+    /// cuts the subject off.
+    static func heroArt(for item: MediaItem) async -> (logo: LogoArt?, poster: String?) {
+        let raw: RawImages? = try? await get("/\(item.mediaType.rawValue)/\(item.tmdbID)/images", ["include_image_language": "en,null"])
+        let textless = (raw?.posters ?? []).filter { $0.iso6391 == nil }
+        let poster = textless.max { ($0.voteAverage ?? 0, $0.width ?? 0) < ($1.voteAverage ?? 0, $1.width ?? 0) }
+        return (raw.flatMap(bestLogo), poster?.filePath)
+    }
+
+    static var todayISO: String {
+        Date.now.formatted(.iso8601.year().month().day())
+    }
+
+    /// Best English (else language-less) logo: the top PNG, plus the top SVG as a backup.
+    fileprivate static func bestLogo(_ images: RawImages) -> LogoArt? {
+        let logos = images.logos ?? []
+        let english = logos.filter { $0.iso6391 == "en" }
+        let pool = english.isEmpty ? logos.filter { $0.iso6391 == nil } : english
+        func best(_ list: [RawImages.Logo]) -> String? {
+            list.max { ($0.voteAverage ?? 0, $0.width ?? 0) < ($1.voteAverage ?? 0, $1.width ?? 0) }?.filePath
+        }
+        let isSVG = { (logo: RawImages.Logo) in logo.filePath.lowercased().hasSuffix(".svg") }
+        let art = LogoArt(
+            svg: image(best(pool.filter(isSVG)), size: "original"),
+            png: image(best(pool.filter { !isSVG($0) }), size: "w500")
+        )
+        return art.svg == nil && art.png == nil ? nil : art
+    }
+}
+
+// MARK: - Raw TMDB payloads
+
+private struct Page: Decodable, Sendable {
+    let results: [RawItem]
+}
+
+private struct RawItem: Decodable, Sendable {
+    let id: Int
+    let mediaType: String?
+    let title: String?
+    let name: String?
+    let overview: String?
+    let posterPath: String?
+    let backdropPath: String?
+    let voteAverage: Double?
+    let voteCount: Int?
+    let releaseDate: String?
+    let firstAirDate: String?
+    let genreIds: [Int]?
+
+    func item(defaultType: MediaType?) -> MediaItem? {
+        // search/multi also returns people; skip anything that isn't a movie or show.
+        let type = mediaType.flatMap(MediaType.init(rawValue:)) ?? (mediaType == nil ? defaultType : nil)
+        guard let type, let title = title ?? name, !title.isEmpty else { return nil }
+        return MediaItem(
+            tmdbID: id, mediaType: type, title: title, overview: overview ?? "",
+            posterPath: posterPath, backdropPath: backdropPath,
+            voteAverage: voteAverage ?? 0, voteCount: voteCount ?? 0,
+            releaseDate: (releaseDate ?? firstAirDate).flatMap { $0.isEmpty ? nil : $0 },
+            genreIDs: genreIds ?? []
+        )
+    }
+}
+
+private struct RawImages: Decodable, Sendable {
+    struct Logo: Decodable, Sendable {
+        let filePath: String
+        let iso6391: String?
+        let voteAverage: Double?
+        let width: Int?
+
+        enum CodingKeys: String, CodingKey {
+            case filePath, voteAverage, width
+            case iso6391 = "iso6391"
+        }
+    }
+    let logos: [Logo]?
+    /// Same fields as logos; `iso6391 == nil` marks textless key art.
+    let posters: [Logo]?
+}
+
+private struct RawDetails: Decodable, Sendable {
+    struct Named: Decodable, Sendable { let name: String }
+    struct Credits: Decodable, Sendable {
+        struct Cast: Decodable, Sendable { let id: Int; let name: String; let character: String?; let profilePath: String? }
+        struct Crew: Decodable, Sendable { let name: String; let job: String? }
+        let cast: [Cast]?
+        let crew: [Crew]?
+    }
+    struct Videos: Decodable, Sendable {
+        struct Video: Decodable, Sendable { let key: String; let site: String; let type: String; let official: Bool? }
+        let results: [Video]
+    }
+    struct ReleaseDates: Decodable, Sendable {
+        struct Country: Decodable, Sendable {
+            struct Release: Decodable, Sendable { let certification: String? }
+            let iso31661: String
+            let releaseDates: [Release]
+
+            enum CodingKeys: String, CodingKey {
+                case releaseDates
+                case iso31661 = "iso31661"
+            }
+        }
+        let results: [Country]
+    }
+    struct ContentRatings: Decodable, Sendable {
+        struct Rating: Decodable, Sendable {
+            let iso31661: String
+            let rating: String?
+
+            enum CodingKeys: String, CodingKey {
+                case rating
+                case iso31661 = "iso31661"
+            }
+        }
+        let results: [Rating]
+    }
+    struct Season: Decodable, Sendable { let seasonNumber: Int; let name: String?; let episodeCount: Int? }
+
+    let id: Int
+    let title: String?
+    let name: String?
+    let overview: String?
+    let tagline: String?
+    let posterPath: String?
+    let backdropPath: String?
+    let voteAverage: Double?
+    let voteCount: Int?
+    let releaseDate: String?
+    let firstAirDate: String?
+    let genres: [Named]?
+    let runtime: Int?
+    let episodeRunTime: [Int]?
+    let numberOfSeasons: Int?
+    let numberOfEpisodes: Int?
+    let seasons: [Season]?
+    let status: String?
+    let createdBy: [Named]?
+    let credits: Credits?
+    let videos: Videos?
+    let similar: Page?
+    let releaseDates: ReleaseDates?
+    let contentRatings: ContentRatings?
+    let images: RawImages?
+
+    func details(type: MediaType) -> TitleDetails {
+        let item = MediaItem(
+            tmdbID: id, mediaType: type, title: title ?? name ?? "", overview: overview ?? "",
+            posterPath: posterPath, backdropPath: backdropPath,
+            voteAverage: voteAverage ?? 0, voteCount: voteCount ?? 0,
+            releaseDate: (releaseDate ?? firstAirDate).flatMap { $0.isEmpty ? nil : $0 },
+            genreIDs: []
+        )
+
+        let certification: String? = switch type {
+        case .movie:
+            releaseDates?.results.first { $0.iso31661 == "US" }?
+                .releaseDates.compactMap(\.certification).first { !$0.isEmpty }
+        case .tv:
+            contentRatings?.results.first { $0.iso31661 == "US" }?.rating.flatMap { $0.isEmpty ? nil : $0 }
+        }
+
+        let youtube = (videos?.results ?? []).filter { $0.site == "YouTube" }
+        let trailer = youtube.first { $0.type == "Trailer" && $0.official == true }
+            ?? youtube.first { $0.type == "Trailer" }
+            ?? youtube.first { $0.type == "Teaser" }
+
+        let creators = type == .tv
+            ? (createdBy ?? []).map(\.name)
+            : (credits?.crew ?? []).filter { $0.job == "Director" }.map(\.name)
+
+        return TitleDetails(
+            item: item,
+            tagline: tagline.flatMap { $0.isEmpty ? nil : $0 },
+            genres: (genres ?? []).map(\.name),
+            runtimeMinutes: runtime ?? episodeRunTime?.first,
+            numberOfSeasons: numberOfSeasons,
+            numberOfEpisodes: numberOfEpisodes,
+            seasons: (seasons ?? [])
+                .filter { $0.seasonNumber > 0 && ($0.episodeCount ?? 0) > 0 }
+                .map { SeasonSummary(seasonNumber: $0.seasonNumber, name: $0.name ?? "Season \($0.seasonNumber)", episodeCount: $0.episodeCount ?? 0) },
+            certification: certification,
+            status: status,
+            cast: (credits?.cast ?? []).prefix(20).map {
+                CastMember(id: $0.id, name: $0.name, character: $0.character ?? "", profilePath: $0.profilePath)
+            },
+            creators: Array(creators.prefix(3)),
+            trailerKey: trailer?.key,
+            similar: (similar?.results ?? []).compactMap { $0.item(defaultType: type) }.filter { $0.posterPath != nil },
+            logo: images.flatMap(TMDB.bestLogo)
+        )
+    }
+}
+
+private struct RawSeason: Decodable, Sendable {
+    struct RawEpisode: Decodable, Sendable {
+        let id: Int
+        let episodeNumber: Int
+        let name: String
+        let overview: String?
+        let stillPath: String?
+        let runtime: Int?
+        let airDate: String?
+        let voteAverage: Double?
+    }
+    let episodes: [RawEpisode]
+}
+
+// MARK: - Genres
+
+enum Genres {
+    /// TMDB movie + TV genre ids (stable, so bundled instead of fetched).
+    static let names: [Int: String] = [
+        28: "Action", 12: "Adventure", 16: "Animation", 35: "Comedy", 80: "Crime", 99: "Documentary",
+        18: "Drama", 10751: "Family", 14: "Fantasy", 36: "History", 27: "Horror", 10402: "Music",
+        9648: "Mystery", 10749: "Romance", 878: "Sci-Fi", 10770: "TV Movie", 53: "Thriller", 10752: "War",
+        37: "Western", 10759: "Action & Adventure", 10762: "Kids", 10763: "News", 10764: "Reality",
+        10765: "Sci-Fi & Fantasy", 10766: "Soap", 10767: "Talk", 10768: "War & Politics",
+    ]
+}

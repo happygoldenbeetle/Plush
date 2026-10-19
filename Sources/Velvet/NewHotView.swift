@@ -1,0 +1,137 @@
+import SwiftUI
+
+/// "New & Hot": upcoming releases and what's trending this week.
+struct NewHotView: View {
+    enum Section: String, CaseIterable, Identifiable {
+        case comingSoon = "Coming Soon"
+        case trending = "Everyone's Watching"
+        var id: String { rawValue }
+    }
+
+    @State private var section: Section = .comingSoon
+    @State private var comingSoon: [MediaItem] = []
+    @State private var trending: [MediaItem] = []
+    @State private var error: String?
+
+    private var items: [MediaItem] { section == .comingSoon ? comingSoon : trending }
+
+    var body: some View {
+        NavigationStack {
+            ScrollView {
+                VStack(spacing: 20) {
+                    Picker("Section", selection: $section) {
+                        ForEach(Section.allCases) { Text($0.rawValue).tag($0) }
+                    }
+                    .pickerStyle(.segmented)
+                    .padding(.horizontal)
+
+                    if let error, items.isEmpty {
+                        ErrorState(message: error) { await load() }
+                    } else if items.isEmpty {
+                        ProgressView().padding(.top, 120)
+                    } else {
+                        LazyVStack(spacing: 28) {
+                            ForEach(items) { item in
+                                NavigationLink(value: item) {
+                                    ReleaseCard(item: item, showDate: section == .comingSoon)
+                                }
+                                .buttonStyle(.plain)
+                            }
+                        }
+                    }
+                }
+                .padding(.bottom, 24)
+            }
+            .background(Color.velvetBackground)
+            .scrollEdgeEffectStyle(.soft, for: .all)
+            .pageTitle("New & Hot")
+            .navigationDestination(for: MediaItem.self) { DetailView(item: $0) }
+            .task { if comingSoon.isEmpty { await load() } }
+        }
+    }
+
+    private func load() async {
+        error = nil
+        let today = TMDB.todayISO
+        async let movies = TMDB.list("/discover/movie", [
+            "primary_release_date.gte": today, "sort_by": "popularity.desc", "with_release_type": "2|3",
+        ], type: .movie)
+        async let shows = TMDB.list("/discover/tv", [
+            "first_air_date.gte": today, "sort_by": "popularity.desc", "with_original_language": "en",
+        ], type: .tv)
+        async let hot = TMDB.list("/trending/all/week")
+
+        do {
+            let upcoming = try await (movies + shows).filter { $0.backdropPath != nil && $0.releaseDate != nil }
+            comingSoon = upcoming.sorted { ($0.releaseDate ?? "") < ($1.releaseDate ?? "") }
+            trending = try await hot.filter { $0.backdropPath != nil }
+        } catch {
+            self.error = "Couldn't load releases. \(error.localizedDescription)"
+        }
+    }
+}
+
+private struct ReleaseCard: View {
+    @Environment(MyList.self) private var myList
+    let item: MediaItem
+    let showDate: Bool
+
+    private var date: Date? {
+        item.releaseDate.flatMap { try? Date($0, strategy: .iso8601.year().month().day()) }
+    }
+
+    var body: some View {
+        HStack(alignment: .top, spacing: 12) {
+            if showDate, let date {
+                VStack(spacing: 0) {
+                    Text(date.formatted(.dateTime.month(.abbreviated)).uppercased())
+                        .font(.caption.bold())
+                        .foregroundStyle(.secondary)
+                    Text(date.formatted(.dateTime.day()))
+                        .font(.title.bold())
+                        .foregroundStyle(.white)
+                }
+                .frame(width: 44)
+            }
+
+            VStack(alignment: .leading, spacing: 10) {
+                Color.clear
+                    .aspectRatio(16 / 9, contentMode: .fit)
+                    .overlay { RemoteImage(url: TMDB.image(item.backdropPath, size: "w780"), fallbackText: item.title) }
+                    .clipShape(.rect(cornerRadius: 10))
+
+                HStack(alignment: .top) {
+                    Text(item.title)
+                        .font(.title3.bold())
+                        .foregroundStyle(.white)
+                    Spacer()
+                    Button {
+                        myList.toggle(item)
+                    } label: {
+                        Image(systemName: myList.contains(item) ? "checkmark" : "plus")
+                            .font(.headline)
+                            .frame(width: 36, height: 36)
+                            .contentTransition(.symbolEffect(.replace))
+                    }
+                    .buttonStyle(.glass)
+                }
+
+                if showDate, let date {
+                    Text("Coming \(date.formatted(.dateTime.weekday(.wide).month(.wide).day()))")
+                        .font(.subheadline.weight(.semibold))
+                        .foregroundStyle(Color.velvetRed)
+                }
+                MetadataLine(parts: [item.mediaType.label] + Array(item.genreNames.prefix(2)), rating: item.rating)
+                    .font(.caption)
+                if !item.overview.isEmpty {
+                    Text(item.overview)
+                        .font(.subheadline)
+                        .foregroundStyle(.white.opacity(0.75))
+                        .lineLimit(3)
+                }
+            }
+        }
+        .padding(.horizontal)
+        .contentShape(.rect)
+    }
+}

@@ -1,0 +1,221 @@
+import SwiftUI
+
+/// The user's saved titles ("My List"), persisted on the phone.
+@MainActor
+@Observable
+final class MyList {
+    private(set) var items: [MediaItem] = []
+    private static let key = "VelvetMyList"
+
+    init() {
+        if let data = UserDefaults.standard.data(forKey: Self.key),
+           let saved = try? JSONDecoder().decode([MediaItem].self, from: data) {
+            items = saved
+        }
+    }
+
+    func contains(_ item: MediaItem) -> Bool {
+        items.contains { $0.id == item.id }
+    }
+
+    func toggle(_ item: MediaItem) {
+        if let index = items.firstIndex(where: { $0.id == item.id }) {
+            items.remove(at: index)
+        } else {
+            items.insert(item, at: 0)
+        }
+        save()
+    }
+
+    private func save() {
+        if let data = try? JSONEncoder().encode(items) {
+            UserDefaults.standard.set(data, forKey: Self.key)
+        }
+    }
+}
+
+/// One horizontal row on a browse page.
+struct RowSpec: Sendable {
+    let title: String
+    var ranked = false
+    let load: @Sendable () async throws -> [MediaItem]
+}
+
+/// The chips at the top of Home, each with its own hero and rows (mirrors the Electron app's pages).
+enum Category: String, CaseIterable, Identifiable, Sendable {
+    case all = "All"
+    case movies = "Movies"
+    case shows = "Shows"
+    case anime = "Anime"
+
+    var id: String { rawValue }
+
+    private static let animeTV = ["with_genres": "16", "with_original_language": "ja"]
+    private static let animeMovie = ["with_genres": "16", "with_original_language": "ja"]
+
+    /// Where the hero banner is picked from.
+    var heroSource: RowSpec {
+        switch self {
+        case .all: RowSpec(title: "") { try await TMDB.list("/trending/all/week") }
+        case .movies: RowSpec(title: "") { try await TMDB.list("/trending/movie/week", type: .movie) }
+        case .shows: RowSpec(title: "") { try await TMDB.list("/trending/tv/week", type: .tv) }
+        case .anime: RowSpec(title: "") {
+            try await TMDB.list("/discover/tv", Self.animeTV.merging(["sort_by": "popularity.desc"]) { $1 }, type: .tv)
+        }
+        }
+    }
+
+    var rows: [RowSpec] {
+        switch self {
+        case .all: [
+            RowSpec(title: "Top 10 Today", ranked: true) { try await TMDB.list("/trending/all/day") },
+            RowSpec(title: "Trending Now") { try await TMDB.list("/trending/all/week") },
+            RowSpec(title: "Popular Movies") { try await TMDB.list("/movie/popular", type: .movie) },
+            RowSpec(title: "Popular TV Shows") { try await TMDB.list("/tv/popular", type: .tv) },
+            RowSpec(title: "Action Movies") {
+                try await TMDB.list("/discover/movie", ["with_genres": "28", "sort_by": "popularity.desc", "vote_count.gte": "200"], type: .movie)
+            },
+            RowSpec(title: "K-Dramas") {
+                try await TMDB.list("/discover/tv", ["with_origin_country": "KR", "with_genres": "18", "sort_by": "popularity.desc", "vote_count.gte": "100"], type: .tv)
+            },
+            RowSpec(title: "Anime Spotlight") {
+                try await TMDB.list("/discover/tv", Self.animeTV.merging(["sort_by": "popularity.desc"]) { $1 }, type: .tv)
+            },
+            RowSpec(title: "Critically Acclaimed Movies") { try await TMDB.list("/movie/top_rated", type: .movie) },
+            RowSpec(title: "Critically Acclaimed Shows") { try await TMDB.list("/tv/top_rated", type: .tv) },
+        ]
+        case .movies: [
+            RowSpec(title: "Top 10 Movies Today", ranked: true) { try await TMDB.list("/trending/movie/day", type: .movie) },
+            RowSpec(title: "Popular Movies") { try await TMDB.list("/movie/popular", type: .movie) },
+            RowSpec(title: "Now Playing") { try await TMDB.list("/movie/now_playing", type: .movie) },
+            RowSpec(title: "Top Rated") { try await TMDB.list("/movie/top_rated", type: .movie) },
+            RowSpec(title: "Action Hits") {
+                try await TMDB.list("/discover/movie", ["with_genres": "28", "sort_by": "popularity.desc", "vote_count.gte": "200"], type: .movie)
+            },
+            RowSpec(title: "Crime Thrillers") {
+                try await TMDB.list("/discover/movie", ["with_genres": "80,53", "sort_by": "popularity.desc", "vote_count.gte": "200"], type: .movie)
+            },
+            RowSpec(title: "Sci-Fi Adventures") {
+                try await TMDB.list("/discover/movie", ["with_genres": "878,12", "sort_by": "popularity.desc", "vote_count.gte": "200"], type: .movie)
+            },
+            RowSpec(title: "Comedies") {
+                try await TMDB.list("/discover/movie", ["with_genres": "35", "sort_by": "popularity.desc", "vote_count.gte": "200"], type: .movie)
+            },
+        ]
+        case .shows: [
+            RowSpec(title: "Top 10 Shows Today", ranked: true) { try await TMDB.list("/trending/tv/day", type: .tv) },
+            RowSpec(title: "Popular TV Shows") { try await TMDB.list("/tv/popular", type: .tv) },
+            RowSpec(title: "Airing Today") { try await TMDB.list("/tv/airing_today", type: .tv) },
+            RowSpec(title: "On The Air") { try await TMDB.list("/tv/on_the_air", type: .tv) },
+            RowSpec(title: "Top Rated") { try await TMDB.list("/tv/top_rated", type: .tv) },
+            RowSpec(title: "K-Dramas") {
+                try await TMDB.list("/discover/tv", ["with_origin_country": "KR", "with_genres": "18", "sort_by": "popularity.desc", "vote_count.gte": "100"], type: .tv)
+            },
+            RowSpec(title: "Crime Series") {
+                try await TMDB.list("/discover/tv", ["with_genres": "80", "sort_by": "popularity.desc", "vote_count.gte": "100"], type: .tv)
+            },
+            RowSpec(title: "Sci-Fi & Fantasy") {
+                try await TMDB.list("/discover/tv", ["with_genres": "10765", "sort_by": "popularity.desc", "vote_count.gte": "100"], type: .tv)
+            },
+        ]
+        case .anime: [
+            RowSpec(title: "Popular Anime Series", ranked: true) {
+                try await TMDB.list("/discover/tv", Self.animeTV.merging(["sort_by": "popularity.desc"]) { $1 }, type: .tv)
+            },
+            RowSpec(title: "Top Rated Anime Series") {
+                try await TMDB.list("/discover/tv", Self.animeTV.merging(["sort_by": "vote_average.desc", "vote_count.gte": "200"]) { $1 }, type: .tv)
+            },
+            RowSpec(title: "Fantasy Anime") {
+                try await TMDB.list("/discover/tv", ["with_genres": "16,10765", "with_original_language": "ja", "sort_by": "popularity.desc", "vote_count.gte": "100"], type: .tv)
+            },
+            RowSpec(title: "Shonen Adventure") {
+                try await TMDB.list("/discover/tv", ["with_genres": "16,10759", "with_original_language": "ja", "sort_by": "popularity.desc", "vote_count.gte": "100"], type: .tv)
+            },
+            RowSpec(title: "Popular Anime Movies") {
+                try await TMDB.list("/discover/movie", Self.animeMovie.merging(["sort_by": "popularity.desc"]) { $1 }, type: .movie)
+            },
+            RowSpec(title: "Top Rated Anime Movies") {
+                try await TMDB.list("/discover/movie", Self.animeMovie.merging(["sort_by": "vote_average.desc", "vote_count.gte": "200"]) { $1 }, type: .movie)
+            },
+            RowSpec(title: "Anime Movie Gems") {
+                try await TMDB.list("/discover/movie", ["with_genres": "16,14", "with_original_language": "ja", "sort_by": "popularity.desc", "vote_count.gte": "100"], type: .movie)
+            },
+        ]
+        }
+    }
+}
+
+/// One BrowseFeed per Home chip, owned by the app so loaded rows survive view rebuilds.
+@MainActor
+@Observable
+final class HomeFeeds {
+    private let feeds = Dictionary(uniqueKeysWithValues: Category.allCases.map { ($0, BrowseFeed(category: $0)) })
+
+    func feed(for category: Category) -> BrowseFeed { feeds[category]! }
+}
+
+/// Loaded hero + rows for one category; kept around so switching chips doesn't refetch.
+@MainActor
+@Observable
+final class BrowseFeed {
+    struct LoadedRow: Identifiable {
+        let id: Int
+        let title: String
+        let ranked: Bool
+        let items: [MediaItem]
+    }
+
+    let category: Category
+    private(set) var hero: MediaItem?
+    private(set) var heroLogo: LogoArt?
+    /// Textless portrait key art for the hero, when TMDB has some (else the backdrop is used).
+    private(set) var heroPoster: String?
+    private(set) var rows: [LoadedRow] = []
+    private(set) var isLoading = false
+    private(set) var error: String?
+
+    init(category: Category) {
+        self.category = category
+    }
+
+    func loadIfNeeded() async {
+        guard rows.isEmpty, !isLoading else { return }
+        await load()
+    }
+
+    func load() async {
+        isLoading = true
+        error = nil
+        defer { isLoading = false }
+
+        let specs = category.rows
+        async let heroCandidates = try? category.heroSource.load()
+        let loaded = await withTaskGroup(of: (Int, [MediaItem]?).self) { group in
+            for (index, spec) in specs.enumerated() {
+                group.addTask { (index, try? await spec.load()) }
+            }
+            var results = [Int: [MediaItem]]()
+            for await (index, items) in group { results[index] = items }
+            return results
+        }
+
+        let newRows = specs.enumerated().compactMap { index, spec -> LoadedRow? in
+            let items = (loaded[index] ?? []).filter { $0.posterPath != nil }
+            return items.isEmpty ? nil : LoadedRow(id: index, title: spec.title, ranked: spec.ranked, items: spec.ranked ? Array(items.prefix(10)) : items)
+        }
+
+        if newRows.isEmpty {
+            error = "Couldn't load titles. Check your internet connection and pull to retry."
+            return
+        }
+        rows = newRows
+
+        if let pick = (await heroCandidates ?? []).filter({ $0.backdropPath != nil }).prefix(10).randomElement() {
+            // Look the logo up before showing the hero, so its plain-text title never flashes first.
+            let art = await TMDB.heroArt(for: pick)
+            heroLogo = art.logo
+            heroPoster = art.poster
+            hero = pick
+        }
+    }
+}
