@@ -102,6 +102,9 @@ private struct HeroSection: View {
     @State private var currentID: String?
     /// Bumped only on a real swipe, so a category switch resetting the pager doesn't buzz.
     @State private var swipes = 0
+    /// How far through the pages the swipe is (1.5 = halfway from the second to the third),
+    /// which drives the artwork cross-fade.
+    @State private var progress: CGFloat = 0
 
     private var currentIndex: Int {
         heroes.firstIndex { $0.id == currentID } ?? 0
@@ -140,6 +143,8 @@ private struct HeroSection: View {
                     .mask { HeroBackdropFade() }
                     .padding(.top, -stretch)
                     .transition(.opacity)
+            } else {
+                artwork
             }
         }
         .background {
@@ -149,9 +154,34 @@ private struct HeroSection: View {
         }
         .animation(.easeInOut(duration: 0.35), value: current?.id)
         .animation(.easeInOut(duration: 0.35), value: heroes.count)
-        .onChange(of: heroes.first?.id) { currentID = nil }
+        .onChange(of: heroes.first?.id) { currentID = nil; progress = 0 }
         .onChange(of: currentID) { _, id in if id != nil { swipes += 1 } }
         .sensoryFeedback(.selection, trigger: swipes)
+    }
+
+    /// The titles' artwork stays put behind the sliding logos and buttons and cross-fades as you
+    /// swipe, so there's never a hard seam between pages or past the last one. Each title fades in
+    /// over the one before it, so halfway through it's a clean blend rather than a dim mix.
+    private var artwork: some View {
+        let shown = min(max(progress, 0), CGFloat(heroes.count - 1))
+        return ZStack {
+            ForEach(Array(heroes.enumerated()), id: \.element.id) { index, hero in
+                if let artwork = hero.art.artwork {
+                    Image(uiImage: artwork)
+                        .resizable()
+                        .scaledToFill()
+                        .frame(maxWidth: .infinity, maxHeight: .infinity)
+                        .clipped()
+                        .opacity(index == 0 ? 1 : min(max(shown - CGFloat(index - 1), 0), 1))
+                }
+            }
+        }
+        .mask { HeroBackdropFade() }
+        // Apple Music-style stretchy header: pinned to the top edge while pulling,
+        // growing taller so the fill-scaled artwork zooms into the gap.
+        .padding(.top, -stretch)
+        .id(heroes.first?.id)
+        .transition(.opacity)
     }
 
     private var pager: some View {
@@ -160,9 +190,6 @@ private struct HeroSection: View {
                 ForEach(heroes) { hero in
                     HeroPage(hero: hero, topInset: topInset, stretch: stretch, holdingButton: $holdingButton)
                         .containerRelativeFrame(.horizontal)
-                        // Fill-scaled artwork must never spill sideways onto the neighbouring
-                        // page; only the sides are clipped so pulling down still stretches it up.
-                        .clipShape(SideClip())
                 }
             }
             .scrollTargetLayout()
@@ -170,9 +197,12 @@ private struct HeroSection: View {
         .scrollTargetBehavior(.paging)
         .scrollPosition(id: $currentID)
         .scrollIndicators(.hidden)
-        // Lets the artwork stretch up past the pager while pulling down.
-        .scrollClipDisabled()
         .scrollDisabled(holdingButton)
+        .onScrollGeometryChange(for: CGFloat.self) { geo in
+            (geo.contentOffset.x + geo.contentInsets.leading) / max(geo.containerSize.width, 1)
+        } action: { _, value in
+            progress = value
+        }
     }
 }
 
@@ -186,20 +216,13 @@ private struct PageDots: View {
             ForEach(0..<count, id: \.self) { index in
                 Capsule()
                     .fill(.white.opacity(index == current ? 0.95 : 0.4))
-                    .frame(width: index == current ? 28 : 6, height: 6)
+                    .frame(width: index == current ? 40 : 6, height: 6)
             }
         }
         .animation(.snappy, value: current)
         .allowsHitTesting(false)
         .accessibilityElement()
         .accessibilityLabel("Featured title \(current + 1) of \(count)")
-    }
-}
-
-/// Clips only left and right, leaving the top and bottom open (for the stretchy pull-down).
-private struct SideClip: Shape {
-    func path(in rect: CGRect) -> Path {
-        Path(rect.insetBy(dx: 0, dy: -4000))
     }
 }
 
@@ -219,7 +242,7 @@ private struct HeroBackdropFade: View {
     }
 }
 
-/// One featured title: its artwork, logo, genres and round actions.
+/// One featured title's logo, genres and round actions (the artwork is drawn behind the pager).
 private struct HeroPage: View {
     @Environment(MyList.self) private var myList
     @Environment(\.openURL) private var openURL
@@ -262,19 +285,6 @@ private struct HeroPage: View {
         .padding(.bottom, 44)
         .frame(maxWidth: .infinity, maxHeight: .infinity)
         .foregroundStyle(.white)
-        .background {
-            if let artwork = hero.art.artwork {
-                Image(uiImage: artwork)
-                    .resizable()
-                    .scaledToFill()
-                    .frame(maxWidth: .infinity, maxHeight: .infinity)
-                    .clipped()
-                    .mask { HeroBackdropFade() }
-                    // Apple Music-style stretchy header: pinned to the top edge while pulling,
-                    // growing taller so the fill-scaled artwork zooms into the gap.
-                    .padding(.top, -stretch)
-            }
-        }
     }
 
     private var actions: some View {
