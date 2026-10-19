@@ -1,6 +1,6 @@
 {
-  "build": 59,
-  "version": "1.0.59",
-  "notes": "Details page also falls back to a title's own-language logo when there is no English one.",
+  "build": 60,
+  "version": "1.0.60",
+  "notes": "Hero stays on the first title while the others load, instead of sliding away to the last.",
   "ipa": "com.spotify.client.ipa"
 }

@@ -98,10 +98,9 @@ private struct HeroSection: View {
     let topInset: CGFloat
     let stretch: CGFloat
     @Binding var holdingButton: Bool
-    /// The page in view; nil until the user swipes (meaning the first).
+    /// The page in view. Pinned to the first title as soon as it loads, so the pager stays on it
+    /// while the others are added after it (left unset, the scroll view drifted along to the last).
     @State private var currentID: String?
-    /// Bumped only on a real swipe, so a category switch resetting the pager doesn't buzz.
-    @State private var swipes = 0
     /// How far through the pages the swipe is (1.5 = halfway from the second to the third),
     /// which drives the artwork cross-fade.
     @State private var progress: CGFloat = 0
@@ -154,9 +153,15 @@ private struct HeroSection: View {
         }
         .animation(.easeInOut(duration: 0.35), value: current?.id)
         .animation(.easeInOut(duration: 0.35), value: heroes.count)
-        .onChange(of: heroes.first?.id) { currentID = nil; progress = 0 }
-        .onChange(of: currentID) { _, id in if id != nil { swipes += 1 } }
-        .sensoryFeedback(.selection, trigger: swipes)
+        .onChange(of: heroes.first?.id, initial: true) {
+            currentID = heroes.first?.id
+            progress = 0
+        }
+        // Buzz on a swipe between this category's titles, not when switching category resets it.
+        .sensoryFeedback(trigger: currentID) { old, new in
+            guard let old, new != nil, heroes.contains(where: { $0.id == old }) else { return nil }
+            return .selection
+        }
     }
 
     /// The titles' artwork stays put behind the sliding logos and buttons and cross-fades as you
@@ -196,6 +201,9 @@ private struct HeroSection: View {
         }
         .scrollTargetBehavior(.paging)
         .scrollPosition(id: $currentID)
+        // Titles arrive one by one; keep the pages anchored to the left edge as the row grows.
+        .defaultScrollAnchor(.leading)
+        .defaultScrollAnchor(.leading, for: .sizeChanges)
         .scrollIndicators(.hidden)
         .scrollDisabled(holdingButton)
         .onScrollGeometryChange(for: CGFloat.self) { geo in
