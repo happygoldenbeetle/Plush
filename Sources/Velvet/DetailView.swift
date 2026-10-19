@@ -45,7 +45,7 @@ struct DetailView: View {
                 if let details {
                     if !details.genres.isEmpty { genreChips(details.genres) }
                     if item.mediaType == .tv, !details.seasons.isEmpty { seasonSection(details) }
-                    if !details.cast.isEmpty { castRow(details.cast) }
+                    if !details.cast.isEmpty || !details.creators.isEmpty { castRow(details) }
                     if !details.similar.isEmpty { moreLikeThis(details.similar) }
                 } else if let loadError {
                     ErrorState(message: loadError) { await load() }
@@ -118,7 +118,7 @@ struct DetailView: View {
                             .mask { bannerFade }
                             .transition(.opacity)
                     } else if art == nil {
-                        Color.velvetCard
+                        Color.velvetFill
                             .shimmer()
                             .mask { bannerFade }
                             .transition(.opacity)
@@ -222,9 +222,6 @@ struct DetailView: View {
     private var credits: some View {
         if let details {
             VStack(alignment: .leading, spacing: 4) {
-                if !details.creators.isEmpty {
-                    creditLine(item.mediaType == .tv ? "Created by" : "Director", details.creators)
-                }
                 if let status = details.status, item.mediaType == .tv {
                     creditLine("Status", [status])
                 }
@@ -291,10 +288,12 @@ struct DetailView: View {
                     }
                 } label: {
                     DropdownLabel(title: details.seasons.first { $0.seasonNumber == season }?.name ?? "Season \(season)")
-                        .padding(.horizontal, 14)
-                        .padding(.vertical, 9)
-                        .glassEffect(.regular.interactive(), in: .capsule)
                 }
+                // The system glass button, like the Trailer / My List buttons: it grows and morphs
+                // into the menu itself, where a hand-made glass capsule got cut off at the sides.
+                .buttonStyle(.glass)
+                .buttonBorderShape(.capsule)
+                .fixedSize()
                 .sensoryFeedback(.selection, trigger: season)
             }
             .padding(.horizontal)
@@ -324,32 +323,43 @@ struct DetailView: View {
         .task(id: season) { await loadSeason(season) }
     }
 
-    private func castRow(_ cast: [CastMember]) -> some View {
+    /// Director (or a show's creators) first, a thin divider, then the cast.
+    private func castRow(_ details: TitleDetails) -> some View {
         VStack(alignment: .leading, spacing: 10) {
             SectionHeader(title: "Cast")
             ScrollView(.horizontal) {
                 LazyHStack(alignment: .top, spacing: 14) {
-                    ForEach(cast) { member in
-                        VStack(spacing: 6) {
-                            RemoteImage(url: member.photoURL, fallbackText: String(member.name.prefix(1)))
-                                .frame(width: 76, height: 76)
-                                .clipShape(.circle)
-                            Text(member.name)
-                                .font(.caption.weight(.semibold))
-                                .lineLimit(2)
-                            Text(member.character)
-                                .font(.caption2)
-                                .foregroundStyle(.secondary)
-                                .lineLimit(1)
-                        }
-                        .multilineTextAlignment(.center)
-                        .frame(width: 86)
+                    ForEach(details.creators) { personCard($0) }
+                    if !details.creators.isEmpty, !details.cast.isEmpty {
+                        // See-through white, so it reads on black and on any title colour alike.
+                        Capsule()
+                            .fill(.white.opacity(0.2))
+                            .frame(width: 1, height: 64)
+                            .padding(.top, 6)
                     }
+                    ForEach(details.cast) { personCard($0) }
                 }
                 .padding(.horizontal)
             }
             .scrollIndicators(.hidden)
         }
+    }
+
+    private func personCard(_ member: CastMember) -> some View {
+        VStack(spacing: 6) {
+            RemoteImage(url: member.photoURL, fallbackText: String(member.name.prefix(1)))
+                .frame(width: 76, height: 76)
+                .clipShape(.circle)
+            Text(member.name)
+                .font(.caption.weight(.semibold))
+                .lineLimit(2)
+            Text(member.character)
+                .font(.caption2)
+                .foregroundStyle(.secondary)
+                .lineLimit(1)
+        }
+        .multilineTextAlignment(.center)
+        .frame(width: 86)
     }
 
     private func moreLikeThis(_ similar: [MediaItem]) -> some View {
@@ -417,13 +427,30 @@ private struct EpisodeRow: View {
                     .font(.caption)
                     .foregroundStyle(.secondary)
                 }
+                .frame(maxWidth: .infinity, alignment: .leading)
+
+                if !episode.overview.isEmpty {
+                    Button {
+                        withAnimation(.snappy) { expanded.toggle() }
+                    } label: {
+                        Image(systemName: expanded ? "info.circle.fill" : "info.circle")
+                            .font(.title3)
+                            .foregroundStyle(.white.opacity(expanded ? 0.95 : 0.6))
+                            .contentTransition(.symbolEffect(.replace))
+                            .frame(width: 36, height: 36)
+                            .contentShape(.rect)
+                    }
+                    .buttonStyle(.plain)
+                    .accessibilityLabel(expanded ? "Hide episode synopsis" : "Show episode synopsis")
+                    .sensoryFeedback(.selection, trigger: expanded)
+                }
             }
-            if !episode.overview.isEmpty {
+            // Hidden until asked for, since an episode's synopsis can give away what happens.
+            if expanded {
                 Text(episode.overview)
                     .font(.caption)
                     .foregroundStyle(.white.opacity(0.75))
-                    .lineLimit(expanded ? nil : 3)
-                    .onTapGesture { withAnimation { expanded.toggle() } }
+                    .transition(.opacity.combined(with: .move(edge: .top)))
             }
         }
     }

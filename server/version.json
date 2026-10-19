@@ -1,6 +1,6 @@
 {
-  "build": 86,
-  "version": "1.0.86",
-  "notes": "Hold More Like This posters for a preview; preview and details always show the same cover.",
+  "build": 87,
+  "version": "1.0.87",
+  "notes": "Season menu no longer clipped; episode synopses hidden behind an info button; director/creators lead the cast row.",
   "ipa": "com.spotify.client.ipa"
 }

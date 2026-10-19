@@ -6,6 +6,9 @@ extension Color {
     static let velvetRed = Color(red: 229 / 255, green: 9 / 255, blue: 20 / 255)
     static let velvetBackground = Color.black
     static let velvetCard = Color(white: 0.13)
+    /// Placeholder fill: the same grey as `velvetCard` on black, but see-through, so on the
+    /// details page it takes on the title's colour instead of sitting on it as a grey box.
+    static let velvetFill = Color.white.opacity(0.13)
     static let ratingYellow = Color(red: 245 / 255, green: 197 / 255, blue: 24 / 255)
 }
 
@@ -74,7 +77,7 @@ struct SkeletonBlock<S: Shape>: View {
 
     var body: some View {
         shape
-            .fill(Color.velvetCard)
+            .fill(Color.velvetFill)
             .frame(width: width, height: height)
             .shimmer()
     }
@@ -153,7 +156,7 @@ struct RemoteImage: View {
             } else if url == nil || failed {
                 placeholder
             } else {
-                Color.velvetCard.shimmer()
+                Color.velvetFill.shimmer()
             }
         }
         .task(id: url) { await load() }
@@ -175,7 +178,7 @@ struct RemoteImage: View {
 
     private var placeholder: some View {
         ZStack {
-            Color.velvetCard
+            Color.velvetFill
             if url == nil, let fallbackText {
                 Text(fallbackText)
                     .font(.caption.bold())

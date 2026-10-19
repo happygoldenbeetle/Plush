@@ -81,7 +81,8 @@ struct TitleDetails: Sendable {
     let certification: String?
     let status: String?
     let cast: [CastMember]
-    let creators: [String]
+    /// Director(s) for a film, creator(s) for a show, with photos; shown first in the cast row.
+    let creators: [CastMember]
     let trailerKey: String?
     let similar: [MediaItem]
     var logo: LogoArt?
@@ -278,9 +279,10 @@ private struct RawImages: Decodable, Sendable {
 
 private struct RawDetails: Decodable, Sendable {
     struct Named: Decodable, Sendable { let name: String }
+    struct Person: Decodable, Sendable { let id: Int; let name: String; let profilePath: String? }
     struct Credits: Decodable, Sendable {
         struct Cast: Decodable, Sendable { let id: Int; let name: String; let character: String?; let profilePath: String? }
-        struct Crew: Decodable, Sendable { let name: String; let job: String? }
+        struct Crew: Decodable, Sendable { let id: Int; let name: String; let job: String?; let profilePath: String? }
         let cast: [Cast]?
         let crew: [Crew]?
     }
@@ -333,7 +335,7 @@ private struct RawDetails: Decodable, Sendable {
     let numberOfEpisodes: Int?
     let seasons: [Season]?
     let status: String?
-    let createdBy: [Named]?
+    let createdBy: [Person]?
     let credits: Credits?
     let videos: Videos?
     let similar: Page?
@@ -363,9 +365,10 @@ private struct RawDetails: Decodable, Sendable {
             ?? youtube.first { $0.type == "Trailer" }
             ?? youtube.first { $0.type == "Teaser" }
 
-        let creators = type == .tv
-            ? (createdBy ?? []).map(\.name)
-            : (credits?.crew ?? []).filter { $0.job == "Director" }.map(\.name)
+        let creators: [CastMember] = type == .tv
+            ? (createdBy ?? []).map { CastMember(id: $0.id, name: $0.name, character: "Creator", profilePath: $0.profilePath) }
+            : (credits?.crew ?? []).filter { $0.job == "Director" }
+                .map { CastMember(id: $0.id, name: $0.name, character: "Director", profilePath: $0.profilePath) }
 
         return TitleDetails(
             item: item,
