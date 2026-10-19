@@ -20,6 +20,8 @@ struct DetailView: View {
     @State private var atTop = true
     /// How far past the top the user is pulling; the banner stretches by this much.
     @State private var stretch: CGFloat = 0
+    /// A More Like This title opened by tapping its card or its hold-menu preview.
+    @State private var opened: MediaItem?
 
     /// Shown right away from the row data, then replaced by the fuller details.
     private var shown: MediaItem { details?.item ?? item }
@@ -86,7 +88,8 @@ struct DetailView: View {
         } else {
             logo = (try? await TMDB.heroArt(for: item))?.logo ?? nil
         }
-        let loaded = await LoadedArt.load(artwork: item.backdropURL ?? item.posterURL, logo: logo)
+        let cover = TMDB.image(CoverChoice.backdrop(for: item), size: "w1280") ?? item.posterURL
+        let loaded = await LoadedArt.load(artwork: cover, logo: logo)
         let colour = if let artwork = loaded.artwork { await AccentColor.of(artwork) } else { Color?.none }
         art = loaded
         accent = colour
@@ -354,11 +357,14 @@ struct DetailView: View {
             SectionHeader(title: "More Like This")
             LazyVGrid(columns: Array(repeating: GridItem(.flexible(), spacing: 8), count: 3), spacing: 8) {
                 ForEach(similar.prefix(12)) { other in
-                    NavigationLink(value: other) { GridPoster(item: other, showsRating: false) }
-                        .buttonStyle(.plain)
+                    // Hold for the same preview menu as on Home; tap (card or preview) to open.
+                    HoldMenuCard(item: other) { GridPoster(item: other, showsRating: false) }
                 }
             }
             .padding(.horizontal)
+            // Pushed from here, so it works whichever tab's stack this page is on.
+            .environment(\.openTitle) { opened = $0 }
+            .navigationDestination(item: $opened) { DetailView(item: $0) }
         }
     }
 

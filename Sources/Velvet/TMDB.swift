@@ -438,3 +438,18 @@ enum LogoChoice {
         }
     }
 }
+
+/// The backdrop first seen for each title. TMDB's lists don't always agree on a title's backdrop
+/// (one endpoint's cache can be behind another's), so the preview and the details page stick to
+/// whichever one showed first instead of switching pictures between them.
+enum CoverChoice {
+    private static let picks = OSAllocatedUnfairLock<[String: String?]>(initialState: [:])
+
+    static func backdrop(for item: MediaItem) -> String? {
+        picks.withLock { picks in
+            if let existing = picks[item.id] { return existing }
+            picks[item.id] = item.backdropPath
+            return item.backdropPath
+        }
+    }
+}
