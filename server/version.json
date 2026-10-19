@@ -1,6 +1,6 @@
 {
-  "build": 104,
-  "version": "1.0.104",
-  "notes": "Fix launch: bigger Home cards without measuring the rows.",
+  "build": 105,
+  "version": "1.0.105",
+  "notes": "No grey ghosts when flicking through rows: cached pictures appear instantly.",
   "ipa": "com.spotify.client.ipa"
 }

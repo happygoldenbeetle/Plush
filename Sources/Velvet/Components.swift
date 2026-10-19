@@ -165,9 +165,20 @@ struct RemoteImage: View {
     private func load() async {
         guard let url, shownURL != url else { return }
         failed = false
+        // Already decoded: show it this frame, with no placeholder in between.
+        if let cached = ImageCache.image(for: url) {
+            image = cached
+            shownURL = url
+            return
+        }
+        let started = ContinuousClock.now
         if let loaded = await LoadedArt.image(url) {
             guard !Task.isCancelled else { return }
-            withAnimation(.easeOut(duration: 0.25)) {
+            // Only fade in a real download. A picture that comes back quickly (from the disk cache
+            // while flicking through a row) just appears; fading it from the grey placeholder left
+            // grey ghosts trailing across fast-scrolled rows.
+            let quick = ContinuousClock.now - started < .milliseconds(150)
+            withAnimation(quick ? nil : .easeOut(duration: 0.25)) {
                 image = loaded
                 shownURL = url
             }
