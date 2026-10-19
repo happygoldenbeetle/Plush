@@ -254,7 +254,7 @@ struct CastListView: View {
 
     @State private var opened: CastMember?
 
-    private let columns = [GridItem(.adaptive(minimum: 96), spacing: 12, alignment: .top)]
+    private let columns = Array(repeating: GridItem(.flexible(), spacing: 10), count: 3)
 
     var body: some View {
         ScrollView {
@@ -275,14 +275,56 @@ struct CastListView: View {
     private func section(_ heading: String, _ people: [CastMember]) -> some View {
         VStack(alignment: .leading, spacing: 12) {
             SectionHeader(title: heading)
-            LazyVGrid(columns: columns, spacing: 18) {
+            LazyVGrid(columns: columns, spacing: 10) {
                 ForEach(people) { member in
-                    PersonHoldCard(person: member, open: { opened = member }) {
-                        PersonCard(member: member)
+                    PersonHoldCard(person: member, cornerRadius: PersonTile.cornerRadius, open: { opened = member }) {
+                        PersonTile(member: member)
                     }
                 }
             }
             .padding(.horizontal)
         }
+    }
+}
+
+/// Rounded-square photo with the name and role on it, like the lifted preview; used in the full
+/// cast grid.
+struct PersonTile: View {
+    let member: CastMember
+    static let cornerRadius: CGFloat = 16
+
+    var body: some View {
+        Color.clear
+            .aspectRatio(1, contentMode: .fit)
+            .overlay(alignment: .top) {
+                // Photos are 2:3 portraits; show their upper part, where the face is, rather than
+                // the middle (which cut off heads).
+                GeometryReader { geo in
+                    RemoteImage(url: TMDB.image(member.profilePath, size: "w185"), fallbackText: String(member.name.prefix(1)))
+                        .frame(width: geo.size.width, height: geo.size.width * 1.5)
+                        .offset(y: -geo.size.width * 0.08)
+                }
+            }
+            .overlay {
+                LinearGradient(colors: [.clear, .black.opacity(0.7)], startPoint: .center, endPoint: .bottom)
+            }
+            .overlay(alignment: .bottomLeading) {
+                VStack(alignment: .leading, spacing: 1) {
+                    Text(member.name)
+                        .font(.caption.weight(.bold))
+                        .foregroundStyle(.white)
+                        .lineLimit(2)
+                    if !member.character.isEmpty {
+                        Text(member.character)
+                            .font(.caption2)
+                            .foregroundStyle(.white.opacity(0.75))
+                            .lineLimit(1)
+                    }
+                }
+                .shadow(color: .black.opacity(0.4), radius: 6)
+                .padding(8)
+            }
+            .clipShape(.rect(cornerRadius: Self.cornerRadius, style: .continuous))
+            .contentShape(.rect(cornerRadius: Self.cornerRadius, style: .continuous))
     }
 }

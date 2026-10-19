@@ -234,6 +234,8 @@ struct MediaPreview: View {
 /// card or the preview opens their page. Same UIKit context menu as `HoldMenuCard`.
 struct PersonHoldCard<Card: View>: UIViewRepresentable {
     let person: CastMember
+    /// Corner radius of the card as it lifts.
+    var cornerRadius: CGFloat = 12
     let open: @MainActor () -> Void
     @ViewBuilder let card: () -> Card
 
@@ -326,7 +328,7 @@ struct PersonHoldCard<Card: View>: UIViewRepresentable {
             guard let view = interaction.view else { return nil }
             let parameters = UIPreviewParameters()
             parameters.backgroundColor = .clear
-            parameters.visiblePath = UIBezierPath(roundedRect: view.bounds, cornerRadius: 12)
+            parameters.visiblePath = UIBezierPath(roundedRect: view.bounds, cornerRadius: parent.cornerRadius)
             return UITargetedPreview(view: view, parameters: parameters)
         }
 

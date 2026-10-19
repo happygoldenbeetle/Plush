@@ -1,6 +1,6 @@
 {
-  "build": 100,
-  "version": "1.0.100",
-  "notes": "Full cast with View All (every season for shows); cast sorted by name.",
+  "build": 101,
+  "version": "1.0.101",
+  "notes": "Full cast as a grid of rounded-square photo cards.",
   "ipa": "com.spotify.client.ipa"
 }
