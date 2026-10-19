@@ -419,17 +419,13 @@ private struct EpisodeRow: View {
                         if let airDate = episode.airDate, let date = try? Date(airDate, strategy: .iso8601.year().month().day()) {
                             Text(date.formatted(date: .abbreviated, time: .omitted))
                         }
-                        if episode.voteAverage > 0 {
-                            Image(systemName: "star.fill").foregroundStyle(Color.ratingYellow)
-                            Text(String(format: "%.1f", episode.voteAverage))
-                        }
                     }
                     .font(.caption)
                     .foregroundStyle(.secondary)
                 }
                 .frame(maxWidth: .infinity, alignment: .leading)
 
-                if !episode.overview.isEmpty {
+                if hasInfo {
                     // The hero's Info button, smaller; it stays the same whether open or not.
                     Button {
                         withAnimation(.easeOut(duration: 0.2)) { expanded.toggle() }
@@ -441,17 +437,32 @@ private struct EpisodeRow: View {
                     }
                     .buttonStyle(.plain)
                     .glassEffect(.regular.interactive(), in: .circle)
-                    .accessibilityLabel(expanded ? "Hide episode synopsis" : "Show episode synopsis")
+                    .accessibilityLabel(expanded ? "Hide episode info" : "Show episode info")
                     .sensoryFeedback(.selection, trigger: expanded)
                 }
             }
-            // Hidden until asked for, since an episode's synopsis can give away what happens.
+            // Hidden until asked for: the synopsis can give away what happens, and a row of
+            // ratings down the list was distracting.
             if expanded {
-                Text(episode.overview)
-                    .font(.caption)
-                    .foregroundStyle(.white.opacity(0.75))
-                    .transition(.opacity)
+                VStack(alignment: .leading, spacing: 6) {
+                    if episode.voteAverage > 0 {
+                        HStack(spacing: 4) {
+                            Image(systemName: "star.fill").foregroundStyle(Color.ratingYellow)
+                            Text(String(format: "%.1f", episode.voteAverage))
+                        }
+                        .font(.caption.weight(.semibold))
+                        .foregroundStyle(.secondary)
+                    }
+                    if !episode.overview.isEmpty {
+                        Text(episode.overview)
+                            .font(.caption)
+                            .foregroundStyle(.white.opacity(0.75))
+                    }
+                }
+                .transition(.opacity)
             }
         }
     }
+
+    private var hasInfo: Bool { !episode.overview.isEmpty || episode.voteAverage > 0 }
 }
