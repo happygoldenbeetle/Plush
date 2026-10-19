@@ -288,7 +288,10 @@ struct DetailView: View {
             if let list = episodes[season] {
                 LazyVStack(alignment: .leading, spacing: 18) {
                     ForEach(list) {
-                        EpisodeRow(episode: $0, rating: IMDb.shared.rating(show: item, season: season, episode: $0.episodeNumber))
+                        EpisodeRow(
+                            episode: $0, showID: item.tmdbID, season: season,
+                            rating: IMDb.shared.rating(show: item, season: season, episode: $0.episodeNumber)
+                        )
                     }
                 }
                 .padding(.horizontal)
@@ -394,6 +397,8 @@ struct DetailView: View {
 
 private struct EpisodeRow: View {
     let episode: Episode
+    let showID: Int
+    let season: Int
     /// The episode's IMDb rating.
     let rating: String?
     @State private var expanded = false
@@ -410,15 +415,28 @@ private struct EpisodeRow: View {
                         .foregroundStyle(.white)
                         .lineLimit(2)
                     HStack(spacing: 6) {
-                        if let runtime = episode.runtime, runtime > 0 { Text("\(runtime)m") }
-                        if let airDate = episode.airDate, let date = try? Date(airDate, strategy: .iso8601.year().month().day()) {
-                            Text(date.formatted(date: .abbreviated, time: .omitted))
-                        }
+                        if let runtimeText { Text(runtimeText) }
+                        if let airDateText { Text(airDateText) }
                     }
                     .font(.caption)
                     .foregroundStyle(.secondary)
                 }
                 .frame(maxWidth: .infinity, alignment: .leading)
+                .contentShape(.rect)
+                // Hold the still or title, like a poster on Home: a bigger look at the episode
+                // (without the synopsis, which could spoil it) and a couple of actions.
+                .contextMenu {
+                    if !episode.overview.isEmpty {
+                        Button(expanded ? "Hide Synopsis" : "Show Synopsis", systemImage: "text.alignleft") {
+                            withAnimation(.easeOut(duration: 0.2)) { expanded.toggle() }
+                        }
+                    }
+                    ShareLink(item: shareURL) {
+                        Label("Share", systemImage: "square.and.arrow.up")
+                    }
+                } preview: {
+                    preview
+                }
 
                 if hasInfo {
                     // The hero's Info button, smaller; it stays the same whether open or not.
@@ -460,4 +478,50 @@ private struct EpisodeRow: View {
     }
 
     private var hasInfo: Bool { !episode.overview.isEmpty || rating != nil }
+
+    private var runtimeText: String? {
+        episode.runtime.flatMap { $0 > 0 ? "\($0)m" : nil }
+    }
+
+    private var airDateText: String? {
+        guard let airDate = episode.airDate,
+              let date = try? Date(airDate, strategy: .iso8601.year().month().day()) else { return nil }
+        return date.formatted(date: .abbreviated, time: .omitted)
+    }
+
+    private var shareURL: URL {
+        URL(string: "https://www.themoviedb.org/tv/\(showID)/season/\(season)/episode/\(episode.episodeNumber)")!
+    }
+
+    /// Same layout as a title's hold preview: the still with the episode's name on it, then its details.
+    private var preview: some View {
+        VStack(alignment: .leading, spacing: 0) {
+            RemoteImage(url: TMDB.image(episode.stillPath, size: "w780"), fallbackText: "E\(episode.episodeNumber)")
+                .frame(width: 320, height: 180)
+                .overlay {
+                    LinearGradient(colors: [.clear, .black.opacity(0.6)], startPoint: .center, endPoint: .bottom)
+                }
+                .overlay(alignment: .bottomLeading) {
+                    VStack(alignment: .leading, spacing: 2) {
+                        Text("Season \(season) · Episode \(episode.episodeNumber)")
+                            .font(.caption.weight(.semibold))
+                            .foregroundStyle(.white.opacity(0.8))
+                        Text(episode.name)
+                            .font(.title3.weight(.bold))
+                            .foregroundStyle(.white)
+                            .lineLimit(2)
+                    }
+                    .shadow(color: .black.opacity(0.4), radius: 8)
+                    .padding(14)
+                }
+                .clipped()
+
+            MetadataLine(parts: [runtimeText, airDateText].compactMap { $0 }, rating: rating)
+                .font(.caption)
+                .lineLimit(1)
+                .padding(14)
+        }
+        .frame(width: 320, alignment: .leading)
+        .background(Color.velvetCard)
+    }
 }

@@ -1,6 +1,6 @@
 {
-  "build": 95,
-  "version": "1.0.95",
-  "notes": "Taller details banner (6:5).",
+  "build": 96,
+  "version": "1.0.96",
+  "notes": "Hold an episode for a preview, synopsis and share.",
   "ipa": "com.spotify.client.ipa"
 }
