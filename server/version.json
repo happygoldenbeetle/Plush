@@ -1,6 +1,6 @@
 {
-  "build": 93,
-  "version": "1.0.93",
-  "notes": "Details banner fades into the glow on every side; logo sits on the picture.",
+  "build": 94,
+  "version": "1.0.94",
+  "notes": "Details banner starts at the very top; no side fades.",
   "ipa": "com.spotify.client.ipa"
 }

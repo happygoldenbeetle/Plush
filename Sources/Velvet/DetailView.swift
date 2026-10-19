@@ -30,10 +30,10 @@ struct DetailView: View {
     var body: some View {
         // The reader respects the safe area, so it knows the status bar + nav bar height; the
         // scroll view inside runs under them so the artwork reaches the top edge.
-        GeometryReader { geo in
+        GeometryReader { _ in
         ScrollView {
             VStack(alignment: .leading, spacing: 22) {
-                header(topInset: geo.safeAreaInsets.top)
+                header
                 VStack(alignment: .leading, spacing: 16) {
                     titleBlock
                     actionButtons
@@ -96,16 +96,13 @@ struct DetailView: View {
 
     // MARK: Sections
 
-    /// Landscape artwork starting just below the Dynamic Island, so nothing at the top of the
-    /// picture is hidden behind it, with the ambient glow (a blurred copy of the same picture)
-    /// filling the strip above and fading into black below, as on Home. The picture fades softly
-    /// into the glow at the top and bottom, and stretches when pulled down.
-    private func header(topInset: CGFloat) -> some View {
-        // Roughly where the status bar ends; the back and share buttons sit over the picture's top.
-        let imageTop = topInset * 0.55
-        return Color.clear
+    /// Landscape artwork from the very top edge, under the Dynamic Island, so it reads as the start
+    /// of the page rather than a picture floating on colour. A soft dark fade over its top keeps the
+    /// clock and back button readable; its bottom fades into the glow and the title's colour. The
+    /// logo sits on the lower part of the picture. Pulling down stretches it.
+    private var header: some View {
+        Color.clear
             .aspectRatio(16 / 9, contentMode: .fit)
-            .padding(.top, imageTop)
             .background {
                 Group {
                     if let backdrop {
@@ -114,16 +111,20 @@ struct DetailView: View {
                             .scaledToFill()
                             .frame(maxWidth: .infinity, maxHeight: .infinity)
                             .clipped()
-                            .mask { edgeFade }
+                            .overlay(alignment: .top) {
+                                LinearGradient(colors: [.black.opacity(0.5), .clear], startPoint: .top, endPoint: .bottom)
+                                    .frame(height: 90)
+                            }
+                            .mask { bannerFade }
                             .transition(.opacity)
                     } else if art == nil {
                         Color.velvetFill
                             .shimmer()
-                            .mask { edgeFade }
+                            .mask { bannerFade }
                             .transition(.opacity)
                     }
                 }
-                .padding(.top, imageTop - stretch)
+                .padding(.top, -stretch)
             }
             .overlay(alignment: .bottomLeading) {
                 // On the lower part of the picture, above where it fades out, so it reads as part
@@ -140,40 +141,18 @@ struct DetailView: View {
                 .padding(.horizontal, 20)
                 .padding(.bottom, 30)
             }
-            // Lighter than Home's, so the strip above the picture doesn't read as a dark band.
+            // Only shows where the picture fades out at the bottom, blending it into the page colour.
             .background { AmbientGlow(image: backdrop, dimming: 0.12) }
             .animation(.easeInOut(duration: 0.35), value: art != nil)
     }
 
-    /// The banner fades into the glow on every side, so there's no visible rectangle: the usual
-    /// top and bottom fade, combined with a short fade at the left and right edges.
-    private var edgeFade: some View {
-        bannerFade.mask {
-            LinearGradient(
-                stops: [
-                    .init(color: .clear, location: 0),
-                    .init(color: .black.opacity(0.7), location: 0.04),
-                    .init(color: .black, location: 0.1),
-                    .init(color: .black, location: 0.9),
-                    .init(color: .black.opacity(0.7), location: 0.96),
-                    .init(color: .clear, location: 1),
-                ],
-                startPoint: .leading, endPoint: .trailing
-            )
-        }
-    }
-
-    /// Long, eased fade-in at the top where it meets the glow (a short one read as a line),
-    /// solid through the middle, easing out at the bottom.
+    /// Solid from the top edge, easing out at the bottom.
     private var bannerFade: some View {
         LinearGradient(
             stops: [
-                .init(color: .clear, location: 0),
-                .init(color: .black.opacity(0.35), location: 0.1),
-                .init(color: .black.opacity(0.8), location: 0.22),
-                .init(color: .black, location: 0.32),
-                .init(color: .black, location: 0.55),
-                .init(color: .black.opacity(0.6), location: 0.78),
+                .init(color: .black, location: 0),
+                .init(color: .black, location: 0.6),
+                .init(color: .black.opacity(0.6), location: 0.8),
                 .init(color: .clear, location: 1),
             ],
             startPoint: .top, endPoint: .bottom
