@@ -152,22 +152,28 @@ struct HoldMenuCard<Card: View>: UIViewRepresentable {
 /// The card shown above the hold menu: artwork with the title's logo on it, then metadata and synopsis.
 struct MediaPreview: View {
     let item: MediaItem
-    @State private var logo: LogoArt?
-    @State private var logoResolved = false
+    /// Artwork and logo, downloaded together; nil (shimmer) until both are ready.
+    @State private var art: LoadedArt?
 
     var body: some View {
         VStack(alignment: .leading, spacing: 0) {
             // Fixed size: previews are sized from the ideal size, and a bare aspect ratio left the
             // card taller than its content, with a gap above the artwork.
-            RemoteImage(url: TMDB.image(item.backdropPath, size: "w780"), fallbackText: item.title)
-                .frame(width: 320, height: 180)
-                .clipped()
-                .overlay {
-                    // Soft shade so a white logo stays readable on bright artwork.
-                    LinearGradient(colors: [.clear, .black.opacity(0.55)], startPoint: .center, endPoint: .bottom)
-                }
-                .overlay(alignment: .bottomLeading) {
-                    TitleLogo(isResolved: logoResolved, logo: logo, maxWidth: 170, height: 56, alignment: .bottomLeading) {
+            ZStack(alignment: .bottomLeading) {
+                if let art {
+                    Group {
+                        if let artwork = art.artwork {
+                            Image(uiImage: artwork).resizable().scaledToFill()
+                        } else {
+                            Color.velvetCard
+                        }
+                    }
+                    .overlay {
+                        // Soft shade so a white logo stays readable on bright artwork.
+                        LinearGradient(colors: [.clear, .black.opacity(0.55)], startPoint: .center, endPoint: .bottom)
+                    }
+
+                    LogoImage(logo: art.logo, maxWidth: 170, height: 56, alignment: .bottomLeading) {
                         Text(item.title)
                             .font(.title3.weight(.bold))
                             .foregroundStyle(.white)
@@ -175,11 +181,17 @@ struct MediaPreview: View {
                     }
                     .shadow(color: .black.opacity(0.4), radius: 8)
                     .padding(14)
+                } else {
+                    Color.velvetCard.shimmer()
                 }
-                .task {
-                    logo = await TMDB.heroArt(for: item).logo
-                    logoResolved = true
-                }
+            }
+            .frame(width: 320, height: 180)
+            .clipped()
+            .task {
+                let meta = await TMDB.heroArt(for: item)
+                let loaded = await LoadedArt.load(artwork: TMDB.image(item.backdropPath, size: "w780"), logo: meta.logo)
+                withAnimation(.easeOut(duration: 0.25)) { art = loaded }
+            }
 
             VStack(alignment: .leading, spacing: 6) {
                 MetadataLine(parts: [item.year, item.mediaType.label].compactMap { $0 } + item.genreNames.prefix(1), rating: item.rating)

@@ -29,7 +29,7 @@ struct HomeView: View {
             GeometryReader { geo in
             ScrollView {
                 VStack(alignment: .leading, spacing: 28) {
-                    HeroSection(item: feed.hero, logo: feed.heroLogo, poster: feed.heroPoster, topInset: geo.safeAreaInsets.top, stretch: stretch, holdingButton: $holdingButton)
+                    HeroSection(item: feed.hero, art: feed.heroArt, topInset: geo.safeAreaInsets.top, stretch: stretch, holdingButton: $holdingButton)
 
                     if let error = feed.error, feed.rows.isEmpty {
                         ErrorState(message: error) { await feed.load() }
@@ -80,8 +80,7 @@ private struct HeroSection: View {
     @Environment(MyList.self) private var myList
     @Environment(\.openURL) private var openURL
     let item: MediaItem?
-    let logo: LogoArt?
-    let poster: String?
+    let art: LoadedArt?
     let topInset: CGFloat
     let stretch: CGFloat
     @Binding var holdingButton: Bool
@@ -98,7 +97,7 @@ private struct HeroSection: View {
                 // Keyed by title so a new hero cross-fades in, rather than the old logo morphing into it.
                 VStack(spacing: 14) {
                     NavigationLink(value: item) {
-                        TitleLogo(isResolved: true, logo: logo, maxWidth: 270, height: 110, alignment: .center) {
+                        LogoImage(logo: art?.logo, maxWidth: 270, height: 110, alignment: .center) {
                             Text(item.title)
                                 .font(.largeTitle.weight(.black))
                                 .multilineTextAlignment(.center)
@@ -126,8 +125,10 @@ private struct HeroSection: View {
         .containerRelativeFrame(.vertical) { height, _ in height * 0.72 }
         .foregroundStyle(.white)
         .background {
-            if let item {
-                RemoteImage(url: poster.flatMap { TMDB.image($0, size: "w780") } ?? TMDB.image(item.backdropPath, size: "w1280"))
+            if let item, let artwork = art?.artwork {
+                Image(uiImage: artwork)
+                    .resizable()
+                    .scaledToFill()
                     .frame(maxWidth: .infinity, maxHeight: .infinity)
                     .clipped()
                     .mask {
@@ -151,7 +152,9 @@ private struct HeroSection: View {
             }
         }
         .background {
-            AmbientGlow(url: poster.flatMap { TMDB.image($0, size: "w342") } ?? TMDB.image(item?.backdropPath, size: "w300"))
+            AmbientGlow(image: art?.artwork)
+                .id(item?.id)
+                .transition(.opacity)
         }
         .animation(.easeInOut(duration: 0.35), value: item?.id)
     }
@@ -239,15 +242,15 @@ private struct InfoGlyph: View {
 /// Heavily blurred copy of the hero artwork behind the hero. It reaches far above the page so
 /// pulling down reveals the glow instead of a dark gap, and fades to black by the hero's bottom edge.
 private struct AmbientGlow: View {
-    let url: URL?
+    let image: UIImage?
     private let overscroll: CGFloat = 800
     /// How far the glow keeps fading below the hero, behind the first row.
     private let tail: CGFloat = 320
 
     var body: some View {
-        AsyncImage(url: url, transaction: Transaction(animation: .easeInOut(duration: 0.5))) { phase in
-            if let image = phase.image {
-                image.resizable().scaledToFill()
+        Group {
+            if let image {
+                Image(uiImage: image).resizable().scaledToFill()
             } else {
                 Color.clear
             }

@@ -167,9 +167,8 @@ final class BrowseFeed {
 
     let category: Category
     private(set) var hero: MediaItem?
-    private(set) var heroLogo: LogoArt?
-    /// Textless portrait key art for the hero, when TMDB has some (else the backdrop is used).
-    private(set) var heroPoster: String?
+    /// The hero's artwork and logo, downloaded together so they appear as one.
+    private(set) var heroArt: LoadedArt?
     private(set) var rows: [LoadedRow] = []
     private(set) var isLoading = false
     private(set) var error: String?
@@ -205,16 +204,18 @@ final class BrowseFeed {
         }
 
         if newRows.isEmpty {
-            error = "Couldn't load titles. Check your internet connection and pull to retry."
+            error = "Couldn't load titles. Check your internet connection and try again."
             return
         }
         rows = newRows
 
         if let pick = (await heroCandidates ?? []).filter({ $0.backdropPath != nil }).prefix(10).randomElement() {
-            // Look the logo up before showing the hero, so its plain-text title never flashes first.
-            let art = await TMDB.heroArt(for: pick)
-            heroLogo = art.logo
-            heroPoster = art.poster
+            // Download the artwork and logo before showing the hero, so they appear together as one
+            // image (and the plain-text title never flashes first). A textless portrait poster is
+            // preferred: the hero is tall, and a 16:9 backdrop cropped to it often cuts the subject off.
+            let meta = await TMDB.heroArt(for: pick)
+            let artwork = meta.poster.flatMap { TMDB.image($0, size: "w780") } ?? TMDB.image(pick.backdropPath, size: "w1280")
+            heroArt = await LoadedArt.load(artwork: artwork, logo: meta.logo)
             hero = pick
         }
     }
