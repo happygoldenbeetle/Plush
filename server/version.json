@@ -1,6 +1,6 @@
 {
-  "build": 76,
-  "version": "1.0.76",
-  "notes": "Hero no longer slides in from the right when it first appears.",
+  "build": 77,
+  "version": "1.0.77",
+  "notes": "Page dots no longer slide in from the right.",
   "ipa": "com.spotify.client.ipa"
 }

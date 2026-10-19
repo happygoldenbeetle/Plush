@@ -168,7 +168,9 @@ private struct HeroCarousel: View {
             if pageCount > 1, loading || !heroes.isEmpty {
                 PageDots(count: pageCount, current: currentIndex)
                     .padding(.bottom, 8)
-                    .transition(.opacity)
+                    // Placed instantly rather than sliding in with the hero's first appearance
+                    // (the pill's own stretch between pages still animates).
+                    .transaction { $0.animation = nil }
             }
         }
         .frame(maxWidth: .infinity)
