@@ -209,6 +209,24 @@ private struct HeroCarousel: View {
             // decides how much of it shows.
             let fullWidth = width + seam
             ZStack(alignment: .leading) {
+                // The colour stays put and blends between titles as you swipe, rather than
+                // sliding along with each picture.
+                let tint = blendedTint(at: shown)
+                VStack(spacing: 0) {
+                    tint
+                    LinearGradient(
+                        stops: [
+                            .init(color: tint, location: 0),
+                            .init(color: tint.opacity(0.55), location: 0.4),
+                            .init(color: tint.opacity(0.18), location: 0.75),
+                            .init(color: tint.opacity(0), location: 1),
+                        ],
+                        startPoint: .top, endPoint: .bottom
+                    )
+                    .frame(height: tail)
+                }
+                .frame(width: width)
+
                 ForEach(0..<pageCount, id: \.self) { index in
                     Group {
                         if heroes.indices.contains(index), let artwork = heroes[index].art.artwork {
@@ -245,6 +263,24 @@ private struct HeroCarousel: View {
         // Apple Music-style stretchy header: pinned to the top edge while pulling,
         // growing taller so the fill-scaled artwork zooms into the gap.
         .padding(.top, -stretch)
+    }
+
+    /// The titles' colours mixed by swipe position: 0.5 is halfway between the first and second.
+    private func blendedTint(at position: CGFloat) -> Color {
+        guard let fallback = heroes.first?.tint else { return .black }
+        let tints = (0..<max(pageCount, 1)).map { heroes.indices.contains($0) ? heroes[$0].tint : heroes.last?.tint ?? fallback }
+        let lower = min(max(Int(position.rounded(.down)), 0), tints.count - 1)
+        let upper = min(lower + 1, tints.count - 1)
+        let amount = position - CGFloat(lower)
+        var from = (r: CGFloat(0), g: CGFloat(0), b: CGFloat(0), a: CGFloat(0))
+        var to = from
+        tints[lower].getRed(&from.r, green: &from.g, blue: &from.b, alpha: &from.a)
+        tints[upper].getRed(&to.r, green: &to.g, blue: &to.b, alpha: &to.a)
+        return Color(
+            red: from.r + (to.r - from.r) * amount,
+            green: from.g + (to.g - from.g) * amount,
+            blue: from.b + (to.b - from.b) * amount
+        )
     }
 
     private var pager: some View {
@@ -301,19 +337,17 @@ private struct PageDots: View {
     }
 }
 
-/// One title's backdrop, the way Apple Music's artist pages do it: the artwork goes soft towards
-/// the bottom (a heavily blurred copy shows through as the sharp one fades), settles into a flat
-/// colour taken from its lower part, and that colour fades to black over `tail` below the hero.
+/// One title's artwork, the way Apple Music's artist pages do it: it goes soft towards the bottom
+/// (a heavily blurred copy shows through as the sharp one fades) and melts away onto the colour
+/// HeroCarousel draws behind it, which fades to black over `tail` below the hero.
 private struct HeroBackdrop: View {
     let hero: BrowseFeed.Hero
     let artwork: UIImage
     let tail: CGFloat
 
     var body: some View {
-        let tint = Color(uiColor: hero.tint)
         VStack(spacing: 0) {
             ZStack {
-                tint
                 if let blurred = hero.blurred {
                     fill(blurred)
                         .mask(fade(solidUntil: 0.8, goneBy: 0.98))
@@ -321,16 +355,7 @@ private struct HeroBackdrop: View {
                 fill(artwork)
                     .mask(fade(solidUntil: 0.64, goneBy: 0.86))
             }
-            LinearGradient(
-                stops: [
-                    .init(color: tint, location: 0),
-                    .init(color: tint.opacity(0.55), location: 0.4),
-                    .init(color: tint.opacity(0.18), location: 0.75),
-                    .init(color: tint.opacity(0), location: 1),
-                ],
-                startPoint: .top, endPoint: .bottom
-            )
-            .frame(height: tail)
+            Color.clear.frame(height: tail)
         }
     }
 

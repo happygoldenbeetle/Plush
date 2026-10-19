@@ -1,6 +1,6 @@
 {
-  "build": 70,
-  "version": "1.0.70",
-  "notes": "Hero artwork stays sharp further down, and its colour is taken from higher up the picture.",
+  "build": 71,
+  "version": "1.0.71",
+  "notes": "Hero colour now blends smoothly between titles as you swipe instead of sliding with each picture.",
   "ipa": "com.spotify.client.ipa"
 }
