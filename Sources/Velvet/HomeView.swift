@@ -113,6 +113,11 @@ private struct HeroSection: View {
         heroes.firstIndex { $0.id == currentID } ?? 0
     }
 
+    /// One dot per title, counting the ones still on their way.
+    private var dotCount: Int {
+        stillLoading ? max(BrowseFeed.heroCount, heroes.count) : heroes.count
+    }
+
     private var current: BrowseFeed.Hero? {
         heroes.indices.contains(currentIndex) ? heroes[currentIndex] : nil
     }
@@ -128,9 +133,9 @@ private struct HeroSection: View {
                     .transition(.opacity)
             }
 
-            // Shown once every title is in, so the dots don't pop in one at a time.
-            if heroes.count > 1, !stillLoading {
-                PageDots(count: heroes.count, current: currentIndex)
+            // All the dots show straight away, even while the later titles are still loading.
+            if dotCount > 1, loading || !heroes.isEmpty {
+                PageDots(count: dotCount, current: currentIndex)
                     .padding(.bottom, 8)
                     .transition(.opacity)
             }
@@ -158,7 +163,6 @@ private struct HeroSection: View {
         }
         .animation(.easeInOut(duration: 0.35), value: current?.id)
         .animation(.easeInOut(duration: 0.35), value: heroes.count)
-        .animation(.easeInOut(duration: 0.35), value: stillLoading)
         .onChange(of: heroes.first?.id, initial: true) {
             currentID = heroes.first?.id
             progress = 0
@@ -170,16 +174,20 @@ private struct HeroSection: View {
         }
     }
 
-    /// The titles' artwork, drawn behind the pager and slid along with it like a carousel. Each one
-    /// overlaps the one before it by `seam` and fades in across that overlap, so neighbours blend
-    /// softly instead of meeting at a hard edge. Past the first or last page the artwork stays put
-    /// and only the logo and buttons move.
+    /// The titles' artwork, drawn behind the pager and slid along with it like a carousel. While
+    /// swiping, each title reaches a little under the next one, which fades in across that strip,
+    /// so neighbours blend softly instead of meeting at a hard edge. The strip grows from nothing
+    /// at rest to `seam` halfway between pages, so a settled page shows only its own artwork.
+    /// Past the first or last page the artwork stays put and only the logo and buttons move.
     private var artwork: some View {
         GeometryReader { geo in
             let width = geo.size.width
             let shown = min(max(progress, 0), CGFloat(heroes.count - 1))
-            let fullWidth = width + seam * 2
-            ZStack {
+            let blend = seam * sin(.pi * (shown - shown.rounded(.down)))
+            // Laid out at a fixed size so the artwork doesn't zoom as the strip grows; the mask
+            // decides how much of it shows.
+            let fullWidth = width + seam
+            ZStack(alignment: .leading) {
                 ForEach(Array(heroes.enumerated()), id: \.element.id) { index, hero in
                     if let artwork = hero.art.artwork {
                         Image(uiImage: artwork)
@@ -191,8 +199,9 @@ private struct HeroSection: View {
                                 LinearGradient(
                                     stops: [
                                         .init(color: index == 0 ? .black : .clear, location: 0),
-                                        .init(color: .black, location: seam * 2 / fullWidth),
-                                        .init(color: .black, location: 1),
+                                        .init(color: .black, location: blend / fullWidth),
+                                        .init(color: .black, location: (width + blend) / fullWidth),
+                                        .init(color: .clear, location: min((width + blend) / fullWidth + 0.0001, 1)),
                                     ],
                                     startPoint: .leading, endPoint: .trailing
                                 )
@@ -201,7 +210,7 @@ private struct HeroSection: View {
                     }
                 }
             }
-            .frame(width: width, height: geo.size.height)
+            .frame(width: width, height: geo.size.height, alignment: .leading)
         }
         .mask { HeroBackdropFade() }
         // Apple Music-style stretchy header: pinned to the top edge while pulling,
