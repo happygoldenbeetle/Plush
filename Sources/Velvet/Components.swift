@@ -28,19 +28,21 @@ struct Shimmer: ViewModifier {
                 if !reduceMotion {
                     TimelineView(.animation) { timeline in
                         let phase = Self.phase(at: timeline.date)
-                        // A view-sized diagonal gradient (bright band across its middle) slid along the
-                        // diagonal from fully above-left of the view to fully below-right of it.
+                        // A diagonal gradient 3× the view's size (bright band across its middle), so the
+                        // band always runs past every edge instead of ending mid-view. It's centred on
+                        // the view and slid along the diagonal from fully above-left to fully below-right.
                         GeometryReader { geo in
+                            let w = geo.size.width, h = geo.size.height
                             LinearGradient(
                                 stops: [
-                                    .init(color: .clear, location: 0.3),
+                                    .init(color: .clear, location: 0.43),
                                     .init(color: .white.opacity(0.08), location: 0.5),
-                                    .init(color: .clear, location: 0.7),
+                                    .init(color: .clear, location: 0.57),
                                 ],
                                 startPoint: .topLeading, endPoint: .bottomTrailing
                             )
-                            .frame(width: geo.size.width, height: geo.size.height)
-                            .offset(x: phase * geo.size.width, y: phase * geo.size.height)
+                            .frame(width: w * 3, height: h * 3)
+                            .position(x: w / 2 + phase * w, y: h / 2 + phase * h)
                         }
                     }
                     .clipped()
