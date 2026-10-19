@@ -156,6 +156,15 @@ private struct HeroCarousel: View {
                 pager
             }
 
+            // The buttons sit outside the swipeable pages, so pressing and dragging one only wobbles
+            // its glass instead of also dragging the carousel. They cross-fade to each title's own.
+            if let current {
+                HeroActions(item: current.item, holdingButton: $holdingButton)
+                    .id(current.id)
+                    .transition(.opacity)
+                    .padding(.bottom, HeroActions.bottomInset)
+            }
+
             if pageCount > 1, loading || !heroes.isEmpty {
                 PageDots(count: pageCount, current: currentIndex)
                     .padding(.bottom, 8)
@@ -398,18 +407,12 @@ private struct HeroBackdropFade: View {
     }
 }
 
-/// One featured title's logo, genres and round actions (the artwork is drawn behind the pager).
+/// One featured title's logo and genres (the artwork is drawn behind the pager, and the buttons
+/// float above it in HeroActions).
 private struct HeroPage: View {
-    @Environment(MyList.self) private var myList
-    @Environment(\.openURL) private var openURL
     let hero: BrowseFeed.Hero
     let topInset: CGFloat
     @Binding var holdingButton: Bool
-    /// Bumped only when the user taps My List.
-    @State private var listTaps = 0
-
-    @State private var loadingTrailer = false
-    @State private var noTrailer = false
 
     private var item: MediaItem { hero.item }
 
@@ -431,18 +434,34 @@ private struct HeroPage: View {
             Text(([item.mediaType.label] + item.genreNames.prefix(2)).joined(separator: " · "))
                 .font(.footnote.weight(.semibold))
                 .foregroundStyle(.white.opacity(0.85))
-
-            actions
         }
         .padding(.horizontal)
         .padding(.top, topInset + 4)
-        // Room for the page dots underneath.
-        .padding(.bottom, 44)
+        // Room for the buttons and page dots underneath.
+        .padding(.bottom, HeroActions.bottomInset + HeroActions.height + 14)
         .frame(maxWidth: .infinity, maxHeight: .infinity)
         .foregroundStyle(.white)
     }
+}
 
-    private var actions: some View {
+/// The hero's round Info / Play / My List buttons for the title in view.
+private struct HeroActions: View {
+    @Environment(MyList.self) private var myList
+    @Environment(\.openURL) private var openURL
+    let item: MediaItem
+    @Binding var holdingButton: Bool
+    /// Bumped only when the user taps My List.
+    @State private var listTaps = 0
+
+    @State private var loadingTrailer = false
+    @State private var noTrailer = false
+
+    /// Tallest button plus the gap above it.
+    static let height: CGFloat = 84
+    /// Room for the page dots underneath.
+    static let bottomInset: CGFloat = 44
+
+    var body: some View {
         HStack(spacing: 30) {
             NavigationLink(value: item) {
                 InfoGlyph()
@@ -485,6 +504,7 @@ private struct HeroPage: View {
             .sensoryFeedback(.success, trigger: listTaps)
         }
         .padding(.top, 6)
+        .foregroundStyle(.white)
     }
 
     /// The play button opens the trailer on YouTube (details are fetched on demand to find it).
