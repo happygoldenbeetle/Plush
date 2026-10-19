@@ -8,6 +8,101 @@ extension Color {
     static let ratingYellow = Color(red: 245 / 255, green: 197 / 255, blue: 24 / 255)
 }
 
+// MARK: - Skeleton loading
+
+/// A soft highlight sweeping across the view, for skeleton placeholders. Static when Reduce Motion is on.
+struct Shimmer: ViewModifier {
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
+    @State private var phase: CGFloat = -1
+
+    func body(content: Content) -> some View {
+        content
+            .overlay {
+                if !reduceMotion {
+                    GeometryReader { geo in
+                        LinearGradient(
+                            colors: [.clear, .white.opacity(0.07), .clear],
+                            startPoint: .leading, endPoint: .trailing
+                        )
+                        .frame(width: geo.size.width * 0.8)
+                        .offset(x: phase * geo.size.width * 1.4)
+                    }
+                    .mask(content)
+                    .allowsHitTesting(false)
+                }
+            }
+            .onAppear {
+                guard !reduceMotion else { return }
+                withAnimation(.easeInOut(duration: 1.3).repeatForever(autoreverses: false)) { phase = 1 }
+            }
+    }
+}
+
+extension View {
+    func shimmer() -> some View { modifier(Shimmer()) }
+}
+
+/// A grey placeholder block in the shape of the content that's on its way.
+struct SkeletonBlock<S: Shape>: View {
+    var shape: S
+    var width: CGFloat?
+    var height: CGFloat?
+
+    var body: some View {
+        shape
+            .fill(Color.velvetCard)
+            .frame(width: width, height: height)
+            .shimmer()
+    }
+}
+
+extension SkeletonBlock where S == RoundedRectangle {
+    init(width: CGFloat? = nil, height: CGFloat? = nil, radius: CGFloat = 6) {
+        self.init(shape: RoundedRectangle(cornerRadius: radius), width: width, height: height)
+    }
+}
+
+/// Placeholder Home rows: a heading bar over a strip of poster blocks.
+struct SkeletonRows: View {
+    var count = 3
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 28) {
+            ForEach(0..<count, id: \.self) { _ in
+                VStack(alignment: .leading, spacing: 10) {
+                    SkeletonBlock(width: 150, height: 20)
+                        .padding(.horizontal)
+                    HStack(spacing: 10) {
+                        ForEach(0..<4, id: \.self) { _ in
+                            SkeletonBlock(width: 112, height: 168, radius: 8)
+                        }
+                    }
+                    .padding(.horizontal)
+                    .frame(maxWidth: .infinity, alignment: .leading)
+                    .clipped()
+                }
+            }
+        }
+        .accessibilityElement()
+        .accessibilityLabel("Loading")
+    }
+}
+
+/// Placeholder text lines (last one shorter, like a paragraph).
+struct SkeletonLines: View {
+    var count = 3
+    var height: CGFloat = 12
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 8) {
+            ForEach(0..<count, id: \.self) { index in
+                SkeletonBlock(height: height, radius: height / 2)
+                    .frame(maxWidth: index == count - 1 ? 200 : .infinity, alignment: .leading)
+            }
+        }
+    }
+}
+
 /// Remote image with a dark placeholder; falls back to the title when there's no artwork.
 struct RemoteImage: View {
     let url: URL?
@@ -21,8 +116,10 @@ struct RemoteImage: View {
             case .failure:
                 placeholder
             case .empty:
-                placeholder.overlay {
-                    if url != nil { ProgressView().tint(.secondary) }
+                if url != nil {
+                    Color.velvetCard.shimmer()
+                } else {
+                    placeholder
                 }
             @unknown default:
                 placeholder

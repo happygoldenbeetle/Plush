@@ -28,7 +28,11 @@ struct NewHotView: View {
                     if let error, items.isEmpty {
                         ErrorState(message: error) { await load() }
                     } else if items.isEmpty {
-                        ProgressView().padding(.top, 120)
+                        LazyVStack(spacing: 28) {
+                            ForEach(0..<3, id: \.self) { _ in SkeletonReleaseCard() }
+                        }
+                        .accessibilityElement()
+                        .accessibilityLabel("Loading")
                     } else {
                         LazyVStack(spacing: 28) {
                             ForEach(items) { item in
@@ -133,5 +137,24 @@ private struct ReleaseCard: View {
         }
         .padding(.horizontal)
         .contentShape(.rect)
+    }
+}
+
+/// Placeholder in the shape of a ReleaseCard while releases load.
+private struct SkeletonReleaseCard: View {
+    var body: some View {
+        VStack(alignment: .leading, spacing: 10) {
+            Color.clear
+                .aspectRatio(16 / 9, contentMode: .fit)
+                .overlay { SkeletonBlock(radius: 10) }
+            HStack {
+                SkeletonBlock(width: 180, height: 22)
+                Spacer()
+                SkeletonBlock(shape: Circle(), width: 36, height: 36)
+            }
+            SkeletonBlock(width: 140, height: 12, radius: 6)
+            SkeletonLines(count: 2)
+        }
+        .padding(.horizontal)
     }
 }

@@ -35,7 +35,7 @@ struct DetailView: View {
                 } else if let loadError {
                     ErrorState(message: loadError) { await load() }
                 } else {
-                    ProgressView().frame(maxWidth: .infinity).padding(.top, 20)
+                    detailsSkeleton
                 }
             }
             .padding(.bottom, 32)
@@ -191,6 +191,30 @@ struct DetailView: View {
         .scrollIndicators(.hidden)
     }
 
+    /// Placeholder for the parts that arrive with the full details: genre chips, then a poster grid.
+    private var detailsSkeleton: some View {
+        VStack(alignment: .leading, spacing: 22) {
+            HStack(spacing: 8) {
+                ForEach([70, 90, 60], id: \.self) { width in
+                    SkeletonBlock(shape: Capsule(), width: CGFloat(width), height: 30)
+                }
+            }
+            VStack(alignment: .leading, spacing: 10) {
+                SkeletonBlock(width: 140, height: 20)
+                HStack(spacing: 8) {
+                    ForEach(0..<3, id: \.self) { _ in
+                        Color.clear
+                            .aspectRatio(2 / 3, contentMode: .fit)
+                            .overlay { SkeletonBlock(radius: 8) }
+                    }
+                }
+            }
+        }
+        .padding(.horizontal)
+        .accessibilityElement()
+        .accessibilityLabel("Loading")
+    }
+
     private func seasonSection(_ details: TitleDetails) -> some View {
         let season = selectedSeason ?? details.seasons.first!.seasonNumber
         return VStack(alignment: .leading, spacing: 14) {
@@ -219,7 +243,20 @@ struct DetailView: View {
                 }
                 .padding(.horizontal)
             } else {
-                ProgressView().frame(maxWidth: .infinity)
+                VStack(alignment: .leading, spacing: 18) {
+                    ForEach(0..<3, id: \.self) { _ in
+                        HStack(spacing: 12) {
+                            SkeletonBlock(width: 130, height: 73)
+                            VStack(alignment: .leading, spacing: 8) {
+                                SkeletonBlock(width: 150, height: 14, radius: 7)
+                                SkeletonBlock(width: 90, height: 10, radius: 5)
+                            }
+                        }
+                    }
+                }
+                .padding(.horizontal)
+                .accessibilityElement()
+                .accessibilityLabel("Loading episodes")
             }
         }
         .task(id: season) { await loadSeason(season) }

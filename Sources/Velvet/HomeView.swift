@@ -32,9 +32,7 @@ struct HomeView: View {
                     if let error = feed.error, feed.rows.isEmpty {
                         ErrorState(message: error) { await feed.load() }
                     } else if feed.rows.isEmpty {
-                        ProgressView()
-                            .controlSize(.large)
-                            .frame(maxWidth: .infinity)
+                        SkeletonRows()
                     } else {
                         ForEach(feed.rows) { row in
                             MediaRow(title: row.title, items: row.items, ranked: row.ranked)

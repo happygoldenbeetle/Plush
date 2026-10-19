@@ -17,6 +17,17 @@ struct SearchView: View {
                 } else if let error {
                     ContentUnavailableView("Search failed", systemImage: "wifi.exclamationmark", description: Text(error))
                         .padding(.top, 80)
+                } else if results.isEmpty && isSearching {
+                    LazyVGrid(columns: columns, spacing: 8) {
+                        ForEach(0..<9, id: \.self) { _ in
+                            Color.clear
+                                .aspectRatio(2 / 3, contentMode: .fit)
+                                .overlay { SkeletonBlock(radius: 8) }
+                        }
+                    }
+                    .padding(.horizontal)
+                    .accessibilityElement()
+                    .accessibilityLabel("Searching")
                 } else if results.isEmpty && !isSearching {
                     ContentUnavailableView.search(text: query)
                         .padding(.top, 80)
@@ -44,6 +55,19 @@ struct SearchView: View {
         VStack(alignment: .leading, spacing: 12) {
             SectionHeader(title: "Top Searches")
             LazyVStack(spacing: 6) {
+                if topSearches.isEmpty {
+                    ForEach(0..<8, id: \.self) { _ in
+                        HStack(spacing: 12) {
+                            SkeletonBlock(width: 130, height: 73)
+                            VStack(alignment: .leading, spacing: 8) {
+                                SkeletonBlock(width: 140, height: 14, radius: 7)
+                                SkeletonBlock(width: 90, height: 10, radius: 5)
+                            }
+                            Spacer()
+                        }
+                        .padding(.horizontal)
+                    }
+                }
                 ForEach(topSearches) { item in
                     NavigationLink(value: item) {
                         HStack(spacing: 12) {

@@ -1,6 +1,6 @@
 {
-  "build": 31,
-  "version": "1.0.31",
-  "notes": "Hero logo cross-fades when switching categories instead of morphing",
+  "build": 32,
+  "version": "1.0.32",
+  "notes": "Shimmering skeleton placeholders instead of loading spinners",
   "ipa": "com.spotify.client.ipa"
 }
