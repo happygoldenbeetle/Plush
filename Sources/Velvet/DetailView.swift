@@ -107,16 +107,20 @@ struct DetailView: View {
                 }
                 .padding(.top, imageTop - stretch)
             }
-            .background { AmbientGlow(image: backdrop) }
+            // Lighter than Home's, so the strip above the picture doesn't read as a dark band.
+            .background { AmbientGlow(image: backdrop, dimming: 0.12) }
             .animation(.easeInOut(duration: 0.35), value: backdrop != nil)
     }
 
-    /// Soft at the top where it meets the glow, solid through the middle, easing out at the bottom.
+    /// Long, eased fade-in at the top where it meets the glow (a short one read as a line),
+    /// solid through the middle, easing out at the bottom.
     private var bannerFade: some View {
         LinearGradient(
             stops: [
                 .init(color: .clear, location: 0),
-                .init(color: .black, location: 0.14),
+                .init(color: .black.opacity(0.35), location: 0.1),
+                .init(color: .black.opacity(0.8), location: 0.22),
+                .init(color: .black, location: 0.32),
                 .init(color: .black, location: 0.55),
                 .init(color: .black.opacity(0.6), location: 0.78),
                 .init(color: .clear, location: 1),

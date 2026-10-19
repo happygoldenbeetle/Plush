@@ -471,6 +471,8 @@ private struct InfoGlyph: View {
 /// pulling down reveals the glow instead of a dark gap, and fades to black by the hero's bottom edge.
 struct AmbientGlow: View {
     let image: UIImage?
+    /// How much the glow is darkened.
+    var dimming: Double = 0.35
     private let overscroll: CGFloat = 800
     /// How far the glow keeps fading below the hero, behind the first row.
     private let tail: CGFloat = 320
@@ -485,7 +487,7 @@ struct AmbientGlow: View {
         }
         .frame(maxWidth: .infinity, maxHeight: .infinity)
         .blur(radius: 60, opaque: true)
-        .overlay(Color.black.opacity(0.35))
+        .overlay(Color.black.opacity(dimming))
         .clipped()
         .mask {
             VStack(spacing: 0) {

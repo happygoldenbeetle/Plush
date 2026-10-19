@@ -1,6 +1,6 @@
 {
-  "build": 82,
-  "version": "1.0.82",
-  "notes": "Same logo for a title everywhere: hero, hold preview and details page.",
+  "build": 83,
+  "version": "1.0.83",
+  "notes": "Smoother top on the details banner: longer fade and a lighter glow above the picture.",
   "ipa": "com.spotify.client.ipa"
 }
