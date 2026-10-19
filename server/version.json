@@ -1,6 +1,6 @@
 {
-  "build": 45,
-  "version": "1.0.45",
-  "notes": "Preview skeleton shimmer fades out at the bottom",
+  "build": 46,
+  "version": "1.0.46",
+  "notes": "Hero shows a skeleton while loading and retries until its art arrives",
   "ipa": "com.spotify.client.ipa"
 }

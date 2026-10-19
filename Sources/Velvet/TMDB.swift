@@ -179,11 +179,12 @@ enum TMDB {
     /// Logo plus portrait artwork for the Home hero. The hero is tall, so a textless poster (portrait key
     /// art framed for that shape) is used when TMDB has one; a 16:9 backdrop cropped to portrait often
     /// cuts the subject off.
-    static func heroArt(for item: MediaItem) async -> (logo: LogoArt?, poster: String?) {
-        let raw: RawImages? = try? await get("/\(item.mediaType.rawValue)/\(item.tmdbID)/images", ["include_image_language": "en,null"])
-        let textless = (raw?.posters ?? []).filter { $0.iso6391 == nil }
+    /// Throws when the lookup fails, so callers can tell "no logo" apart from "couldn't check".
+    static func heroArt(for item: MediaItem) async throws -> (logo: LogoArt?, poster: String?) {
+        let raw: RawImages = try await get("/\(item.mediaType.rawValue)/\(item.tmdbID)/images", ["include_image_language": "en,null"])
+        let textless = (raw.posters ?? []).filter { $0.iso6391 == nil }
         let poster = textless.max { ($0.voteAverage ?? 0, $0.width ?? 0) < ($1.voteAverage ?? 0, $1.width ?? 0) }
-        return (raw.flatMap(bestLogo), poster?.filePath)
+        return (bestLogo(raw), poster?.filePath)
     }
 
     static var todayISO: String {

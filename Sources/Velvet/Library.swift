@@ -172,14 +172,23 @@ final class BrowseFeed {
     private(set) var rows: [LoadedRow] = []
     private(set) var isLoading = false
     private(set) var error: String?
+    /// True while a hero is being picked and its art downloaded (drives the hero skeleton).
+    private(set) var isLoadingHero = false
+    /// Popular titles with a backdrop that the hero is picked from.
+    private var heroPool: [MediaItem] = []
 
     init(category: Category) {
         self.category = category
     }
 
     func loadIfNeeded() async {
-        guard rows.isEmpty, !isLoading else { return }
-        await load()
+        if rows.isEmpty {
+            guard !isLoading else { return }
+            await load()
+        } else if hero == nil {
+            // Rows loaded but the hero didn't (e.g. a bad network) — try it again.
+            await loadHero()
+        }
     }
 
     func load() async {
@@ -209,14 +218,46 @@ final class BrowseFeed {
         }
         rows = newRows
 
-        if let pick = (await heroCandidates ?? []).filter({ $0.backdropPath != nil }).prefix(10).randomElement() {
-            // Download the artwork and logo before showing the hero, so they appear together as one
-            // image (and the plain-text title never flashes first). A textless portrait poster is
-            // preferred: the hero is tall, and a 16:9 backdrop cropped to it often cuts the subject off.
-            let meta = await TMDB.heroArt(for: pick)
-            let artwork = meta.poster.flatMap { TMDB.image($0, size: "w780") } ?? TMDB.image(pick.backdropPath, size: "w1280")
-            heroArt = await LoadedArt.load(artwork: artwork, logo: meta.logo)
-            hero = pick
+        heroPool = Self.heroPool(from: await heroCandidates)
+        await loadHero()
+    }
+
+    /// Picks a hero and downloads its artwork and logo before showing it, so they appear together as
+    /// one image (and the plain-text title never flashes first). A hero is only shown once its art
+    /// has actually arrived; on failure (e.g. a bad network) it retries with growing pauses, and
+    /// `loadIfNeeded` tries again whenever the category is shown, so it never gets stuck black.
+    func loadHero() async {
+        guard hero == nil, !isLoadingHero else { return }
+        isLoadingHero = true
+        defer { isLoadingHero = false }
+
+        var pause = 2.0
+        while !Task.isCancelled {
+            if heroPool.isEmpty {
+                heroPool = Self.heroPool(from: try? await category.heroSource.load())
+            }
+            if let pick = heroPool.randomElement(), let art = await Self.art(for: pick) {
+                heroArt = art
+                hero = pick
+                return
+            }
+            try? await Task.sleep(for: .seconds(pause))
+            pause = min(pause * 2, 15)
         }
+    }
+
+    private static func heroPool(from candidates: [MediaItem]?) -> [MediaItem] {
+        Array((candidates ?? []).filter { $0.backdropPath != nil }.prefix(10))
+    }
+
+    /// The pick's artwork and logo, or nil if anything that should exist failed to download.
+    /// A textless portrait poster is preferred: the hero is tall, and a 16:9 backdrop cropped to
+    /// it often cuts the subject off.
+    private static func art(for pick: MediaItem) async -> LoadedArt? {
+        guard let meta = try? await TMDB.heroArt(for: pick) else { return nil }
+        let artwork = meta.poster.flatMap { TMDB.image($0, size: "w780") } ?? TMDB.image(pick.backdropPath, size: "w1280")
+        let art = await LoadedArt.load(artwork: artwork, logo: meta.logo)
+        guard art.artwork != nil, meta.logo == nil || art.logo != nil else { return nil }
+        return art
     }
 }

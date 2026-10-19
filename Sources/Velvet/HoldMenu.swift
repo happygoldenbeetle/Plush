@@ -202,8 +202,8 @@ struct MediaPreview: View {
             .frame(width: 320, height: 180)
             .clipped()
             .task {
-                let meta = await TMDB.heroArt(for: item)
-                let loaded = await LoadedArt.load(artwork: TMDB.image(item.backdropPath, size: "w780"), logo: meta.logo)
+                let meta = try? await TMDB.heroArt(for: item)
+                let loaded = await LoadedArt.load(artwork: TMDB.image(item.backdropPath, size: "w780"), logo: meta?.logo)
                 withAnimation(.easeOut(duration: 0.25)) { art = loaded }
             }
 
