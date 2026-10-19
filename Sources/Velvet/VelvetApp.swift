@@ -69,7 +69,7 @@ struct RootView: View {
     var body: some View {
         TabView(selection: tabSelection) {
             Tab(value: .home) { HomeView(showSettings: $showSettings, reselected: homeReselected) } label: { tabLabel("Home", image: Image(uiImage: TabIcon.home)) }
-            Tab(value: .newHot) { NewHotView() } label: { tabLabel("New & Hot", systemImage: "flame.fill") }
+            Tab(value: .newHot) { NewHotView() } label: { tabLabel("New & Hot", image: Image(uiImage: TabIcon.newHot)) }
             Tab(value: .myList) { MyListView() } label: { tabLabel("My List", image: Image(uiImage: TabIcon.myList)) }
             // A regular tab (not role: .search) so the search field sits at the top of the page.
             Tab(value: .search) { SearchView(reselected: searchReselected) } label: { tabLabel("Search", systemImage: "magnifyingglass") }
@@ -137,6 +137,9 @@ struct RootView: View {
 enum TabIcon {
     /// Phosphor's filled house (MIT licence), which the user preferred over SF's `house.fill`.
     static let home = make(#"<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 256 256"><path fill="black" d="M224,120v96a8,8,0,0,1-8,8H160a8,8,0,0,1-8-8V164a4,4,0,0,0-4-4H108a4,4,0,0,0-4,4v52a8,8,0,0,1-8,8H40a8,8,0,0,1-8-8V120a16,16,0,0,1,4.69-11.31l80-80a16,16,0,0,1,22.62,0l80,80A16,16,0,0,1,224,120Z"/></svg>"#)
+
+    /// Phosphor's filled fire-simple (MIT licence).
+    static let newHot = make(#"<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 256 256"><path fill="black" d="M143.38,17.85a8,8,0,0,0-12.63,3.41l-22,60.41L84.59,58.26a8,8,0,0,0-11.93.89C51,87.53,40,116.08,40,144a88,88,0,0,0,176,0C216,84.55,165.21,36,143.38,17.85Z"/></svg>"#)
 
     /// Phosphor's filled bookmark-simple (MIT licence).
     static let myList = make(#"<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 256 256"><path fill="black" d="M184,32H72A16,16,0,0,0,56,48V224a8,8,0,0,0,12.24,6.78L128,193.43l59.77,37.35A8,8,0,0,0,200,224V48A16,16,0,0,0,184,32Z"/></svg>"#)
