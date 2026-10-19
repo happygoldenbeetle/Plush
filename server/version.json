@@ -1,6 +1,6 @@
 {
-  "build": 48,
-  "version": "1.0.48",
-  "notes": "Rows that fail on a bad network retry and slot back in",
+  "build": 49,
+  "version": "1.0.49",
+  "notes": "Hero glows with the title's colours while its artwork loads",
   "ipa": "com.spotify.client.ipa"
 }

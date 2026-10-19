@@ -29,7 +29,7 @@ struct HomeView: View {
             GeometryReader { geo in
             ScrollView {
                 VStack(alignment: .leading, spacing: 28) {
-                    HeroSection(item: feed.hero, art: feed.heroArt, topInset: geo.safeAreaInsets.top, stretch: stretch, holdingButton: $holdingButton)
+                    HeroSection(item: feed.hero, art: feed.heroArt, glow: feed.heroGlow, topInset: geo.safeAreaInsets.top, stretch: stretch, holdingButton: $holdingButton)
 
                     if let error = feed.error, feed.rows.isEmpty {
                         ErrorState(message: error) { await feed.load() }
@@ -81,6 +81,8 @@ private struct HeroSection: View {
     @Environment(\.openURL) private var openURL
     let item: MediaItem?
     let art: LoadedArt?
+    /// Thumbnail glow shown while the full artwork loads.
+    let glow: UIImage?
     let topInset: CGFloat
     let stretch: CGFloat
     @Binding var holdingButton: Bool
@@ -152,7 +154,7 @@ private struct HeroSection: View {
             }
         }
         .background {
-            AmbientGlow(image: art?.artwork)
+            AmbientGlow(image: art?.artwork ?? glow)
                 .id(item?.id)
                 .transition(.opacity)
         }

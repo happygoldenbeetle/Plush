@@ -31,6 +31,11 @@ struct LoadedArt {
         return LoadedArt(artwork: art, logo: loadedLogo)
     }
 
+    /// One image, downloaded and decoded (e.g. a small thumbnail for the loading glow).
+    static func image(_ url: URL?) async -> UIImage? {
+        await decode(await fetch(url))
+    }
+
     private static func fetch(_ url: URL?) async -> Data? {
         guard let url,
               let (data, response) = try? await URLSession.shared.data(from: url),

@@ -1,4 +1,5 @@
 import SwiftUI
+import UIKit
 
 /// The user's saved titles ("My List"), persisted on the phone.
 @MainActor
@@ -174,6 +175,9 @@ final class BrowseFeed {
     private(set) var error: String?
     /// True while a hero is being picked and its art downloaded.
     private(set) var isLoadingHero = false
+    /// A small thumbnail of the upcoming hero, shown as the frosted glow while the full artwork and
+    /// logo download (they then appear together).
+    private(set) var heroGlow: UIImage?
     /// Rows (by index into `category.rows`) whose request failed, as opposed to coming back empty.
     private var failedRows: Set<Int> = []
     private var isRetryingRows = false
@@ -277,7 +281,7 @@ final class BrowseFeed {
             if heroPool.isEmpty {
                 heroPool = Self.heroPool(from: try? await category.heroSource.load())
             }
-            if let pick = heroPool.randomElement(), let art = await Self.art(for: pick) {
+            if let pick = heroPool.randomElement(), let art = await art(for: pick) {
                 heroArt = art
                 hero = pick
                 return
@@ -294,8 +298,13 @@ final class BrowseFeed {
     /// The pick's artwork and logo, or nil if anything that should exist failed to download.
     /// A textless portrait poster is preferred: the hero is tall, and a 16:9 backdrop cropped to
     /// it often cuts the subject off.
-    private static func art(for pick: MediaItem) async -> LoadedArt? {
+    private func art(for pick: MediaItem) async -> LoadedArt? {
         guard let meta = try? await TMDB.heroArt(for: pick) else { return nil }
+        // Tiny version first, so the hero glows with the title's colours while the rest loads.
+        let thumbnail = meta.poster.flatMap { TMDB.image($0, size: "w92") } ?? TMDB.image(pick.backdropPath, size: "w300")
+        if let glow = await LoadedArt.image(thumbnail) {
+            withAnimation(.easeInOut(duration: 0.4)) { heroGlow = glow }
+        }
         let artwork = meta.poster.flatMap { TMDB.image($0, size: "w780") } ?? TMDB.image(pick.backdropPath, size: "w1280")
         let art = await LoadedArt.load(artwork: artwork, logo: meta.logo)
         guard art.artwork != nil, meta.logo == nil || art.logo != nil else { return nil }
