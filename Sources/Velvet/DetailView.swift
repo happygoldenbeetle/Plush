@@ -108,17 +108,17 @@ struct DetailView: View {
 
     private var actionButtons: some View {
         HStack(spacing: 10) {
+            // System Liquid Glass buttons: white for the main action, clear glass beside it.
             Button {
                 if let url = details?.trailerURL { openURL(url) }
             } label: {
                 Label("Trailer", systemImage: "play.fill")
                     .frame(maxWidth: .infinity)
-                    .padding(.vertical, 12)
-                    .background(.white, in: .rect(cornerRadius: 8))
                     .foregroundStyle(.black)
             }
+            .buttonStyle(.glassProminent)
+            .tint(.white)
             .disabled(details?.trailerURL == nil)
-            .opacity(details != nil && details?.trailerURL == nil ? 0.4 : 1)
 
             Button {
                 myList.toggle(shown)
@@ -127,14 +127,14 @@ struct DetailView: View {
                 Label(myList.contains(shown) ? "In My List" : "My List", systemImage: myList.contains(shown) ? "checkmark" : "plus")
                     .contentTransition(.symbolEffect(.replace))
                     .frame(maxWidth: .infinity)
-                    .padding(.vertical, 12)
-                    .background(.white.opacity(0.15), in: .rect(cornerRadius: 8))
                     .foregroundStyle(.white)
             }
+            .buttonStyle(.glass)
             .sensoryFeedback(.success, trigger: listTaps)
         }
         .font(.headline)
-        .buttonStyle(.plain)
+        .buttonBorderShape(.capsule)
+        .controlSize(.large)
     }
 
     @ViewBuilder

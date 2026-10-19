@@ -1,6 +1,6 @@
 {
-  "build": 74,
-  "version": "1.0.74",
-  "notes": "Hero back to the build 68 look; dragging a hero button still only wobbles it.",
+  "build": 75,
+  "version": "1.0.75",
+  "notes": "Details page: Trailer and My List are now rounded system glass buttons.",
   "ipa": "com.spotify.client.ipa"
 }
