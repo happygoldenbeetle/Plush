@@ -287,11 +287,22 @@ struct GridPoster: View {
             .overlay { RemoteImage(url: item.posterURL, fallbackText: item.title) }
             .clipShape(.rect(cornerRadius: 8))
             .overlay(alignment: .bottomLeading) {
-                if showsRating, let rating = item.rating {
+                if showsRating, let rating = IMDb.shared.rating(for: item) {
                     RatingBadge(rating: rating).padding(5)
                 }
             }
             .contentShape(.rect)
+            .modifier(IMDbLoader(item: item, enabled: showsRating))
+    }
+}
+
+/// Fetches the IMDb rating only where it's shown.
+private struct IMDbLoader: ViewModifier {
+    let item: MediaItem
+    let enabled: Bool
+
+    func body(content: Content) -> some View {
+        if enabled { content.loadsIMDbRating(for: item) } else { content }
     }
 }
 

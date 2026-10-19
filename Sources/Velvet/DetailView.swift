@@ -38,14 +38,13 @@ struct DetailView: View {
                     titleBlock
                     actionButtons
                     overview
-                    credits
                 }
                 .padding(.horizontal)
 
                 if let details {
                     if !details.genres.isEmpty { genreChips(details.genres) }
-                    if item.mediaType == .tv, !details.seasons.isEmpty { seasonSection(details) }
                     if !details.cast.isEmpty || !details.creators.isEmpty { castRow(details) }
+                    if item.mediaType == .tv, !details.seasons.isEmpty { seasonSection(details) }
                     if !details.similar.isEmpty { moreLikeThis(details.similar) }
                 } else if let loadError {
                     ErrorState(message: loadError) { await load() }
@@ -164,9 +163,10 @@ struct DetailView: View {
 
             MetadataLine(
                 parts: [shown.year, details?.runtimeText].compactMap { $0 },
-                rating: shown.rating,
+                rating: IMDb.shared.rating(for: item),
                 trailing: details?.certification
             )
+            .loadsIMDbRating(for: item)
         }
     }
 
@@ -218,21 +218,6 @@ struct DetailView: View {
         }
     }
 
-    @ViewBuilder
-    private var credits: some View {
-        if let details {
-            VStack(alignment: .leading, spacing: 4) {
-                if let status = details.status, item.mediaType == .tv {
-                    creditLine("Status", [status])
-                }
-            }
-        }
-    }
-
-    private func creditLine(_ label: String, _ names: [String]) -> some View {
-        (Text("\(label): ").foregroundStyle(.secondary) + Text(names.joined(separator: ", ")).foregroundStyle(.white.opacity(0.85)))
-            .font(.caption)
-    }
 
     private func genreChips(_ genres: [String]) -> some View {
         ScrollView(.horizontal) {

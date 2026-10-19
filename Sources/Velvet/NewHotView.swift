@@ -125,8 +125,9 @@ private struct ReleaseCard: View {
                         .font(.subheadline.weight(.semibold))
                         .foregroundStyle(Color.velvetRed)
                 }
-                MetadataLine(parts: [item.mediaType.label] + Array(item.genreNames.prefix(2)), rating: item.rating)
+                MetadataLine(parts: [item.mediaType.label] + Array(item.genreNames.prefix(2)), rating: IMDb.shared.rating(for: item))
                     .font(.caption)
+                    .loadsIMDbRating(for: item)
                 if !item.overview.isEmpty {
                     Text(item.overview)
                         .font(.subheadline)

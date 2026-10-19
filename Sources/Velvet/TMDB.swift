@@ -181,6 +181,13 @@ enum TMDB {
         return details
     }
 
+    /// The title's IMDb id ("tt0111161"), or nil when TMDB doesn't have one.
+    static func imdbID(for item: MediaItem) async throws -> String? {
+        struct ExternalIDs: Decodable, Sendable { let imdbId: String? }
+        let ids: ExternalIDs = try await get("/\(item.mediaType.rawValue)/\(item.tmdbID)/external_ids")
+        return ids.imdbId.flatMap { $0.isEmpty ? nil : $0 }
+    }
+
     static func season(showID: Int, number: Int) async throws -> [Episode] {
         let raw: RawSeason = try await get("/tv/\(showID)/season/\(number)")
         return raw.episodes.map {

@@ -1,6 +1,6 @@
 {
-  "build": 90,
-  "version": "1.0.90",
-  "notes": "Smaller rating star in previews and details.",
+  "build": 91,
+  "version": "1.0.91",
+  "notes": "IMDb ratings instead of TMDB scores; cast above episodes for shows; Status line removed.",
   "ipa": "com.spotify.client.ipa"
 }

@@ -97,8 +97,9 @@ struct SearchView: View {
                                     .font(.subheadline.weight(.semibold))
                                     .foregroundStyle(.white)
                                     .lineLimit(2)
-                                MetadataLine(parts: [item.year, item.mediaType.label].compactMap { $0 }, rating: item.rating)
+                                MetadataLine(parts: [item.year, item.mediaType.label].compactMap { $0 }, rating: IMDb.shared.rating(for: item))
                                     .font(.caption)
+                                    .loadsIMDbRating(for: item)
                             }
                             Spacer()
                             Image(systemName: "chevron.right")
