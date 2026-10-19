@@ -167,9 +167,17 @@ final class BrowseFeed {
     }
 
     let category: Category
-    private(set) var hero: MediaItem?
-    /// The hero's artwork and logo, downloaded together so they appear as one.
-    private(set) var heroArt: LoadedArt?
+    /// A featured title with its artwork and logo, downloaded together so they appear as one.
+    struct Hero: Identifiable {
+        let item: MediaItem
+        let art: LoadedArt
+        var id: String { item.id }
+    }
+
+    /// How many titles the hero pages through.
+    static let heroCount = 3
+    /// The featured titles, filled one at a time as each one's art arrives.
+    private(set) var heroes: [Hero] = []
     private(set) var rows: [LoadedRow] = []
     private(set) var isLoading = false
     private(set) var error: String?
@@ -271,27 +279,34 @@ final class BrowseFeed {
         return items.isEmpty ? nil : LoadedRow(id: index, title: spec.title, ranked: spec.ranked, items: spec.ranked ? Array(items.prefix(10)) : items)
     }
 
-    /// Picks a hero and downloads its artwork and logo before showing it, so they appear together as
-    /// one image (and the plain-text title never flashes first). A hero is only shown once its art
-    /// has actually arrived; on failure (e.g. a bad network) it retries with growing pauses, and
-    /// `loadIfNeeded` tries again whenever the category is shown, so it never gets stuck black.
+    /// Picks the featured titles and downloads each one's artwork and logo before adding it, so they
+    /// appear together as one image (and the plain-text title never flashes first). The first shows
+    /// as soon as it's ready and the others join one by one. A title is only added once its art has
+    /// actually arrived; on failure (e.g. a bad network) it tries another with growing pauses, and
+    /// `loadIfNeeded` resumes whenever the category is shown, so the hero never gets stuck black.
     func loadHero() async {
-        guard hero == nil, !isLoadingHero else { return }
+        guard heroes.count < Self.heroCount, !isLoadingHero else { return }
         isLoadingHero = true
         defer { isLoadingHero = false }
 
         var pause = 2.0
-        while !Task.isCancelled {
+        while heroes.count < Self.heroCount, !Task.isCancelled {
             if heroPool.isEmpty {
                 heroPool = Self.heroPool(from: try? await category.heroSource.load())
             }
-            if let pick = heroPool.randomElement(), let art = await art(for: pick) {
-                heroArt = art
-                hero = pick
-                return
+            let shown = Set(heroes.map(\.id))
+            guard let pick = heroPool.filter({ !shown.contains($0.id) }).randomElement() else {
+                if heroPool.isEmpty { try? await Task.sleep(for: .seconds(pause)); pause = min(pause * 2, 15); continue }
+                return // fewer candidates than pages
             }
-            try? await Task.sleep(for: .seconds(pause))
-            pause = min(pause * 2, 15)
+            if let art = await art(for: pick) {
+                guard !Task.isCancelled else { return }
+                withAnimation(.easeInOut(duration: 0.35)) { heroes.append(Hero(item: pick, art: art)) }
+                pause = 2
+            } else {
+                try? await Task.sleep(for: .seconds(pause))
+                pause = min(pause * 2, 15)
+            }
         }
     }
 
@@ -306,7 +321,7 @@ final class BrowseFeed {
         async let lookup = try? TMDB.heroArt(for: pick)
         // Meanwhile, a tiny version of the title's own backdrop (known straight away, and blurred
         // anyway) so the hero glows with its colours while the rest loads.
-        if let glow = await LoadedArt.image(TMDB.image(pick.backdropPath, size: "w300")) {
+        if heroes.isEmpty, let glow = await LoadedArt.image(TMDB.image(pick.backdropPath, size: "w300")) {
             withAnimation(.easeInOut(duration: 0.4)) { heroGlow = glow }
         }
         guard let meta = await lookup else { return nil }

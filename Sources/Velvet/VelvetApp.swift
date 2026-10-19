@@ -40,18 +40,38 @@ struct RootView: View {
     /// Build the user already answered the alert for, so it doesn't pop up again on every check.
     @State private var dismissedBuild: Int?
     @State private var showSettings = false
+    /// Bumped when the already-selected tab is tapped again (Home scrolls up, Search focuses its field).
+    @State private var homeReselected = 0
+    @State private var searchReselected = 0
+
+    /// Selection binding that also notices taps on the tab that's already showing.
+    private var tabSelection: Binding<TabID> {
+        Binding(
+            get: { selectedTab },
+            set: { tab in
+                if tab == selectedTab {
+                    switch tab {
+                    case .home: homeReselected += 1
+                    case .search: searchReselected += 1
+                    default: break
+                    }
+                }
+                selectedTab = tab
+            }
+        )
+    }
 
     private var availableBuild: Int? {
         if case .available(_, let build, _) = updates.status { build } else { nil }
     }
 
     var body: some View {
-        TabView(selection: $selectedTab) {
-            Tab(value: .home) { HomeView(showSettings: $showSettings) } label: { tabLabel("Home", systemImage: "house.fill") }
+        TabView(selection: tabSelection) {
+            Tab(value: .home) { HomeView(showSettings: $showSettings, reselected: homeReselected) } label: { tabLabel("Home", systemImage: "house.fill") }
             Tab(value: .newHot) { NewHotView() } label: { tabLabel("New & Hot", systemImage: "flame.fill") }
             Tab(value: .myList) { MyListView() } label: { tabLabel("My List", systemImage: "bookmark.fill") }
             // A regular tab (not role: .search) so the search field sits at the top of the page.
-            Tab(value: .search) { SearchView() } label: { tabLabel("Search", systemImage: "magnifyingglass") }
+            Tab(value: .search) { SearchView(reselected: searchReselected) } label: { tabLabel("Search", systemImage: "magnifyingglass") }
         }
         // The system tab bar caches its items, so rebuild it when the label setting changes.
         .id(showTabLabels)

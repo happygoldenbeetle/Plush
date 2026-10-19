@@ -1,6 +1,10 @@
 import SwiftUI
 
 struct SearchView: View {
+    /// Bumped when the Search tab is tapped while already on Search.
+    let reselected: Int
+    @State private var path = NavigationPath()
+    @FocusState private var searchFieldFocused: Bool
     @State private var query = ""
     @State private var results: [MediaItem] = []
     @State private var topSearches: [MediaItem] = []
@@ -10,7 +14,7 @@ struct SearchView: View {
     private let columns = Array(repeating: GridItem(.flexible(), spacing: 8), count: 3)
 
     var body: some View {
-        NavigationStack {
+        NavigationStack(path: $path) {
             ScrollView {
                 if query.trimmingCharacters(in: .whitespaces).isEmpty {
                     topSearchList
@@ -45,9 +49,23 @@ struct SearchView: View {
             .scrollEdgeEffectStyle(.soft, for: .all)
             .pageTitle("Search")
             .searchable(text: $query, placement: .navigationBarDrawer(displayMode: .always), prompt: "Movies, shows, anime…")
+            .searchFocused($searchFieldFocused)
             .navigationDestination(for: MediaItem.self) { DetailView(item: $0) }
             .task(id: query) { await search() }
             .task { await loadTopSearches() }
+        }
+        // Tapping Search again jumps into the search field with the keyboard up, backing out of a
+        // details page first if one is open.
+        .onChange(of: reselected) {
+            guard path.isEmpty else {
+                path = NavigationPath()
+                Task {
+                    try? await Task.sleep(for: .milliseconds(350))
+                    searchFieldFocused = true
+                }
+                return
+            }
+            searchFieldFocused = true
         }
     }
 

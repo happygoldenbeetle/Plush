@@ -5,6 +5,9 @@ struct HomeView: View {
     @Environment(HomeFeeds.self) private var feeds
     /// Owned by RootView so the sheet survives the tab bar being rebuilt.
     @Binding var showSettings: Bool
+    /// Bumped when the Home tab is tapped while already on Home.
+    let reselected: Int
+    @State private var scrollPosition = ScrollPosition(edge: .top)
     @State private var category: Category = .all
     /// The soft top blur only appears once you scroll, so the pills stay crisp at rest.
     @State private var atTop = true
@@ -29,7 +32,7 @@ struct HomeView: View {
             GeometryReader { geo in
             ScrollView {
                 VStack(alignment: .leading, spacing: 28) {
-                    HeroSection(item: feed.hero, art: feed.heroArt, glow: feed.heroGlow, loading: feed.hero == nil && feed.error == nil, topInset: geo.safeAreaInsets.top, stretch: stretch, holdingButton: $holdingButton)
+                    HeroSection(heroes: feed.heroes, glow: feed.heroGlow, loading: feed.heroes.isEmpty && feed.error == nil, topInset: geo.safeAreaInsets.top, stretch: stretch, holdingButton: $holdingButton)
 
                     if let error = feed.error, feed.rows.isEmpty {
                         ErrorState(message: error) { await feed.load() }
@@ -43,6 +46,7 @@ struct HomeView: View {
                 }
                 .padding(.bottom, 24)
             }
+            .scrollPosition($scrollPosition)
             .scrollEdgeEffectStyle(.soft, for: .all)
             .scrollEdgeEffectHidden(atTop, for: .top)
             .scrollDisabled(holdingButton)
@@ -71,97 +75,127 @@ struct HomeView: View {
             .navigationDestination(for: MediaItem.self) { DetailView(item: $0) }
             .environment(\.openTitle) { path.append($0) }
         }
+        // Tapping Home again, like Apple's apps: back out of a details page first, then scroll to the top.
+        .onChange(of: reselected) {
+            if !path.isEmpty {
+                path = NavigationPath()
+            } else {
+                withAnimation(.smooth) { scrollPosition.scrollTo(edge: .top) }
+            }
+        }
     }
 }
 
-/// Apple Music–style featured title: full-width artwork running under the top bar,
-/// fading into an ambient glow, with the logo and round actions on top.
+/// Apple Music–style featured titles: full-width artwork running under the top bar, fading into an
+/// ambient glow, with the logo and round actions on top. Swipe sideways between them; the dots
+/// underneath show which one is in view, the current one stretched into a pill.
 private struct HeroSection: View {
-    @Environment(MyList.self) private var myList
-    @Environment(\.openURL) private var openURL
-    let item: MediaItem?
-    let art: LoadedArt?
-    /// Thumbnail glow shown while the full artwork loads.
+    let heroes: [BrowseFeed.Hero]
+    /// Thumbnail glow shown while the first title's full artwork loads.
     let glow: UIImage?
     /// No hero yet but one is on its way: show the shimmering backdrop placeholder.
     let loading: Bool
     let topInset: CGFloat
     let stretch: CGFloat
     @Binding var holdingButton: Bool
-    /// Bumped only when the user taps My List, so switching heroes doesn't buzz.
-    @State private var listTaps = 0
+    /// The page in view; nil until the user swipes (meaning the first).
+    @State private var currentID: String?
+    /// Bumped only on a real swipe, so a category switch resetting the pager doesn't buzz.
+    @State private var swipes = 0
 
-    @State private var loadingTrailer = false
-    @State private var noTrailer = false
+    private var currentIndex: Int {
+        heroes.firstIndex { $0.id == currentID } ?? 0
+    }
+
+    private var current: BrowseFeed.Hero? {
+        heroes.indices.contains(currentIndex) ? heroes[currentIndex] : nil
+    }
 
     var body: some View {
-        VStack(spacing: 14) {
-            Spacer(minLength: 0)
-            if let item {
-                // Keyed by title so a new hero cross-fades in, rather than the old logo morphing into it.
-                VStack(spacing: 14) {
-                    NavigationLink(value: item) {
-                        LogoImage(logo: art?.logo, maxWidth: 270, height: 110, alignment: .center) {
-                            Text(item.title)
-                                .font(.largeTitle.weight(.black))
-                                .multilineTextAlignment(.center)
-                                .lineLimit(2)
-                                .minimumScaleFactor(0.6)
-                        }
-                        .shadow(color: .black.opacity(0.35), radius: 12)
-                    }
-                    .buttonStyle(.plain)
+        ZStack(alignment: .bottom) {
+            if heroes.isEmpty {
+                Color.clear
+            } else {
+                pager
+                    // A new category's titles cross-fade in rather than sliding the old pages along.
+                    .id(heroes.first?.id)
+                    .transition(.opacity)
+            }
 
-                    Text(([item.mediaType.label] + item.genreNames.prefix(2)).joined(separator: " · "))
-                        .font(.footnote.weight(.semibold))
-                        .foregroundStyle(.white.opacity(0.85))
-                }
-                .id(item.id)
-                .transition(.opacity)
-
-                actions(for: item)
+            if heroes.count > 1 {
+                PageDots(count: heroes.count, current: currentIndex)
+                    .padding(.bottom, 8)
+                    .transition(.opacity)
             }
         }
-        .padding(.horizontal)
-        .padding(.top, topInset + 4)
-        .padding(.bottom, 4)
         .frame(maxWidth: .infinity)
         .containerRelativeFrame(.vertical) { height, _ in height * 0.72 }
-        .foregroundStyle(.white)
         .background {
-            if let item, let artwork = art?.artwork {
-                Image(uiImage: artwork)
-                    .resizable()
-                    .scaledToFill()
-                    .frame(maxWidth: .infinity, maxHeight: .infinity)
-                    .clipped()
-                    .mask { backdropFade }
-                    // Apple Music-style stretchy header: pinned to the top edge while pulling,
-                    // growing taller so the fill-scaled artwork zooms into the gap.
-                    .padding(.top, -stretch)
-                    .id(item.id)
-                    .transition(.opacity)
-            } else if loading {
+            if heroes.isEmpty && loading {
                 // While the artwork and logo download: a grey shimmering backdrop, with the title's
-                // glow fading in behind it once its thumbnail arrives (as before build 43).
+                // glow fading in behind it once its thumbnail arrives.
                 Color.velvetCard
                     .shimmer()
                     .frame(maxWidth: .infinity, maxHeight: .infinity)
-                    .mask { backdropFade }
+                    .mask { HeroBackdropFade() }
                     .padding(.top, -stretch)
                     .transition(.opacity)
             }
         }
         .background {
-            AmbientGlow(image: art?.artwork ?? glow)
-                .id(item?.id)
+            AmbientGlow(image: current?.art.artwork ?? glow)
+                .id(current?.id)
                 .transition(.opacity)
         }
-        .animation(.easeInOut(duration: 0.35), value: item?.id)
+        .animation(.easeInOut(duration: 0.35), value: current?.id)
+        .animation(.easeInOut(duration: 0.35), value: heroes.count)
+        .onChange(of: heroes.first?.id) { currentID = nil }
+        .onChange(of: currentID) { _, id in if id != nil { swipes += 1 } }
+        .sensoryFeedback(.selection, trigger: swipes)
     }
 
-    /// Long eased fade at the bottom of the backdrop into the glow, then black.
-    private var backdropFade: some View {
+    private var pager: some View {
+        ScrollView(.horizontal) {
+            HStack(spacing: 0) {
+                ForEach(heroes) { hero in
+                    HeroPage(hero: hero, topInset: topInset, stretch: stretch, holdingButton: $holdingButton)
+                        .containerRelativeFrame(.horizontal)
+                }
+            }
+            .scrollTargetLayout()
+        }
+        .scrollTargetBehavior(.paging)
+        .scrollPosition(id: $currentID)
+        .scrollIndicators(.hidden)
+        // Lets the artwork stretch up past the pager while pulling down.
+        .scrollClipDisabled()
+        .scrollDisabled(holdingButton)
+    }
+}
+
+/// Small dots under the hero; the current page's dot stretches into a pill.
+private struct PageDots: View {
+    let count: Int
+    let current: Int
+
+    var body: some View {
+        HStack(spacing: 6) {
+            ForEach(0..<count, id: \.self) { index in
+                Capsule()
+                    .fill(.white.opacity(index == current ? 0.95 : 0.4))
+                    .frame(width: index == current ? 18 : 6, height: 6)
+            }
+        }
+        .animation(.snappy, value: current)
+        .allowsHitTesting(false)
+        .accessibilityElement()
+        .accessibilityLabel("Featured title \(current + 1) of \(count)")
+    }
+}
+
+/// Long eased fade at the bottom of the backdrop into the glow, then black.
+private struct HeroBackdropFade: View {
+    var body: some View {
         LinearGradient(
             stops: [
                 .init(color: .black, location: 0),
@@ -173,8 +207,67 @@ private struct HeroSection: View {
             startPoint: .top, endPoint: .bottom
         )
     }
+}
 
-    private func actions(for item: MediaItem) -> some View {
+/// One featured title: its artwork, logo, genres and round actions.
+private struct HeroPage: View {
+    @Environment(MyList.self) private var myList
+    @Environment(\.openURL) private var openURL
+    let hero: BrowseFeed.Hero
+    let topInset: CGFloat
+    let stretch: CGFloat
+    @Binding var holdingButton: Bool
+    /// Bumped only when the user taps My List.
+    @State private var listTaps = 0
+
+    @State private var loadingTrailer = false
+    @State private var noTrailer = false
+
+    private var item: MediaItem { hero.item }
+
+    var body: some View {
+        VStack(spacing: 14) {
+            Spacer(minLength: 0)
+            NavigationLink(value: item) {
+                LogoImage(logo: hero.art.logo, maxWidth: 270, height: 110, alignment: .center) {
+                    Text(item.title)
+                        .font(.largeTitle.weight(.black))
+                        .multilineTextAlignment(.center)
+                        .lineLimit(2)
+                        .minimumScaleFactor(0.6)
+                }
+                .shadow(color: .black.opacity(0.35), radius: 12)
+            }
+            .buttonStyle(.plain)
+
+            Text(([item.mediaType.label] + item.genreNames.prefix(2)).joined(separator: " · "))
+                .font(.footnote.weight(.semibold))
+                .foregroundStyle(.white.opacity(0.85))
+
+            actions
+        }
+        .padding(.horizontal)
+        .padding(.top, topInset + 4)
+        // Room for the page dots underneath.
+        .padding(.bottom, 30)
+        .frame(maxWidth: .infinity, maxHeight: .infinity)
+        .foregroundStyle(.white)
+        .background {
+            if let artwork = hero.art.artwork {
+                Image(uiImage: artwork)
+                    .resizable()
+                    .scaledToFill()
+                    .frame(maxWidth: .infinity, maxHeight: .infinity)
+                    .clipped()
+                    .mask { HeroBackdropFade() }
+                    // Apple Music-style stretchy header: pinned to the top edge while pulling,
+                    // growing taller so the fill-scaled artwork zooms into the gap.
+                    .padding(.top, -stretch)
+            }
+        }
+    }
+
+    private var actions: some View {
         HStack(spacing: 30) {
             NavigationLink(value: item) {
                 InfoGlyph()
@@ -185,7 +278,7 @@ private struct HeroSection: View {
             .glassEffect(.regular.interactive(), in: .circle)
 
             Button {
-                Task { await playTrailer(item) }
+                Task { await playTrailer() }
             } label: {
                 Group {
                     if loadingTrailer {
@@ -214,14 +307,13 @@ private struct HeroSection: View {
             }
             .buttonStyle(PressReporting(isPressed: $holdingButton))
             .glassEffect(.regular.interactive(), in: .circle)
-            .id(item.id)
             .sensoryFeedback(.success, trigger: listTaps)
         }
         .padding(.top, 6)
     }
 
     /// The play button opens the trailer on YouTube (details are fetched on demand to find it).
-    private func playTrailer(_ item: MediaItem) async {
+    private func playTrailer() async {
         guard !loadingTrailer else { return }
         loadingTrailer = true
         defer { loadingTrailer = false }
@@ -232,6 +324,7 @@ private struct HeroSection: View {
         }
     }
 }
+
 
 /// Plain button style that reports when it's held, so the page can stop scrolling meanwhile.
 private struct PressReporting: ButtonStyle {

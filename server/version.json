@@ -1,6 +1,6 @@
 {
-  "build": 53,
-  "version": "1.0.53",
-  "notes": "Memory readout in Settings and an optional floating memory meter",
+  "build": 54,
+  "version": "1.0.54",
+  "notes": "Swipe between 3 featured titles on Home, with page dots. Tap Home again to go back or jump to the top; tap Search again to open the keyboard.",
   "ipa": "com.spotify.client.ipa"
 }
