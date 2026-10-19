@@ -205,8 +205,8 @@ private struct HeroCarousel: View {
     }
 
     /// The titles' artwork, drawn behind the pager and slid along with it like a carousel. While
-    /// swiping, each title reaches a little under the next one, which fades in across that strip,
-    /// so neighbours blend softly instead of meeting at a hard edge. The strip grows from nothing
+    /// swiping, each title reaches a little under the next one and the two cross-fade across that
+    /// strip, so neighbours blend softly instead of meeting at a hard edge. The strip grows from nothing
     /// at rest to `seam` halfway between pages, so a settled page shows only its own artwork.
     /// Past the first or last page the artwork stays put and only the logo and buttons move.
     private var artwork: some View {
@@ -218,9 +218,9 @@ private struct HeroCarousel: View {
             // decides how much of it shows.
             let fullWidth = width + seam
             ZStack(alignment: .leading) {
-                // The colour stays put and blends between titles as you swipe, rather than
-                // sliding along with each picture.
-                let tint = blendedTint(at: shown)
+                // The colour stays put rather than sliding with each picture, and cross-fades to
+                // the next title's once the swipe settles on it (as the ambient glow used to).
+                let tint = Color(uiColor: (current ?? heroes.first)?.tint ?? .black)
                 VStack(spacing: 0) {
                     tint
                     LinearGradient(
@@ -235,6 +235,8 @@ private struct HeroCarousel: View {
                     .frame(height: tail)
                 }
                 .frame(width: width)
+                .id((current ?? heroes.first)?.id)
+                .transition(.opacity)
 
                 ForEach(0..<pageCount, id: \.self) { index in
                     Group {
@@ -255,7 +257,9 @@ private struct HeroCarousel: View {
                             stops: [
                                 .init(color: index == 0 ? .black : .clear, location: 0),
                                 .init(color: .black, location: blend / fullWidth),
-                                .init(color: .black, location: (width + blend) / fullWidth),
+                                // The reach under the next title fades out too: where that title's
+                                // artwork melts away at the bottom, a hard edge here showed through.
+                                .init(color: .black, location: width / fullWidth),
                                 .init(color: .clear, location: min((width + blend) / fullWidth + 0.0001, 1)),
                             ],
                             startPoint: .leading, endPoint: .trailing
@@ -272,24 +276,6 @@ private struct HeroCarousel: View {
         // Apple Music-style stretchy header: pinned to the top edge while pulling,
         // growing taller so the fill-scaled artwork zooms into the gap.
         .padding(.top, -stretch)
-    }
-
-    /// The titles' colours mixed by swipe position: 0.5 is halfway between the first and second.
-    private func blendedTint(at position: CGFloat) -> Color {
-        guard let fallback = heroes.first?.tint else { return .black }
-        let tints = (0..<max(pageCount, 1)).map { heroes.indices.contains($0) ? heroes[$0].tint : heroes.last?.tint ?? fallback }
-        let lower = min(max(Int(position.rounded(.down)), 0), tints.count - 1)
-        let upper = min(lower + 1, tints.count - 1)
-        let amount = position - CGFloat(lower)
-        var from = (r: CGFloat(0), g: CGFloat(0), b: CGFloat(0), a: CGFloat(0))
-        var to = from
-        tints[lower].getRed(&from.r, green: &from.g, blue: &from.b, alpha: &from.a)
-        tints[upper].getRed(&to.r, green: &to.g, blue: &to.b, alpha: &to.a)
-        return Color(
-            red: from.r + (to.r - from.r) * amount,
-            green: from.g + (to.g - from.g) * amount,
-            blue: from.b + (to.b - from.b) * amount
-        )
     }
 
     private var pager: some View {

@@ -1,6 +1,6 @@
 {
-  "build": 72,
-  "version": "1.0.72",
-  "notes": "Dragging a hero button now only wobbles it; the carousel stays put.",
+  "build": 73,
+  "version": "1.0.73",
+  "notes": "No more hard edge between hero titles mid-swipe; the colour cross-fades when you land on a title, like before.",
   "ipa": "com.spotify.client.ipa"
 }
