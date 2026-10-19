@@ -189,7 +189,14 @@ struct MediaPreview: View {
                     .shadow(color: .black.opacity(0.4), radius: 8)
                     .padding(14)
                 } else {
+                    // Fade the placeholder's lower part into the card so the shimmer has no hard bottom edge.
                     Color.velvetCard.shimmer()
+                        .mask {
+                            LinearGradient(
+                                stops: [.init(color: .black, location: 0.5), .init(color: .clear, location: 1)],
+                                startPoint: .top, endPoint: .bottom
+                            )
+                        }
                 }
             }
             .frame(width: 320, height: 180)

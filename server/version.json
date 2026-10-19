@@ -1,6 +1,6 @@
 {
-  "build": 44,
-  "version": "1.0.44",
-  "notes": "Tapping a hold-menu preview expands it into the details page",
+  "build": 45,
+  "version": "1.0.45",
+  "notes": "Preview skeleton shimmer fades out at the bottom",
   "ipa": "com.spotify.client.ipa"
 }
