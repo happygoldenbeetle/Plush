@@ -164,7 +164,7 @@ enum TMDB {
         let raw: RawDetails = try await get("/\(item.mediaType.rawValue)/\(item.tmdbID)", [
             "append_to_response": item.mediaType == .movie
                 ? "credits,videos,similar,release_dates,images"
-                : "credits,videos,similar,content_ratings,images",
+                : "credits,aggregate_credits,videos,similar,content_ratings,images",
             "include_image_language": "en,null",
         ])
         var details = raw.details(type: item.mediaType)
@@ -287,6 +287,16 @@ private struct RawImages: Decodable, Sendable {
 private struct RawDetails: Decodable, Sendable {
     struct Named: Decodable, Sendable { let name: String }
     struct Person: Decodable, Sendable { let id: Int; let name: String; let profilePath: String? }
+    struct AggregateCredits: Decodable, Sendable {
+        struct Cast: Decodable, Sendable {
+            struct Role: Decodable, Sendable { let character: String? }
+            let id: Int
+            let name: String
+            let profilePath: String?
+            let roles: [Role]?
+        }
+        let cast: [Cast]?
+    }
     struct Credits: Decodable, Sendable {
         struct Cast: Decodable, Sendable { let id: Int; let name: String; let character: String?; let profilePath: String? }
         struct Crew: Decodable, Sendable { let id: Int; let name: String; let job: String?; let profilePath: String? }
@@ -344,6 +354,8 @@ private struct RawDetails: Decodable, Sendable {
     let status: String?
     let createdBy: [Person]?
     let credits: Credits?
+    /// A show's cast across every season (`credits` only has the latest season's regulars).
+    let aggregateCredits: AggregateCredits?
     let videos: Videos?
     let similar: Page?
     let releaseDates: ReleaseDates?
@@ -389,7 +401,10 @@ private struct RawDetails: Decodable, Sendable {
                 .map { SeasonSummary(seasonNumber: $0.seasonNumber, name: $0.name ?? "Season \($0.seasonNumber)", episodeCount: $0.episodeCount ?? 0) },
             certification: certification,
             status: status,
-            cast: (credits?.cast ?? []).prefix(20).map {
+            // Everyone, in billing order (a show's most-seen actors first).
+            cast: aggregateCredits?.cast.map { cast in
+                cast.map { CastMember(id: $0.id, name: $0.name, character: $0.roles?.first?.character ?? "", profilePath: $0.profilePath) }
+            } ?? (credits?.cast ?? []).map {
                 CastMember(id: $0.id, name: $0.name, character: $0.character ?? "", profilePath: $0.profilePath)
             },
             creators: Array(creators.prefix(3)),

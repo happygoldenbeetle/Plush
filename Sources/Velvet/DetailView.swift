@@ -24,6 +24,7 @@ struct DetailView: View {
     @State private var opened: MediaItem?
     /// A cast or crew member opened from the cast row.
     @State private var openedPerson: CastMember?
+    @State private var showsFullCast = false
 
     /// Shown right away from the row data, then replaced by the fuller details.
     private var shown: MediaItem { details?.item ?? item }
@@ -326,8 +327,19 @@ struct DetailView: View {
 
     /// Director (or a show's creators) first, a thin divider, then the cast.
     private func castRow(_ details: TitleDetails) -> some View {
-        VStack(alignment: .leading, spacing: 10) {
-            SectionHeader(title: "Cast")
+        // The best-billed, in name order; View All has everyone.
+        let shownCast = Array(details.cast.prefix(Self.castRowCount)).sorted(by: CastMember.byName)
+        return VStack(alignment: .leading, spacing: 10) {
+            HStack(alignment: .firstTextBaseline) {
+                SectionHeader(title: "Cast")
+                Spacer()
+                if details.cast.count > Self.castRowCount {
+                    Button("View All") { showsFullCast = true }
+                        .font(.subheadline.weight(.semibold))
+                        .foregroundStyle(.white.opacity(0.8))
+                        .padding(.horizontal)
+                }
+            }
             ScrollView(.horizontal) {
                 LazyHStack(alignment: .top, spacing: 14) {
                     ForEach(details.creators) { castCard($0) }
@@ -338,7 +350,7 @@ struct DetailView: View {
                             .frame(width: 1, height: 64)
                             .padding(.top, 6)
                     }
-                    ForEach(details.cast) { castCard($0) }
+                    ForEach(shownCast) { castCard($0) }
                 }
                 .padding(.horizontal)
             }
@@ -346,32 +358,21 @@ struct DetailView: View {
             // Let a held card grow past the row's edges while it lifts, instead of being cut off.
             .scrollClipDisabled()
             .navigationDestination(item: $openedPerson) { PersonView(person: $0) }
+            .navigationDestination(isPresented: $showsFullCast) {
+                CastListView(title: shown.title, creators: details.creators, cast: details.cast, isShow: item.mediaType == .tv)
+            }
         }
     }
+
+    private static let castRowCount = 20
 
     /// Tap for their page; hold for a preview of them.
     private func castCard(_ member: CastMember) -> some View {
         PersonHoldCard(person: member, open: { openedPerson = member }) {
-            personCard(member)
+            PersonCard(member: member)
         }
     }
 
-    private func personCard(_ member: CastMember) -> some View {
-        VStack(spacing: 6) {
-            RemoteImage(url: member.photoURL, fallbackText: String(member.name.prefix(1)))
-                .frame(width: 76, height: 76)
-                .clipShape(.circle)
-            Text(member.name)
-                .font(.caption.weight(.semibold))
-                .lineLimit(2)
-            Text(member.character)
-                .font(.caption2)
-                .foregroundStyle(.secondary)
-                .lineLimit(1)
-        }
-        .multilineTextAlignment(.center)
-        .frame(width: 86)
-    }
 
     private func moreLikeThis(_ similar: [MediaItem]) -> some View {
         VStack(alignment: .leading, spacing: 10) {

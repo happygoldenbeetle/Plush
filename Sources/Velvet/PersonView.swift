@@ -214,3 +214,75 @@ struct PersonPreview: View {
         .task { details = try? await PersonCache.details(person.id) }
     }
 }
+
+extension CastMember {
+    /// Alphabetical by name, ignoring case and accents.
+    static func byName(_ a: CastMember, _ b: CastMember) -> Bool {
+        a.name.localizedStandardCompare(b.name) == .orderedAscending
+    }
+}
+
+/// Round photo with the name and role underneath, as in the cast row.
+struct PersonCard: View {
+    let member: CastMember
+
+    var body: some View {
+        VStack(spacing: 6) {
+            RemoteImage(url: member.photoURL, fallbackText: String(member.name.prefix(1)))
+                .frame(width: 76, height: 76)
+                .clipShape(.circle)
+            Text(member.name)
+                .font(.caption.weight(.semibold))
+                .lineLimit(2)
+            Text(member.character)
+                .font(.caption2)
+                .foregroundStyle(.secondary)
+                .lineLimit(1)
+        }
+        .multilineTextAlignment(.center)
+        .frame(width: 86)
+    }
+}
+
+/// Everyone in a title, as a grid in name order: the director (or a show's creators) first, then
+/// the full cast. Tap a person for their page, hold for a preview.
+struct CastListView: View {
+    let title: String
+    let creators: [CastMember]
+    let cast: [CastMember]
+    let isShow: Bool
+
+    @State private var opened: CastMember?
+
+    private let columns = [GridItem(.adaptive(minimum: 96), spacing: 12, alignment: .top)]
+
+    var body: some View {
+        ScrollView {
+            VStack(alignment: .leading, spacing: 24) {
+                if !creators.isEmpty {
+                    section(isShow ? "Created By" : "Directed By", creators.sorted(by: CastMember.byName))
+                }
+                section("Cast (\(cast.count))", cast.sorted(by: CastMember.byName))
+            }
+            .padding(.vertical, 12)
+        }
+        .background(Color.velvetBackground)
+        .navigationTitle(title)
+        .navigationBarTitleDisplayMode(.inline)
+        .navigationDestination(item: $opened) { PersonView(person: $0) }
+    }
+
+    private func section(_ heading: String, _ people: [CastMember]) -> some View {
+        VStack(alignment: .leading, spacing: 12) {
+            SectionHeader(title: heading)
+            LazyVGrid(columns: columns, spacing: 18) {
+                ForEach(people) { member in
+                    PersonHoldCard(person: member, open: { opened = member }) {
+                        PersonCard(member: member)
+                    }
+                }
+            }
+            .padding(.horizontal)
+        }
+    }
+}

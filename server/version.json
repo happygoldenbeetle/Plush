@@ -1,6 +1,6 @@
 {
-  "build": 99,
-  "version": "1.0.99",
-  "notes": "Season menu button no longer flies when scrolling right after choosing a season.",
+  "build": 100,
+  "version": "1.0.100",
+  "notes": "Full cast with View All (every season for shows); cast sorted by name.",
   "ipa": "com.spotify.client.ipa"
 }
