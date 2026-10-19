@@ -1,6 +1,6 @@
 {
-  "build": 55,
-  "version": "1.0.55",
-  "notes": "Fix the next featured title showing through the current one on Home.",
+  "build": 56,
+  "version": "1.0.56",
+  "notes": "Longer pill for the current featured title, with more space under the play button.",
   "ipa": "com.spotify.client.ipa"
 }

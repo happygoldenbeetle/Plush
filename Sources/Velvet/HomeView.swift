@@ -186,7 +186,7 @@ private struct PageDots: View {
             ForEach(0..<count, id: \.self) { index in
                 Capsule()
                     .fill(.white.opacity(index == current ? 0.95 : 0.4))
-                    .frame(width: index == current ? 18 : 6, height: 6)
+                    .frame(width: index == current ? 28 : 6, height: 6)
             }
         }
         .animation(.snappy, value: current)
@@ -259,7 +259,7 @@ private struct HeroPage: View {
         .padding(.horizontal)
         .padding(.top, topInset + 4)
         // Room for the page dots underneath.
-        .padding(.bottom, 30)
+        .padding(.bottom, 44)
         .frame(maxWidth: .infinity, maxHeight: .infinity)
         .foregroundStyle(.white)
         .background {
