@@ -1,6 +1,6 @@
 {
-  "build": 166,
-  "version": "1.0.166",
-  "notes": "Sort downloads by newest or title",
+  "build": 167,
+  "version": "1.0.167",
+  "notes": "Tighter section headings in Downloads",
   "ipa": "com.spotify.client.ipa"
 }

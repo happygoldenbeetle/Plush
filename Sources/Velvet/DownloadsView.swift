@@ -109,7 +109,6 @@ private struct DownloadSectionHeader: View {
             .font(.title3.bold())
             .foregroundStyle(.white)
             .textCase(nil)
-            .padding(.top, 8)
     }
 }
 
