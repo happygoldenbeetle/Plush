@@ -10,8 +10,17 @@ struct VelvetApp: App {
     @Environment(\.scenePhase) private var scenePhase
 
     init() {
-        // Posters are reused across rows and pages; give AsyncImage a roomy cache.
-        URLCache.shared = URLCache(memoryCapacity: 80 * 1024 * 1024, diskCapacity: 500 * 1024 * 1024)
+        // Only TMDB/OMDb answers use the shared cache now; pictures have their own disk cache
+        // (`ImageLoader.session`), so this no longer needs to be big.
+        URLCache.shared = URLCache(memoryCapacity: 8 * 1024 * 1024, diskCapacity: 50 * 1024 * 1024)
+        // Pictures cached by earlier builds sat in the shared cache: clear them out once.
+        if !UserDefaults.standard.bool(forKey: "VelvetImageCacheMoved") {
+            URLCache.shared.removeAllCachedResponses()
+            UserDefaults.standard.set(true, forKey: "VelvetImageCacheMoved")
+        }
+        NotificationCenter.default.addObserver(
+            forName: UIApplication.didReceiveMemoryWarningNotification, object: nil, queue: .main
+        ) { _ in ImageCache.removeAll() }
     }
 
     var body: some Scene {

@@ -1,6 +1,8 @@
 import SwiftUI
 import UIKit
 import SwiftDraw
+import ImageIO
+import os
 
 /// A title's logo, already downloaded and ready to draw.
 enum LoadedLogo {
@@ -15,44 +17,116 @@ struct LoadedArt {
     let logo: LoadedLogo?
 
     /// Fetches both in parallel and decodes them ready for display. The PNG logo is preferred; the
-    /// SVG is only used when there's no PNG or it fails.
+    /// SVG is only used when there's no PNG or it fails. Everything goes through the image caches,
+    /// so art seen before (on Home, in a preview) comes straight from memory or disk.
     @MainActor
     static func load(artwork: URL?, logo: LogoArt?) async -> LoadedArt {
-        async let artData = fetch(artwork)
-        async let pngData = fetch(logo?.png)
-        let art = await decode(await artData)
+        async let art = image(artwork)
+        async let png = image(logo?.png)
+        let loadedArt = await art
 
         var loadedLogo: LoadedLogo?
-        if let png = await decode(await pngData) {
+        if let png = await png {
             loadedLogo = .png(png)
-        } else if let data = await fetch(logo?.svg), let svg = SVG(data: data) {
+        } else if let svg = await svg(logo?.svg) {
             loadedLogo = .svg(svg)
         }
-        return LoadedArt(artwork: art, logo: loadedLogo)
+        return LoadedArt(artwork: loadedArt, logo: loadedLogo)
     }
 
-    /// One image, downloaded and decoded (posters, thumbnails), served from memory when it's been
-    /// loaded before.
-    static func image(_ url: URL?) async -> UIImage? {
+    /// The same art, if every part of it is already decoded in memory; lets a view show it on its
+    /// first frame instead of a shimmer. Nil when anything is missing.
+    static func cached(artwork: URL?, logo: LogoArt?) -> LoadedArt? {
+        guard let artwork, let image = ImageCache.image(for: artwork) else { return nil }
+        guard let logo else { return LoadedArt(artwork: image, logo: nil) }
+        if let png = logo.png.flatMap(ImageCache.image) { return LoadedArt(artwork: image, logo: .png(png)) }
+        if let svg = logo.svg.flatMap(SVGCache.svg) { return LoadedArt(artwork: image, logo: .svg(svg)) }
+        return nil
+    }
+
+    /// A title's cover (the same backdrop and logo as everywhere else) if it's all in memory already.
+    /// Only once the logo has been looked up, since until then it isn't known whether there is one.
+    static func cachedCover(for item: MediaItem, size: String, fallback: URL? = nil) -> LoadedArt? {
+        guard case let .some(logo) = LogoChoice.known(for: item) else { return nil }
+        return cached(artwork: TMDB.image(CoverChoice.backdrop(for: item), size: size) ?? fallback, logo: logo)
+    }
+
+    /// One image, downloaded (or read from the disk cache) and decoded, served from memory when
+    /// it's been loaded before. `maxPixel` shrinks it while decoding, for small uses of big
+    /// pictures; such copies are cached under their own key.
+    static func image(_ url: URL?, maxPixel: Int? = nil) async -> UIImage? {
         guard let url else { return nil }
-        if let cached = ImageCache.image(for: url) { return cached }
-        guard let image = await decode(await fetch(url)) else { return nil }
-        ImageCache.insert(image, for: url)
+        let key = maxPixel.flatMap { URL(string: url.absoluteString + "#\($0)") } ?? url
+        if let cached = ImageCache.image(for: key) { return cached }
+        return await ImageLoader.shared.image(url, key: key, maxPixel: maxPixel)
+    }
+
+    private static func svg(_ url: URL?) async -> SVG? {
+        guard let url else { return nil }
+        if let cached = SVGCache.svg(for: url) { return cached }
+        guard let data = await ImageLoader.fetch(url), let svg = SVG(data: data) else { return nil }
+        SVGCache.insert(svg, for: url)
+        return svg
+    }
+}
+
+/// Downloads and decodes images, once each: when several views ask for the same picture at the
+/// same moment (the hero, a preview and the details page often do), they share one download.
+actor ImageLoader {
+    static let shared = ImageLoader()
+    private var inFlight: [URL: Task<UIImage?, Never>] = [:]
+
+    /// Pictures go through their own session: TMDB image addresses never change, so a copy on disk
+    /// is used without asking the server again, and nothing is held in memory twice (decoded
+    /// images live in `ImageCache`). The disk copy is what makes images instant after a relaunch.
+    static let session: URLSession = {
+        let config = URLSessionConfiguration.default
+        let folder = FileManager.default.urls(for: .cachesDirectory, in: .userDomainMask)[0]
+            .appending(path: "Images", directoryHint: .isDirectory)
+        config.urlCache = URLCache(memoryCapacity: 0, diskCapacity: 400 * 1024 * 1024, directory: folder)
+        config.requestCachePolicy = .returnCacheDataElseLoad
+        return URLSession(configuration: config)
+    }()
+
+    func image(_ url: URL, key: URL, maxPixel: Int?) async -> UIImage? {
+        if let cached = ImageCache.image(for: key) { return cached }
+        if let running = inFlight[key] { return await running.value }
+        let task = Task.detached(priority: .userInitiated) { () -> UIImage? in
+            guard let data = await Self.fetch(url), let image = Self.decode(data, maxPixel: maxPixel) else { return nil }
+            ImageCache.insert(image, for: key)
+            return image
+        }
+        inFlight[key] = task
+        let image = await task.value
+        inFlight[key] = nil
         return image
     }
 
-    private static func fetch(_ url: URL?) async -> Data? {
-        guard let url,
-              let (data, response) = try? await URLSession.shared.data(from: url),
+    static func fetch(_ url: URL) async -> Data? {
+        guard let (data, response) = try? await session.data(from: url),
               (response as? HTTPURLResponse)?.statusCode ?? 200 == 200
         else { return nil }
         return data
     }
 
-    /// Decodes off the main thread up front, so showing the image doesn't hitch.
-    private static func decode(_ data: Data?) async -> UIImage? {
-        guard let data, let image = UIImage(data: data) else { return nil }
-        return await image.byPreparingForDisplay() ?? image
+    /// Decodes up front (off the main thread), so drawing it later doesn't hitch, optionally
+    /// shrinking it to `maxPixel` on its longer side as it's read.
+    private static func decode(_ data: Data, maxPixel: Int?) -> UIImage? {
+        guard let source = CGImageSourceCreateWithData(data as CFData, [kCGImageSourceShouldCache: false] as CFDictionary)
+        else { return nil }
+        var options: [CFString: Any] = [
+            kCGImageSourceCreateThumbnailFromImageAlways: true,
+            kCGImageSourceShouldCacheImmediately: true,
+            kCGImageSourceCreateThumbnailWithTransform: true,
+        ]
+        if let maxPixel { options[kCGImageSourceThumbnailMaxPixelSize] = maxPixel }
+        else if let props = CGImageSourceCopyPropertiesAtIndex(source, 0, nil) as? [CFString: Any],
+                let width = props[kCGImagePropertyPixelWidth] as? Int, let height = props[kCGImagePropertyPixelHeight] as? Int {
+            // Full size: the thumbnail call with the image's own size decodes it in one go.
+            options[kCGImageSourceThumbnailMaxPixelSize] = max(width, height)
+        }
+        guard let image = CGImageSourceCreateThumbnailAtIndex(source, 0, options as CFDictionary) else { return nil }
+        return UIImage(cgImage: image)
     }
 }
 
@@ -82,14 +156,16 @@ struct LogoImage<Fallback: View>: View {
     }
 }
 
-/// Decoded images kept in memory. Lazy rows throw away cards that scroll off screen, and
-/// `AsyncImage` re-decodes (and fades in) every time one comes back; with this, a card that's
-/// been shown before draws its image instantly. NSCache evicts on its own under memory pressure.
+/// Decoded images kept in memory. Lazy rows throw away cards that scroll off screen; with this, a
+/// card that's been shown before draws its image instantly. Kept to about 60 MB (a few hundred
+/// posters): anything evicted comes back from the disk cache in a few milliseconds. NSCache also
+/// empties itself under memory pressure.
 enum ImageCache {
     // NSCache is thread-safe.
     nonisolated(unsafe) private static let cache: NSCache<NSURL, UIImage> = {
         let cache = NSCache<NSURL, UIImage>()
-        cache.totalCostLimit = 150 * 1024 * 1024
+        cache.totalCostLimit = 60 * 1024 * 1024
+        cache.countLimit = 300
         return cache
     }()
 
@@ -98,18 +174,49 @@ enum ImageCache {
     }
 
     static func insert(_ image: UIImage, for url: URL) {
-        let pixels = image.size.width * image.scale * image.size.height * image.scale
-        cache.setObject(image, forKey: url as NSURL, cost: Int(pixels) * 4)
+        let cost = image.cgImage.map { $0.bytesPerRow * $0.height }
+            ?? Int(image.size.width * image.scale * image.size.height * image.scale) * 4
+        cache.setObject(image, forKey: url as NSURL, cost: cost)
     }
+
+    static func removeAll() { cache.removeAllObjects() }
+}
+
+/// Parsed SVG logos (used when a title has no PNG logo), so they aren't fetched and parsed again.
+enum SVGCache {
+    private final class Box: @unchecked Sendable {
+        let svg: SVG
+        init(_ svg: SVG) { self.svg = svg }
+    }
+
+    nonisolated(unsafe) private static let cache: NSCache<NSURL, Box> = {
+        let cache = NSCache<NSURL, Box>()
+        cache.countLimit = 50
+        return cache
+    }()
+
+    static func svg(for url: URL) -> SVG? { cache.object(forKey: url as NSURL)?.svg }
+    static func insert(_ svg: SVG, for url: URL) { cache.setObject(Box(svg), forKey: url as NSURL) }
 }
 
 /// A title's signature colour, picked from its artwork for the details page background. Rather than
 /// averaging every pixel (which turns teal-and-orange into brown), the pixels are grouped by hue and
 /// the most vivid group wins; the result is darkened so white text stays readable on it.
 enum AccentColor {
-    static func of(_ image: UIImage) async -> Color? {
+    private static let known = OSAllocatedUnfairLock<[URL: Color]>(initialState: [:])
+
+    /// The colour already picked for this artwork, if any.
+    static func cached(for url: URL?) -> Color? {
+        guard let url else { return nil }
+        return known.withLock { $0[url] }
+    }
+
+    static func of(_ image: UIImage, for url: URL? = nil) async -> Color? {
+        if let cached = cached(for: url) { return cached }
         guard let cgImage = image.cgImage else { return nil }
-        return await Task.detached(priority: .userInitiated) { pick(cgImage) }.value
+        let colour = await Task.detached(priority: .userInitiated) { pick(cgImage) }.value
+        if let url, let colour { known.withLock { $0[url] = colour } }
+        return colour
     }
 
     private static func pick(_ cgImage: CGImage) -> Color? {

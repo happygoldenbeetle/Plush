@@ -134,6 +134,7 @@ enum TMDB {
         components.queryItems = [URLQueryItem(name: "api_key", value: apiKey)]
             + params.sorted { $0.key < $1.key }.map { URLQueryItem(name: $0.key, value: $0.value) }
         let url = components.url!
+        if let cached = ResponseCache.data(for: url) { return try decoder.decode(T.self, from: cached) }
 
         for attempt in 0..<3 {
             let (data, response) = try await URLSession.shared.data(from: url)
@@ -144,7 +145,9 @@ enum TMDB {
                 continue
             }
             guard status == 200 else { throw TMDBError.badStatus(status) }
-            return try decoder.decode(T.self, from: data)
+            let value: T = try decoder.decode(T.self, from: data)
+            ResponseCache.insert(data, for: url)
+            return value
         }
         throw TMDBError.badStatus(429)
     }
@@ -439,6 +442,34 @@ enum Genres {
         37: "Western", 10759: "Action & Adventure", 10762: "Kids", 10763: "News", 10764: "Reality",
         10765: "Sci-Fi & Fantasy", 10766: "Soap", 10767: "Talk", 10768: "War & Politics",
     ]
+}
+
+/// TMDB answers from the last 15 minutes, kept in memory: going back and forth between a title,
+/// its cast and the people's pages doesn't ask TMDB again, while anything older is fetched fresh.
+enum ResponseCache {
+    private static let lifetime: TimeInterval = 15 * 60
+    private static let limit = 200
+    private static let entries = OSAllocatedUnfairLock<[URL: (saved: Date, data: Data)]>(initialState: [:])
+
+    static func data(for url: URL) -> Data? {
+        entries.withLock { entries in
+            guard let entry = entries[url] else { return nil }
+            guard Date.now.timeIntervalSince(entry.saved) < lifetime else {
+                entries[url] = nil
+                return nil
+            }
+            return entry.data
+        }
+    }
+
+    static func insert(_ data: Data, for url: URL) {
+        entries.withLock { entries in
+            if entries.count >= limit, let oldest = entries.min(by: { $0.value.saved < $1.value.saved })?.key {
+                entries[oldest] = nil
+            }
+            entries[url] = (.now, data)
+        }
+    }
 }
 
 /// The logo picked for each title, remembered for the session so the hero, the hold-menu preview

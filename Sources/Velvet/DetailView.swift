@@ -29,6 +29,18 @@ struct DetailView: View {
     @State private var showsFullCast = false
     @State private var playback: PlaybackRequest?
 
+    init(item: MediaItem) {
+        self.item = item
+        // Art already seen (on Home, in the hold preview) shows on the first frame, colour and all.
+        let seeded = LoadedArt.cachedCover(for: item, size: "w1280", fallback: item.posterURL)
+        _art = State(initialValue: seeded)
+        _accent = State(initialValue: seeded == nil ? nil : AccentColor.cached(for: Self.coverURL(item)))
+    }
+
+    private static func coverURL(_ item: MediaItem) -> URL? {
+        TMDB.image(CoverChoice.backdrop(for: item), size: "w1280") ?? item.posterURL
+    }
+
     /// Shown right away from the row data, then replaced by the fuller details.
     private var shown: MediaItem { details?.item ?? item }
     private var backdrop: UIImage? { art?.artwork }
@@ -95,15 +107,16 @@ struct DetailView: View {
     /// Same logo choice as Home and the preview, then the artwork and logo in one go, and the
     /// accent colour picked from the artwork before any of it shows.
     private func loadArt() async {
+        if art != nil, accent != nil { return }
         let logo: LogoArt?
         if let known = LogoChoice.known(for: item) {
             logo = known
         } else {
             logo = (try? await TMDB.heroArt(for: item))?.logo ?? nil
         }
-        let cover = TMDB.image(CoverChoice.backdrop(for: item), size: "w1280") ?? item.posterURL
+        let cover = Self.coverURL(item)
         let loaded = await LoadedArt.load(artwork: cover, logo: logo)
-        let colour = if let artwork = loaded.artwork { await AccentColor.of(artwork) } else { Color?.none }
+        let colour = if let artwork = loaded.artwork { await AccentColor.of(artwork, for: cover) } else { Color?.none }
         art = loaded
         accent = colour
     }

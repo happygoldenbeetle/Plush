@@ -169,6 +169,12 @@ private struct ReleaseCover: View {
     let item: MediaItem
     @State private var art: LoadedArt?
 
+    init(item: MediaItem) {
+        self.item = item
+        // Seen before: shown on the first frame, without the shimmer.
+        _art = State(initialValue: LoadedArt.cachedCover(for: item, size: "w780"))
+    }
+
     var body: some View {
         Color.clear
             .aspectRatio(16 / 9, contentMode: .fit)
@@ -204,6 +210,7 @@ private struct ReleaseCover: View {
             }
             .clipShape(.rect(cornerRadius: 10))
             .task(id: item.id) {
+                guard art == nil else { return }
                 let meta = try? await TMDB.heroArt(for: item)
                 let loaded = await LoadedArt.load(artwork: TMDB.image(CoverChoice.backdrop(for: item), size: "w780"), logo: meta?.logo)
                 withAnimation(.easeOut(duration: 0.25)) { art = loaded }

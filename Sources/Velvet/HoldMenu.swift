@@ -170,6 +170,11 @@ struct MediaPreview: View {
     /// Artwork and logo, downloaded together; nil (shimmer) until both are ready.
     @State private var art: LoadedArt?
 
+    init(item: MediaItem) {
+        self.item = item
+        _art = State(initialValue: LoadedArt.cachedCover(for: item, size: "w780"))
+    }
+
     var body: some View {
         VStack(alignment: .leading, spacing: 0) {
             // Fixed size: previews are sized from the ideal size, and a bare aspect ratio left the
@@ -210,6 +215,7 @@ struct MediaPreview: View {
             .frame(width: 320, height: 180)
             .clipped()
             .task {
+                guard art == nil else { return }
                 let meta = try? await TMDB.heroArt(for: item)
                 let loaded = await LoadedArt.load(artwork: TMDB.image(CoverChoice.backdrop(for: item), size: "w780"), logo: meta?.logo)
                 withAnimation(.easeOut(duration: 0.25)) { art = loaded }

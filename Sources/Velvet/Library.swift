@@ -187,6 +187,46 @@ enum Category: String, CaseIterable, Identifiable, Sendable {
     }
 }
 
+/// Each Home category's rows as last loaded, saved in Caches so the next launch can show them at
+/// once instead of a skeleton, then refresh them quietly.
+enum FeedStore {
+    struct Snapshot: Codable, Sendable {
+        let saved: Date
+        /// Row index (into `Category.rows`) to its titles.
+        let rows: [Int: [MediaItem]]
+        let heroPool: [MediaItem]
+        var age: TimeInterval { Date.now.timeIntervalSince(saved) }
+    }
+
+    /// Older than this, the saved rows are ignored and Home loads as on a first launch.
+    static let maxAge: TimeInterval = 24 * 60 * 60
+    /// Older than this, the saved rows are shown but refreshed straight away.
+    static let refreshAge: TimeInterval = 30 * 60
+
+    private static func file(_ category: Category) -> URL {
+        FileManager.default.urls(for: .cachesDirectory, in: .userDomainMask)[0]
+            .appending(path: "Feeds", directoryHint: .isDirectory)
+            .appending(path: "\(category.rawValue).json")
+    }
+
+    static func read(_ category: Category) async -> Snapshot? {
+        let url = file(category)
+        return await Task.detached(priority: .userInitiated) {
+            guard let data = try? Data(contentsOf: url) else { return nil }
+            return try? JSONDecoder().decode(Snapshot.self, from: data)
+        }.value
+    }
+
+    static func write(_ snapshot: Snapshot, for category: Category) {
+        let url = file(category)
+        Task.detached(priority: .utility) {
+            guard let data = try? JSONEncoder().encode(snapshot) else { return }
+            try? FileManager.default.createDirectory(at: url.deletingLastPathComponent(), withIntermediateDirectories: true)
+            try? data.write(to: url, options: .atomic)
+        }
+    }
+}
+
 /// One BrowseFeed per Home chip, owned by the app so loaded rows survive view rebuilds.
 @MainActor
 @Observable
@@ -232,12 +272,31 @@ final class BrowseFeed {
     private var isRetryingRows = false
     /// Popular titles with a backdrop that the hero is picked from.
     private var heroPool: [MediaItem] = []
+    /// Whether the rows saved last launch have been looked at yet.
+    private var restored = false
 
     init(category: Category) {
         self.category = category
     }
 
     func loadIfNeeded() async {
+        // First visit since launch: show the rows saved last time straight away (if under a day
+        // old), then refresh them in the background when they're over half an hour old.
+        if rows.isEmpty, !isLoading, !restored {
+            restored = true
+            if let snapshot = await FeedStore.read(category), snapshot.age < FeedStore.maxAge {
+                let specs = category.rows
+                rows = snapshot.rows.keys.sorted().compactMap { index in
+                    guard specs.indices.contains(index), let items = snapshot.rows[index] else { return nil }
+                    return Self.row(index, specs[index], items)
+                }
+                if heroPool.isEmpty { heroPool = snapshot.heroPool }
+                if !rows.isEmpty {
+                    if snapshot.age > FeedStore.refreshAge { await load() } else { await loadHero() }
+                    return
+                }
+            }
+        }
         if rows.isEmpty {
             guard !isLoading else { return }
             await load()
@@ -277,6 +336,7 @@ final class BrowseFeed {
         }
         rows = newRows
         failedRows = Set(specs.indices.filter { loaded[$0] == nil })
+        save()
         await retryFailedRows(waitFirst: true)
     }
 
@@ -334,6 +394,7 @@ final class BrowseFeed {
         while heroes.count < Self.heroCount, !Task.isCancelled {
             if heroPool.isEmpty {
                 heroPool = Self.heroPool(from: try? await category.heroSource.load())
+                if !heroPool.isEmpty { save() }
             }
             let shown = Set(heroes.map(\.id))
             guard let pick = heroPool.filter({ !shown.contains($0.id) }).randomElement() else {
@@ -351,6 +412,16 @@ final class BrowseFeed {
         }
     }
 
+    /// Saves what's loaded for next launch.
+    private func save() {
+        let snapshot = FeedStore.Snapshot(
+            saved: .now,
+            rows: Dictionary(uniqueKeysWithValues: rows.map { ($0.id, $0.items) }),
+            heroPool: heroPool
+        )
+        FeedStore.write(snapshot, for: category)
+    }
+
     private static func heroPool(from candidates: [MediaItem]?) -> [MediaItem] {
         Array((candidates ?? []).filter { $0.backdropPath != nil }.prefix(10))
     }
@@ -362,7 +433,7 @@ final class BrowseFeed {
         async let lookup = try? TMDB.heroArt(for: pick)
         // Meanwhile, a tiny version of the title's own backdrop (known straight away, and blurred
         // anyway) so the hero glows with its colours while the rest loads.
-        if heroes.isEmpty, let glow = await LoadedArt.image(TMDB.image(pick.backdropPath, size: "w300")) {
+        if heroes.isEmpty, let glow = await LoadedArt.image(TMDB.image(pick.backdropPath, size: "w300"), maxPixel: 64) {
             withAnimation(.easeInOut(duration: 0.4)) { heroGlow = glow }
         }
         guard let meta = await lookup else { return nil }

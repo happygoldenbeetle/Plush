@@ -1,6 +1,6 @@
 {
-  "build": 138,
-  "version": "1.0.138",
-  "notes": "Picking a quality now plays exactly that quality; cleaner default profile picture.",
+  "build": 139,
+  "version": "1.0.139",
+  "notes": "Faster, lighter images: disk cache, instant art on revisits, Home rows ready at launch.",
   "ipa": "com.spotify.client.ipa"
 }
