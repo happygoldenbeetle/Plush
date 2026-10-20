@@ -60,12 +60,15 @@ struct DownloadsView: View {
                                 }
                                 .downloadRowStyle()
                             } header: {
-                                DownloadSectionHeader(title: "Shows")
+                                DownloadSectionHeader(title: "Shows", top: movies.isEmpty ? 0 : 14)
                             }
                         }
                     }
                     .listStyle(.plain)
                     .scrollContentBackground(.hidden)
+                    // The first heading sits just under the page title, as My List's content does.
+                    .environment(\.defaultMinListHeaderHeight, 0)
+                    .contentMargins(.top, 0, for: .scrollContent)
                 }
             }
             .background(Color.velvetBackground)
@@ -74,20 +77,21 @@ struct DownloadsView: View {
         }
         // On the stack itself, so a show's episode list (a pushed screen) can play too.
         .environment(\.playTitle) { playback = $0 }
-        // Menu icons white rather than the app's red; Delete keeps its red as a destructive action.
-        .tint(.white)
         .fullScreenCover(item: $playback) { PlaybackScreen(request: $0) }
     }
 }
 
 private struct DownloadSectionHeader: View {
     let title: String
+    /// Space above: none for the first heading, a little between sections.
+    var top: CGFloat = 0
 
     var body: some View {
         Text(title)
             .font(.title3.bold())
             .foregroundStyle(.white)
             .textCase(nil)
+            .listRowInsets(EdgeInsets(top: top, leading: 16, bottom: 4, trailing: 16))
     }
 }
 
@@ -130,16 +134,18 @@ private struct ShowDownloadLink: View {
 
     var body: some View {
         NavigationLink(value: group.item) { ShowDownloadRow(group: group) }
+            .confirmationDialog(question, isPresented: $confirming, titleVisibility: .visible) {
+                Button(group.records.count == 1 ? "Delete Download" : "Delete Downloads", role: .destructive) {
+                    withAnimation { group.records.forEach { DownloadManager.shared.remove($0.id) } }
+                }
+            }
+            // White menus and question; the swipe, outside it, keeps its red.
+            .tint(.white)
             // Red by tint rather than a destructive role, which would slide the row away before
             // the question is answered.
             .swipeActions {
                 Button("Delete", systemImage: "trash") { confirming = true }
                     .tint(.red)
-            }
-            .confirmationDialog(question, isPresented: $confirming, titleVisibility: .visible) {
-                Button(group.records.count == 1 ? "Delete Download" : "Delete Downloads", role: .destructive) {
-                    withAnimation { group.records.forEach { DownloadManager.shared.remove($0.id) } }
-                }
             }
     }
 
@@ -203,7 +209,7 @@ private struct ShowDownloadsView: View {
                     }
                     .downloadRowStyle()
                 } header: {
-                    if seasons.count > 1 { DownloadSectionHeader(title: "Season \(season)") }
+                    if seasons.count > 1 { DownloadSectionHeader(title: "Season \(season)", top: season == seasons.first ? 0 : 14) }
                 }
             }
         }
@@ -257,13 +263,15 @@ private struct DownloadRecordRow: View {
                 DownloadButton(request: record.request)
             }
         }
+        .confirmingRemoval(of: record, name: title, isPresented: $confirming)
+        // White menus and question; the swipe, outside it, keeps its red.
+        .tint(.white)
         // Red by tint rather than a destructive role, which would slide the row away before the
         // question is answered.
         .swipeActions {
             Button("Delete", systemImage: "trash", action: delete)
                 .tint(.red)
         }
-        .confirmingRemoval(of: record, name: title, isPresented: $confirming)
     }
 }
 
@@ -440,6 +448,8 @@ struct DownloadActions: View {
 /// square while it downloads, and a tick once it's saved. Once started, tapping it opens a menu.
 struct DownloadButton: View {
     let request: PlaybackRequest
+    /// The tap area; the glyph stays the same size.
+    var diameter: CGFloat = 40
     @State private var downloads = DownloadManager.shared
     @State private var failedToStart = 0
     @State private var started = 0
@@ -470,7 +480,7 @@ struct DownloadButton: View {
                 .buttonStyle(.plain)
             }
         }
-        .frame(width: 40, height: 40)
+        .frame(width: diameter, height: diameter)
         .contentShape(.rect)
         .tint(.white)
         .sensoryFeedback(.impact(flexibility: .soft), trigger: started)
@@ -508,11 +518,7 @@ private struct DownloadGlyph: View {
         ZStack {
             switch record?.state {
             case nil, .cancelled:
-                Image(uiImage: TabIcon.downloads)
-                    .renderingMode(.template)
-                    .resizable()
-                    .scaledToFit()
-                    .frame(width: 20, height: 20)
+                DownloadArrow()
             case .queued, .preparing:
                 SpinningRing(size: size)
             case .downloading, .paused:
@@ -528,11 +534,7 @@ private struct DownloadGlyph: View {
                     RoundedRectangle(cornerRadius: 1.5).frame(width: 7, height: 7)
                 }
             case .completed:
-                Image(systemName: "checkmark")
-                    .resizable()
-                    .scaledToFit()
-                    .fontWeight(.bold)
-                    .frame(width: 20, height: 20)
+                DownloadTick()
                     .transition(.scale.combined(with: .opacity))
             case .failed:
                 Image(systemName: "exclamationmark.circle")
@@ -542,6 +544,102 @@ private struct DownloadGlyph: View {
         .frame(width: size, height: size)
         .foregroundStyle(.white)
         .animation(.smooth(duration: 0.25), value: record?.state)
+    }
+}
+
+/// The download arrow, as in the tab bar.
+private struct DownloadArrow: View {
+    var body: some View {
+        Image(uiImage: TabIcon.downloads)
+            .renderingMode(.template)
+            .resizable()
+            .scaledToFit()
+            .frame(width: 20, height: 20)
+    }
+}
+
+/// Saved: a plain tick the size of the arrow.
+private struct DownloadTick: View {
+    var body: some View {
+        Image(systemName: "checkmark")
+            .resizable()
+            .scaledToFit()
+            .fontWeight(.bold)
+            .frame(width: 20, height: 20)
+    }
+}
+
+/// A whole season to download: its aired episodes are queued first to last, and the queue brings
+/// them down one at a time.
+@MainActor enum SeasonDownload {
+    static func aired(_ episodes: [Episode]) -> [Episode] {
+        let today = Date.now.formatted(.iso8601.year().month().day())
+        return episodes.filter { ($0.airDate ?? "9999") <= today }.sorted { $0.episodeNumber < $1.episodeNumber }
+    }
+
+    /// How many episodes were newly queued; nil when the season couldn't be looked up.
+    @discardableResult
+    static func start(_ season: Int, of item: MediaItem, episodes known: [Episode]? = nil) async -> Int? {
+        let episodes: [Episode]
+        if let known {
+            episodes = known
+        } else {
+            guard let fetched = try? await TMDB.season(showID: item.tmdbID, number: season) else { return nil }
+            episodes = fetched
+        }
+        var added = 0
+        for episode in aired(episodes) {
+            let request = PlaybackRequest(item: item, season: season, episode: episode.episodeNumber)
+            guard DownloadManager.shared.record(for: request) == nil else { continue }
+            if (try? DownloadManager.shared.enqueue(request, options: DownloadSettings.options)) != nil { added += 1 }
+        }
+        return added
+    }
+}
+
+/// The details page's season download: an arrow, a spinning ring while its episodes come down, a
+/// tick once every aired one is saved. Tapping queues whatever isn't saved or on its way yet.
+struct SeasonDownloadButton: View {
+    let item: MediaItem
+    let season: Int
+    /// The season's episodes once the details page has them; looked up on tap otherwise.
+    let episodes: [Episode]?
+    var diameter: CGFloat = 40
+    @State private var downloads = DownloadManager.shared
+    @State private var started = 0
+    @State private var failed = 0
+
+    var body: some View {
+        let records = downloads.records.filter { $0.item.id == item.id && $0.season == season && $0.state != .cancelled }
+        let aired = episodes.map { SeasonDownload.aired($0).count } ?? 0
+        let saved = records.filter { $0.state == .completed }.count
+        Button {
+            Task {
+                switch await SeasonDownload.start(season, of: item, episodes: episodes) {
+                case nil: failed += 1
+                case 0?: break
+                case _?: started += 1
+                }
+            }
+        } label: {
+            ZStack {
+                if records.contains(where: \.isActive) {
+                    SpinningRing(size: 22)
+                } else if aired > 0, saved >= aired {
+                    DownloadTick()
+                } else {
+                    DownloadArrow()
+                }
+            }
+            .frame(width: 22, height: 22)
+            .foregroundStyle(.white)
+            .frame(width: diameter, height: diameter)
+            .contentShape(.rect)
+        }
+        .buttonStyle(.plain)
+        .sensoryFeedback(.impact(flexibility: .soft), trigger: started)
+        .sensoryFeedback(.error, trigger: failed)
+        .accessibilityLabel("Download Season \(season)")
     }
 }
 

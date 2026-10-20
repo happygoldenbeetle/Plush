@@ -172,13 +172,43 @@ struct HoldMenuCard<Card: View>: UIViewRepresentable {
                     self?.play()
                 })
             }
-            actions += [toggle, watched, trailer, share]
+            actions += [toggle, watched, download(), trailer, share]
             if let remove = parent.remove {
                 actions.append(UIAction(title: "Remove", image: UIImage(systemName: "xmark"), attributes: .destructive) { _ in
                     withAnimation(.smooth) { remove() }
                 })
             }
             return UIMenu(children: actions)
+        }
+
+        /// A film downloads; a show downloads the season being watched (else the first), one episode
+        /// at a time.
+        private func download() -> UIMenuElement {
+            let item = item
+            let image = UIImage(systemName: "arrow.down")
+            if item.mediaType == .tv {
+                let season = WatchProgress.shared.entry(for: item)?.season ?? 1
+                return UIAction(title: "Download Season \(season)", image: image) { _ in
+                    Task {
+                        let added = await SeasonDownload.start(season, of: item)
+                        if added == nil { UINotificationFeedbackGenerator().notificationOccurred(.error) }
+                        else { UIImpactFeedbackGenerator(style: .soft).impactOccurred() }
+                    }
+                }
+            }
+            let request = PlaybackRequest(item: item)
+            if let record = DownloadManager.shared.record(for: request), record.state != .failed {
+                let saved = record.state == .completed
+                return UIAction(title: saved ? "Downloaded" : "Downloading", image: UIImage(systemName: saved ? "checkmark" : "arrow.down"),
+                                attributes: .disabled) { _ in }
+            }
+            return UIAction(title: "Download", image: image) { _ in
+                if (try? DownloadManager.shared.enqueue(request, options: DownloadSettings.options)) != nil {
+                    UIImpactFeedbackGenerator(style: .soft).impactOccurred()
+                } else {
+                    UINotificationFeedbackGenerator().notificationOccurred(.error)
+                }
+            }
         }
 
         /// Details are fetched on demand to find the trailer; buzzes if there isn't one.

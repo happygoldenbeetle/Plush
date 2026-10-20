@@ -1,6 +1,6 @@
 {
-  "build": 170,
-  "version": "1.0.170",
-  "notes": "Downloads ask before deleting; plain tick on saved episodes",
+  "build": 171,
+  "version": "1.0.171",
+  "notes": "Download from hold menus and details page; red swipe delete; trailer moved to top bar",
   "ipa": "com.spotify.client.ipa"
 }

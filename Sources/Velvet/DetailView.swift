@@ -86,11 +86,14 @@ struct DetailView: View {
         .animation(.easeInOut(duration: 0.5), value: accent)
         .navigationBarTitleDisplayMode(.inline)
         .toolbar {
-            // A film downloads from here; a show's episodes each have their own button.
-            if item.mediaType == .movie {
-                ToolbarItem(placement: .topBarTrailing) {
-                    DownloadButton(request: PlaybackRequest(item: item))
+            ToolbarItem(placement: .topBarTrailing) {
+                Button("Trailer", systemImage: "film") {
+                    if let url = details?.trailerURL { openURL(url) }
                 }
+                .labelStyle(.iconOnly)
+                .tint(.white)
+                // Faded until the details (and with them the trailer) arrive, or when there's none.
+                .disabled(details?.trailerURL == nil)
             }
             ToolbarItem(placement: .topBarTrailing) {
                 ShareLink(item: item.shareURL)
@@ -206,24 +209,22 @@ struct DetailView: View {
             .foregroundStyle(.white)
     }
 
-    /// The Home hero's controls: Trailer on the left, a big white Play in the middle and My List on
-    /// the right, as glass circles.
+    /// The Home hero's controls: Download on the left (a film, or a show's chosen season), a big
+    /// white Play in the middle and My List on the right, as glass circles.
     private var actionButtons: some View {
         HStack(spacing: 30) {
-            Button {
-                if let url = details?.trailerURL { openURL(url) }
-            } label: {
-                Image(systemName: "film")
-                    .font(.title3.bold())
-                    .frame(width: 54, height: 54)
-                    .contentShape(.circle)
+            Group {
+                if item.mediaType == .tv {
+                    let season = selectedSeason ?? details?.seasons.first?.seasonNumber ?? 1
+                    SeasonDownloadButton(item: item, season: season, episodes: episodes[season], diameter: 54)
+                        // Faded until the details say which seasons there are.
+                        .opacity(details == nil ? 0.4 : 1)
+                        .disabled(details == nil)
+                } else {
+                    DownloadButton(request: PlaybackRequest(item: item), diameter: 54)
+                }
             }
-            .buttonStyle(.plain)
             .glassEffect(.regular.interactive(), in: .circle)
-            // Faded until the details (and with them the trailer) arrive, or when there's none.
-            .opacity(details?.trailerURL == nil ? 0.4 : 1)
-            .disabled(details?.trailerURL == nil)
-            .accessibilityLabel("Watch trailer")
 
             Button {
                 // A show carries on where it was left (or with the episode after a finished one);
