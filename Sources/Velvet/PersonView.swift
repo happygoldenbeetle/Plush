@@ -198,6 +198,17 @@ struct PersonPreview: View {
                             .font(.footnote)
                             .foregroundStyle(.white.opacity(0.75))
                             .lineLimit(4)
+                    } else if !details.credits.isEmpty {
+                        // No biography on TMDB (common for smaller roles): what they've been in
+                        // instead, so the card isn't left blank.
+                        Text("Known for \(ListFormatter.localizedString(byJoining: details.credits.prefix(3).map(\.title)))")
+                            .font(.footnote)
+                            .foregroundStyle(.white.opacity(0.75))
+                            .lineLimit(4)
+                    } else {
+                        Text("TMDB has no details on them yet.")
+                            .font(.footnote)
+                            .foregroundStyle(.secondary)
                     }
                 } else {
                     SkeletonBlock(width: 160, height: 10, radius: 5)

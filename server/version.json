@@ -1,6 +1,6 @@
 {
-  "build": 135,
-  "version": "1.0.135",
-  "notes": "Cast without a photo get a default profile silhouette instead of an initial.",
+  "build": 136,
+  "version": "1.0.136",
+  "notes": "One-season shows show their episode count; cast previews never blank.",
   "ipa": "com.spotify.client.ipa"
 }

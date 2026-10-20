@@ -282,24 +282,31 @@ struct DetailView: View {
             HStack {
                 Text("Episodes").font(.title3.bold())
                 Spacer()
-                Menu {
-                    Picker("Season", selection: Binding(get: { season }, set: { selectedSeason = $0 })) {
-                        ForEach(details.seasons) { s in
-                            Text("\(s.name) · \(s.episodeCount) ep").tag(s.seasonNumber)
+                // A single season has nothing to choose between: just say how many episodes.
+                if details.seasons.count == 1, let only = details.seasons.first {
+                    Text(only.episodeCount == 1 ? "1 episode" : "\(only.episodeCount.formatted()) episodes")
+                        .font(.subheadline)
+                        .foregroundStyle(.secondary)
+                } else {
+                    Menu {
+                        Picker("Season", selection: Binding(get: { season }, set: { selectedSeason = $0 })) {
+                            ForEach(details.seasons) { s in
+                                Text("\(s.name) · \(s.episodeCount) ep").tag(s.seasonNumber)
+                            }
                         }
+                    } label: {
+                        DropdownLabel(title: details.seasons.first { $0.seasonNumber == season }?.name ?? "Season \(season)")
+                            .padding(.horizontal, 14)
+                            .padding(.vertical, 9)
+                            // Plain (not interactive) glass: the system glass button morphed into the
+                            // menu and back, and scrolling during that flew it across the screen; the
+                            // interactive one stretched past its capsule and got cut off at the sides.
+                            .glassEffect(.regular, in: .capsule)
+                            .contentShape(.capsule)
                     }
-                } label: {
-                    DropdownLabel(title: details.seasons.first { $0.seasonNumber == season }?.name ?? "Season \(season)")
-                        .padding(.horizontal, 14)
-                        .padding(.vertical, 9)
-                        // Plain (not interactive) glass: the system glass button morphed into the
-                        // menu and back, and scrolling during that flew it across the screen; the
-                        // interactive one stretched past its capsule and got cut off at the sides.
-                        .glassEffect(.regular, in: .capsule)
-                        .contentShape(.capsule)
+                    .fixedSize()
+                    .sensoryFeedback(.selection, trigger: season)
                 }
-                .fixedSize()
-                .sensoryFeedback(.selection, trigger: season)
             }
             .padding(.horizontal)
 
