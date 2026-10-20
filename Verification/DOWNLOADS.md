@@ -25,7 +25,8 @@ Observe `downloads.records` for the list. Each DownloadRecord has:
 
 * `id`, `item`, `title`, `season`, `episode`, `createdAt`, `completedAt`.
 * `state`: queued, preparing, downloading, paused, completed, failed, cancelled.
-* `progress` in 0...1, `bytesReceived`, optional `bytesExpected`, `filesCompleted`, `filesExpected`.
+* `progress` in 0...1, `bytesReceived`, optional `bytesExpected`, `bytesExpectedIsEstimate`, `filesCompleted`, `filesExpected`.
+  The estimate flag defaults to false when reading older records.
 * `provider`, actual selected `height`, preferred `audioLanguage`, `duration`, `options`.
 * Optional `error` and nonfatal `warnings`.
 * `request`, ready to pass to the existing PlaybackScreen.
@@ -49,7 +50,8 @@ HLS subtitle renditions are included in the saved playlists.
 * MovieBox: chosen MP4 plus optional English sidecar, with signed request headers preserved.
 * VixSrc/KissKH: a finite VOD playlist graph, one quality, preferred audio, full English subtitle
   rendition when available, initialization files, segments, and AES-128 identity keys. Native
-  caption files and byte ranges are retained. SAMPLE-AES/FairPlay and live streams are rejected.
+  caption files are retained. Byte ranges are fetched into separate files and local offsets
+  rebased to zero. SAMPLE-AES/FairPlay and live streams are rejected.
 * Original audio is preferred for films and Korean/Japanese shows unless the caller supplies
   another language. Other shows still prefer English. If unavailable, use the provider default/
   first rendition. Only one audio rendition and English subtitles are selected.
@@ -82,9 +84,22 @@ HLS subtitle renditions are included in the saved playlists.
 * Files and metadata live in Application Support/Downloads, outside purgeable caches and excluded
   from backups. Files inherit protection available after the first device unlock. Signed plans
   are discarded on successful completion. Late attempt callbacks cannot revive removed jobs.
-* Progress for HLS is an approximation based on finished resources and active task fractions.
-  A final byte total is available at completion. MP4 progress uses the server's content length
-  when provided. Network/provider errors and insufficient storage surface in record errors.
+* HLS `bytesExpected` is populated before transfers where possible: sum exact declared byte
+  ranges and AES keys, then HEAD remaining resources using the same headers/cellular policy.
+  HEAD has at most eight concurrent probes and one three-second deadline. Missing lengths,
+  unsupported HEAD, and probe failures never fail a record. Fall back to the chosen variant's
+  AVERAGE-BANDWIDTH or BANDWIDTH multiplied by media duration / 8. An explicit separate audio
+  rate is added; standard STREAM-INF aggregate rates already include audio. Missing subtitle
+  and initialization sizes have conservative estimates. Exact HEAD/range sizes are retained
+  and real GET lengths/completed file sizes refine remaining estimates per rendition. The flag
+  is cleared once every resource has a real size, including at completion. A direct media
+  playlist with neither HEAD lengths nor bandwidth stays unknown until real response sizes
+  permit extrapolation. Private plan metadata persists sizing across relaunch.
+* HLS `progress` remains based on finished resources and active task fractions; callers can
+  display `bytesExpected` directly with its estimate flag. MP4 progress uses Content-Length.
+  RemoteLog records the size method/total, retry and expired-source recovery warnings, and
+  terminal failures with NSError details on the main actor. Signed query strings and
+  credentials are redacted; per-segment progress and existing state logs are not duplicated.
 
 ## Verification
 
@@ -93,13 +108,15 @@ From WSL in the repository:
 ```sh
 /opt/swift/usr/bin/swiftc -swift-version 6 \
   Sources/Velvet/StreamSupport.swift Sources/Velvet/StreamPlaylist.swift \
-  Sources/Velvet/DownloadPlan.swift Verification/DownloadChecks.swift \
+  Sources/Velvet/DownloadPlan.swift Sources/Velvet/DownloadSize.swift \
+  Verification/DownloadChecks.swift \
   -o .build/velvet-download-checks
 .build/velvet-download-checks
 ```
 
 The portable checks cover quality/language/subtitle selection, a closed local HLS graph,
-AES keys, initialization maps, byte-range deduplication, signed MP4 headers, Codable plans,
+AES keys, initialization maps, exact byte-range requests/rebasing and ignored-Range cropping,
+signed MP4 headers, Codable plans,
 range parsing, traversal/symlink rejection, invalid media responses, and SRT conversion.
 Build the entire iOS app with `xtool dev build` as well.
 
@@ -108,20 +125,27 @@ For recovery policy and actual manager HTTP fault injection:
 ```sh
 /opt/swift/usr/bin/swiftc -swift-version 6 \
   Sources/Velvet/StreamSupport.swift Sources/Velvet/StreamPlaylist.swift \
-  Sources/Velvet/DownloadPlan.swift Sources/Velvet/DownloadRecovery.swift \
+  Sources/Velvet/DownloadPlan.swift Sources/Velvet/DownloadSize.swift \
+  Sources/Velvet/DownloadDiagnostics.swift Sources/Velvet/DownloadRecovery.swift \
   Verification/DownloadRecoveryChecks.swift -o .build/velvet-download-recovery-checks
 .build/velvet-download-recovery-checks
 python3 Verification/DownloadManagerFixture.py
+python3 Verification/DownloadSizeFixture.py
 ```
 
 The manager fixture runs production recovery/delegate/file logic with small HTTP transfers,
 substituting UIKit state, the storage root, provider resolution and the iOS-only background
 transport. It verifies 503 recovery, 403 while backgrounded, relaunch, preserved segment request
 counts, a 32-task cap, retry exhaustion/manual retry, and safe restart after AES key rotation.
+It also verifies early exact HEAD totals, legacy DownloadRecord decoding, persisted estimate
+flags, exact completion sizes, and RemoteLog diagnostics. The HEAD-only size fixture checks
+headers, eight-probe concurrency, timeout/cancellation, unsupported/missing HEAD lengths,
+bandwidth/audio fallbacks, actual-size refinement, and legacy plan decoding.
 It does not emulate iOS background scheduling or earliestBeginDate timing.
 
 `DownloadLiveChecks.swift` is an opt-in HTTP-only compatibility check for VixSrc HLS and
-MovieBox MP4. Compile it with StreamSupport, StreamProviders, StreamPlaylist and DownloadPlan;
+MovieBox MP4. Compile it with StreamSupport, StreamProviders, StreamPlaylist, DownloadPlan
+and DownloadSize;
 it resolves fresh sources and checks the planned resource graph without full media downloads.
 
 Physical iPhone verification remains necessary after attaching the UI: complete one MP4 and

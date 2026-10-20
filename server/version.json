@@ -1,6 +1,6 @@
 {
-  "build": 179,
-  "version": "1.0.179",
-  "notes": "Sends logs (playback, downloads, crashes) to the laptop",
+  "build": 180,
+  "version": "1.0.180",
+  "notes": "HLS download size totals from byte ranges and bounded HEAD probes, estimate refinement, and download diagnostics",
   "ipa": "com.spotify.client.ipa"
 }

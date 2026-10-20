@@ -17,12 +17,18 @@ import urllib.parse
 
 ROOT = pathlib.Path(__file__).resolve().parents[1]
 counts = collections.Counter()
+ranges = collections.defaultdict(list)
 fixed = set()
 lock = threading.Lock()
 
 class Handler(http.server.BaseHTTPRequestHandler):
     def log_message(self, *args):
         pass
+
+    def do_HEAD(self):
+        self.send_response(200)
+        self.send_header('Content-Length', '16' if self.path.startswith('/key.bin') else '752')
+        self.end_headers()
 
     def do_GET(self):
         parsed = urllib.parse.urlsplit(self.path)
@@ -36,7 +42,16 @@ class Handler(http.server.BaseHTTPRequestHandler):
             counts[scenario, parsed.path, gen] += 1
             count = counts[scenario, parsed.path, gen]
         status = 200
-        if parsed.path == '/key.bin':
+        if parsed.path == '/shared.mp4':
+            time.sleep(0.04)
+            payload = bytes(i % 256 for i in range(440))
+            header = self.headers.get('Range', '')
+            ranges[scenario].append(header)
+            if scenario == 'ranges':
+                start, end = map(int, header.removeprefix('bytes=').split('-'))
+                payload = payload[start:end + 1]
+                status = 206
+        elif parsed.path == '/key.bin':
             payload = bytes([2 if scenario == 'rotated-key' and gen > 1 else 1]) * 16
         else:
             payload = b'\x47' + bytes(187)
@@ -50,6 +65,8 @@ class Handler(http.server.BaseHTTPRequestHandler):
             else:
                 time.sleep(0.02)
         self.send_response(status)
+        if status == 206:
+            self.send_header('Content-Range', f'bytes {start}-{end}/440')
         self.send_header('Content-Length', str(len(payload)))
         self.end_headers()
         try:
@@ -67,7 +84,6 @@ with tempfile.TemporaryDirectory(prefix='velvet-recovery-', dir=ROOT / '.build')
         'URLSessionConfiguration.background(withIdentifier: Self.sessionIdentifier)': 'URLSessionConfiguration.ephemeral',
         'config.sessionSendsLaunchEvents = true; ': '',
         'attributes: [.protectionKey: FileProtectionType.completeUntilFirstUserAuthentication]': 'attributes: nil',
-        'URLRequest(url: resource.url)': 'URLRequest(url: DownloadHarness.route(resource.url))',
         'URLRequest(url: key.url)': 'URLRequest(url: DownloadHarness.route(key.url))',
         'task.earliestBeginDate = recoveries[id]?.retries[resource.name]?.notBefore': '// earliestBeginDate unavailable on Linux; policy tested independently',
     }
@@ -77,11 +93,16 @@ with tempfile.TemporaryDirectory(prefix='velvet-recovery-', dir=ROOT / '.build')
     source += '\n@MainActor extension DownloadManager { var taskCountForChecks: Int { active.count } }\n'
     adapted = folder / 'DownloadManager.swift'
     adapted.write_text(source)
+    plan = (ROOT / 'Sources/Velvet/DownloadPlan.swift').read_text()
+    assert 'URLRequest(url: url)' in plan
+    adapted_plan = folder / 'DownloadPlan.swift'
+    adapted_plan.write_text(plan.replace('URLRequest(url: url)', 'URLRequest(url: DownloadHarness.route(url))'))
     executable = folder / 'checks'
     subprocess.run(['/opt/swift/usr/bin/swiftc', '-swift-version', '6',
                     str(ROOT / 'Sources/Velvet/StreamSupport.swift'),
                     str(ROOT / 'Sources/Velvet/StreamPlaylist.swift'),
-                    str(ROOT / 'Sources/Velvet/DownloadPlan.swift'),
+                    str(adapted_plan), str(ROOT / 'Sources/Velvet/DownloadSize.swift'),
+                    str(ROOT / 'Sources/Velvet/DownloadDiagnostics.swift'),
                     str(ROOT / 'Sources/Velvet/DownloadRecovery.swift'), str(adapted),
                     str(ROOT / 'Verification/DownloadManagerFixture.swift'), '-o', str(executable)], check=True)
     server = http.server.ThreadingHTTPServer(('127.0.0.1', 0), Handler)
@@ -93,6 +114,9 @@ with tempfile.TemporaryDirectory(prefix='velvet-recovery-', dir=ROOT / '.build')
             assert counts[scenario, '/seg0.ts', 2] == 0, f'{scenario}: redownloaded a compatible saved segment'
             assert counts[scenario, '/seg8.ts', 2] > 0, f'{scenario}: did not use fresh signed URL'
         assert counts['rotated-key', '/seg0.ts', 2] > 0, 'Reused encrypted media after key rotation'
+        for scenario in ['ranges', 'ranges-ignored']:
+            assert sorted(ranges[scenario]) == sorted(['bytes=0-63', 'bytes=64-251', 'bytes=252-439']), ranges
         print('PASS: HTTP request counts prove retries, fresh signing, saved segment reuse, and safe restart after key rotation')
+        print('PASS: actual 206 ranges and ignored-Range 200 responses save exact declared bytes')
     finally:
         server.shutdown()

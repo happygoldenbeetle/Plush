@@ -26,7 +26,7 @@ import Darwin
         #EXT-X-MEDIA:TYPE=SUBTITLES,GROUP-ID="s",NAME="English",LANGUAGE="eng",FORCED=NO,URI="en.m3u8"
         #EXT-X-STREAM-INF:BANDWIDTH=1000000,RESOLUTION=640x360,AUDIO="a",SUBTITLES="s"
         360.m3u8
-        #EXT-X-STREAM-INF:BANDWIDTH=3000000,RESOLUTION=1280x720,AUDIO="a",SUBTITLES="s"
+        #EXT-X-STREAM-INF:BANDWIDTH=3000000,AVERAGE-BANDWIDTH=2400000,RESOLUTION=1280x720,AUDIO="a",SUBTITLES="s"
         720.m3u8
         #EXT-X-STREAM-INF:BANDWIDTH=6000000,RESOLUTION=1920x1080,AUDIO="a",SUBTITLES="s"
         1080.m3u8
@@ -42,9 +42,12 @@ import Darwin
         try expect(root.contains("Japanese") && !root.contains("Italian") && !root.contains("Forced English"), "discard unselected languages and forced captions")
         try expect(root.contains("DEFAULT=YES,AUTOSELECT=YES") && !root.contains("1080"), "valid audio default and chosen quality only")
         try expect(plan.playlists.values.allSatisfy { !$0.contains("https:") && !$0.contains("secret") }, "offline manifests have no network URLs")
-        try expect(plan.resources.filter { $0.url.lastPathComponent == "media.mp4" }.count == 1, "deduplicate byte range backing files")
+        let ranges = plan.resources.filter { $0.url.lastPathComponent == "media.mp4" }
+        try expect(ranges.count == 2 && Set(ranges.map(\.name)).count == 2, "different ranges become separate local resources")
+        try expect(ranges.map { $0.byteRange?.header } == ["bytes=64-251", "bytes=252-439"], "retain remote byte range offsets")
+        try expect(plan.bandwidth == 2_400_000 && ranges.allSatisfy { $0.duration == 6 && $0.track == .video }, "prefer chosen average bandwidth and persist media durations")
         try expect(plan.resources.contains { $0.kind == .key } && plan.resources.contains { $0.url.pathExtension == "aac" }, "encryption key and audio are downloaded")
-        try expect(plan.playlists.values.contains { $0.contains("188@252") && $0.contains("64@0") }, "retain media and initialization byte ranges")
+        try expect(plan.playlists.values.contains { $0.contains("188@0") && !$0.contains("188@252") && $0.contains("64@0") }, "rebase saved media and initialization ranges")
         let roundtrip = try JSONDecoder().decode(DownloadPlan.self, from: JSONEncoder().encode(plan))
         try expect(roundtrip.resources.count == plan.resources.count, "plan survives restart")
         for language in ["spa": "es", "fra": "fr"] {
@@ -92,6 +95,17 @@ import Darwin
         do { _ = try DownloadFiles.file("escape.mp4", in: directory); throw StreamFailure("accepted symlink") }
         catch let e as StreamFailure { try expect(e.message != "accepted symlink", "symlink confinement") }
         let file = try DownloadFiles.file("video.mp4", in: directory)
+        let backing = Data((0..<256).map(UInt8.init))
+        var ranged = ranges[0]; ranged.byteRange = .init(offset: 64, length: 100)
+        try backing.write(to: file)
+        try DownloadFiles.normalizeRange(file, resource: ranged, status: 200, contentRange: nil)
+        let cropped = try Data(contentsOf: file)
+        try expect(cropped == backing.subdata(in: 64..<164), "crop a server that ignores Range without keeping extra bytes")
+        try DownloadFiles.normalizeRange(file, resource: ranged, status: 206, contentRange: "bytes 64-163/256")
+        do { try DownloadFiles.normalizeRange(file, resource: ranged, status: 206, contentRange: "bytes 0-99/256"); throw StreamFailure("accepted wrong range") }
+        catch let e as StreamFailure { try expect(e.message != "accepted wrong range", "reject mismatched 206") }
+        let implicit = try DownloadRangePlaylist.prepare(vod.replacingOccurrences(of: "188@252", with: "188"), base: origin)
+        try expect(implicit.references["https://media.example/media.mp4"]?.last?.range?.offset == 252, "implicit ranges follow the previous end")
         try Data([0, 0, 0, 24] + Array("ftypisom".utf8)).write(to: file)
         try DownloadFiles.validate(file, kind: .video)
         try Data("<!DOCTYPE html><html>expired</html>".utf8).write(to: file)

@@ -1,8 +1,12 @@
 import Foundation
+#if canImport(FoundationNetworking)
+import FoundationNetworking
+#endif
 
 /// A transfer plan is private, temporary state: it can contain expiring URLs and cookies.
 /// Completed download records only retain local filenames and title metadata.
 struct DownloadPlan: Codable, Sendable {
+    enum Track: String, Codable, Sendable { case video, audio, subtitle }
     enum Kind: String, Codable, Sendable { case video, segment, key, subtitle, sidecar }
     struct Resource: Codable, Sendable {
         let name: String
@@ -10,6 +14,17 @@ struct DownloadPlan: Codable, Sendable {
         let headers: [String: String]
         let kind: Kind
         var optional: Bool = false
+        var byteRange: DownloadByteRange? = nil
+        var duration: Double? = nil
+        var track: Track? = nil
+        func request(allowsCellular: Bool) -> URLRequest {
+            var request = URLRequest(url: url)
+            request.allHTTPHeaderFields = headers; request.allowsCellularAccess = allowsCellular
+            request.setValue(StreamTools.userAgent, forHTTPHeaderField: "User-Agent")
+            request.setValue("identity", forHTTPHeaderField: "Accept-Encoding")
+            if let byteRange { request.setValue(byteRange.header, forHTTPHeaderField: "Range") }
+            return request
+        }
     }
     struct Subtitle: Codable, Sendable {
         let name: String
@@ -22,6 +37,10 @@ struct DownloadPlan: Codable, Sendable {
     var playlists: [String: String] = [:]
     var resources: [Resource] = []
     var subtitles: [Subtitle] = []
+    var bandwidth: Int64? = nil
+    var audioBandwidth: Int64? = nil
+    var duration: Double? = nil
+    var size: DownloadSize? = nil
 
     /// Signed query parameters may change; encoding, paths, timeline, IVs and rendition
     /// layout must not. A different source/encode must never be spliced into saved media.
@@ -29,7 +48,7 @@ struct DownloadPlan: Codable, Sendable {
         guard hls == previous.hls, height == previous.height, entry == previous.entry,
               playlists == previous.playlists, resources.count == previous.resources.count else { return false }
         return zip(resources, previous.resources).allSatisfy { fresh, old in
-            fresh.name == old.name && fresh.kind == old.kind && Self.identity(fresh.url) == Self.identity(old.url)
+            fresh.name == old.name && fresh.kind == old.kind && fresh.byteRange == old.byteRange && Self.identity(fresh.url) == Self.identity(old.url)
         }
     }
     private static func identity(_ url: URL) -> String {
@@ -45,20 +64,22 @@ struct DownloadPlan: Codable, Sendable {
 }
 
 /// Builds a closed, finite VOD graph. No player, local proxy, or video warmup is involved.
-/// Whole byte-range backing files are downloaded once; the original HLS offsets stay intact.
+/// Declared byte ranges become separate local resources with offsets rebased to zero.
 actor DownloadPlanner {
     typealias Fetch = @Sendable (URL, [String: String]) async throws -> String
     private let fetch: Fetch
     private var plan = DownloadPlan(entry: "", hls: true)
     private var registered: [String: String] = [:]
     private var pending: [(URL, String, Int)] = []
+    private var audioLists = Set<String>(), subtitleLists = Set<String>()
     private let limit = 20_000
 
     init(fetch: @escaping Fetch = { try await StreamTools.text($0, headers: $1) }) { self.fetch = fetch }
 
     func build(source: StreamSource, height: Int = 720, audioLanguage: String = "en", subtitles: Bool = true) async throws -> DownloadPlan {
         plan = DownloadPlan(entry: "", hls: source.hls)
-        registered = [:]; pending = []
+        registered = [:]; pending = []; audioLists = []; subtitleLists = []
+        plan.duration = source.duration > 0 ? source.duration : nil
         guard source.hls else {
             let chosen = source.qualities.sorted { $0.height < $1.height }.last(where: { $0.height <= height })
                 ?? source.qualities.min(by: { $0.height < $1.height })
@@ -79,6 +100,7 @@ actor DownloadPlanner {
             }.sorted { $0.2 < $1.2 }
             guard let variant = variants.last(where: { $0.2 <= height }) ?? variants.first else { throw StreamFailure("No downloadable video quality was found.") }
             plan.height = variant.2
+            plan.bandwidth = Int64(attribute("AVERAGE-BANDWIDTH", in: variant.0) ?? attribute("BANDWIDTH", in: variant.0) ?? "")
             let audioGroup = attribute("AUDIO", in: variant.0), subGroup = attribute("SUBTITLES", in: variant.0)
             let audio = lines.filter { $0.hasPrefix("#EXT-X-MEDIA:") && attribute("TYPE", in: $0) == "AUDIO" && attribute("GROUP-ID", in: $0) == audioGroup }
             let captions = lines.filter { $0.hasPrefix("#EXT-X-MEDIA:") && attribute("TYPE", in: $0) == "SUBTITLES" && attribute("GROUP-ID", in: $0) == subGroup }
@@ -88,6 +110,11 @@ actor DownloadPlanner {
                 language(attribute("LANGUAGE", in: $0), matches: "en") && attribute("FORCED", in: $0) != "YES"
                     && !(attribute("NAME", in: $0)?.localizedCaseInsensitiveContains("forced") ?? false)
             }) : nil
+            if let pickedAudio {
+                plan.audioBandwidth = Int64(attribute("AVERAGE-BANDWIDTH", in: pickedAudio) ?? attribute("BANDWIDTH", in: pickedAudio) ?? "")
+                if let uri = attribute("URI", in: pickedAudio) { audioLists.insert(try StreamTools.mediaURL(uri, relativeTo: source.url).absoluteString) }
+            }
+            if let pickedSub, let uri = attribute("URI", in: pickedSub) { subtitleLists.insert(try StreamTools.mediaURL(uri, relativeTo: source.url).absoluteString) }
             var tag = removing("CLOSED-CAPTIONS", from: variant.0)
             if pickedAudio == nil { tag = removing("AUDIO", from: tag) }
             if pickedSub == nil { tag = removing("SUBTITLES", from: tag) }
@@ -112,7 +139,8 @@ actor DownloadPlanner {
             try validate(body)
             if !body.contains("#EXT-X-STREAM-INF:") && !body.contains("#EXT-X-ENDLIST") { throw StreamFailure("Only finished VOD playlists can be downloaded.") }
             guard !body.contains("#EXT-X-STREAM-INF:") else { throw StreamFailure("Nested master playlists are not supported for downloads.") }
-            plan.playlists[name] = try rewrite(body, base: url, headers: source.headers, depth: depth)
+            plan.playlists[name] = try rewrite(body, base: url, headers: source.headers, depth: depth,
+                                              track: audioLists.contains(url.absoluteString) ? .audio : subtitleLists.contains(url.absoluteString) ? .subtitle : .video)
         }
         if !master.contains("#EXT-X-STREAM-INF:") && !master.contains("#EXT-X-ENDLIST") { throw StreamFailure("Live streams cannot be saved as a finished download.") }
         if subtitles && !plan.playlists[plan.entry, default: ""].contains("TYPE=SUBTITLES") {
@@ -140,26 +168,34 @@ actor DownloadPlanner {
             plan.subtitles.append(.init(name: name, language: sub.language, label: sub.label))
         }
     }
-    private func register(_ url: URL, kind: DownloadPlan.Kind, headers: [String: String], optional: Bool = false) throws -> String {
+    private func register(_ url: URL, kind: DownloadPlan.Kind, headers: [String: String], optional: Bool = false,
+                          range: DownloadByteRange? = nil, duration: Double? = nil, track: DownloadPlan.Track? = nil) throws -> String {
         _ = try StreamTools.mediaURL(url.absoluteString)
-        let key = kind.rawValue + url.absoluteString + headers.sorted(by: { $0.key < $1.key }).description
-        if let name = registered[key] { return name }
+        let key = kind.rawValue + url.absoluteString + headers.sorted(by: { $0.key < $1.key }).description + (range?.header ?? "")
+        if let name = registered[key] {
+            if let duration, let i = plan.resources.firstIndex(where: { $0.name == name }) { plan.resources[i].duration = (plan.resources[i].duration ?? 0) + duration }
+            return name
+        }
         guard registered.count < limit else { throw StreamFailure("This download contains too many files.") }
         let ext = kind == .video ? "mp4" : kind == .key ? "key" : kind == .subtitle || kind == .sidecar ? "vtt"
             : ["mp4", "m4s", "cmfa", "cmfv", "aac"].contains(url.pathExtension.lowercased()) ? url.pathExtension.lowercased() : "ts"
         let name = "file\(registered.count).\(ext)"
         registered[key] = name
-        plan.resources.append(.init(name: name, url: url, headers: headers, kind: kind, optional: optional))
+        plan.resources.append(.init(name: name, url: url, headers: headers, kind: kind, optional: optional, byteRange: range, duration: duration, track: track))
         return name
     }
-    private func rewrite(_ text: String, base: URL, headers: [String: String], depth: Int) throws -> String {
+    private func rewrite(_ text: String, base: URL, headers: [String: String], depth: Int, track: DownloadPlan.Track = .video) throws -> String {
         for line in text.components(separatedBy: .newlines) where line.hasPrefix("#EXT-X-KEY:") || line.hasPrefix("#EXT-X-SESSION-KEY:") {
             guard ["NONE", "AES-128"].contains(attribute("METHOD", in: line) ?? ""), attribute("KEYFORMAT", in: line) == nil || attribute("KEYFORMAT", in: line) == "identity" else {
                 throw StreamFailure("This source uses encryption that cannot be saved by this downloader.")
             }
         }
         // Our master is already reduced to the intended audio track. Avoid changing its default.
-        let rewritten = try StreamPlaylist.rewrite(text, base: base) { url, kind in
+        let prepared = try DownloadRangePlaylist.prepare(text, base: base)
+        var cursors: [String: Int] = [:]
+        let rewritten = try StreamPlaylist.rewrite(prepared.text, base: base) { url, kind in
+            let index = cursors[url.absoluteString, default: 0]; cursors[url.absoluteString] = index + 1
+            let reference = prepared.references[url.absoluteString]?[index]
             if kind == .playlist {
                 let key = "playlist" + url.absoluteString
                 if let name = registered[key] { return name }
@@ -167,7 +203,9 @@ actor DownloadPlanner {
                 let name = "list\(registered.count).m3u8"; registered[key] = name
                 pending.append((url, name, depth + 1)); return name
             }
-            return try register(url, kind: kind == .key ? .key : kind == .subtitle ? .subtitle : .segment, headers: headers)
+            return try register(url, kind: kind == .key ? .key : kind == .subtitle ? .subtitle : .segment, headers: headers,
+                                range: reference?.range, duration: reference?.duration,
+                                track: kind == .subtitle ? .subtitle : kind == .key ? nil : track)
         }
         return rewritten.components(separatedBy: "\n").map { line in
             line.hasPrefix("#EXT-X-MEDIA:") && attribute("TYPE", in: line) == "AUDIO"
@@ -193,6 +231,35 @@ actor DownloadPlanner {
 }
 
 enum DownloadFiles {
+    /// Some CDNs ignore Range and return 200. Keep only the requested bytes without buffering
+    /// the backing file. A proper 206 must match both Content-Range and the saved file length.
+    static func normalizeRange(_ file: URL, resource: DownloadPlan.Resource, status: Int, contentRange: String?) throws {
+        guard let range = resource.byteRange else { return }
+        guard range.offset >= 0, range.length > 0, !range.offset.addingReportingOverflow(range.length).overflow else { throw StreamFailure("Invalid saved byte range.") }
+        if status == 206 {
+            let pattern = #"^bytes (\d+)-(\d+)/(?:\d+|\*)$"#
+            guard let value = contentRange, let first = StreamTools.capture(pattern, in: value).flatMap(Int64.init),
+                  let last = StreamTools.capture(pattern, in: value, group: 2).flatMap(Int64.init),
+                  first == range.offset, last == range.offset + range.length - 1, size(file) == range.length else { throw StreamFailure("The source returned the wrong HLS byte range.") }
+            return
+        }
+        guard size(file) >= range.offset + range.length else { throw StreamFailure("The source returned an incomplete HLS backing file.") }
+        if range.offset == 0 && size(file) == range.length { return }
+        let temporary = file.deletingLastPathComponent().appendingPathComponent(UUID().uuidString + ".range")
+        defer { try? FileManager.default.removeItem(at: temporary) }
+        guard FileManager.default.createFile(atPath: temporary.path, contents: nil) else { throw StreamFailure("The HLS byte range could not be saved.") }
+        let input = try FileHandle(forReadingFrom: file), output = try FileHandle(forWritingTo: temporary)
+        defer { try? input.close(); try? output.close() }
+        try input.seek(toOffset: UInt64(range.offset))
+        var left = range.length
+        while left > 0 {
+            let bytes = try input.read(upToCount: Int(min(65536, left))) ?? Data()
+            guard !bytes.isEmpty else { throw StreamFailure("The HLS byte range was truncated.") }
+            try output.write(contentsOf: bytes); left -= Int64(bytes.count)
+        }
+        try output.close(); try input.close()
+        try FileManager.default.removeItem(at: file); try FileManager.default.moveItem(at: temporary, to: file)
+    }
     /// Managed names only. Reject traversal, absolute paths and symlink escapes.
     static func file(_ name: String, in directory: URL) throws -> URL {
         guard !name.isEmpty, name.range(of: #"^[A-Za-z0-9_-]+\.[A-Za-z0-9]+$"#, options: .regularExpression) != nil else { throw StreamFailure("Invalid offline filename.") }

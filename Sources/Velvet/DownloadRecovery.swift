@@ -10,10 +10,12 @@ struct DownloadFailure: Codable, Sendable {
     var code: Int?
     var retryAfter: TimeInterval?
     var detail: String?
+    var details: String?
 
     init(status: Int, retryAfter: TimeInterval? = nil) { self.status = status; self.retryAfter = retryAfter }
     init(error: any Error) {
         let error = error as NSError
+        details = DownloadDiagnostics.error(error)
         domain = error.domain; code = error.code
         if let underlying = error.userInfo[NSUnderlyingErrorKey] as? NSError, underlying.domain == NSURLErrorDomain {
             domain = underlying.domain; code = underlying.code
