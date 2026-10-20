@@ -291,6 +291,8 @@ struct EpisodeHoldCard<Card: View, Preview: View>: UIViewRepresentable {
     let title: String
     let shareURL: URL
     let play: @MainActor () -> Void
+    /// Adds a red Delete Download to the menu (on the Downloads page).
+    var delete: (@MainActor () -> Void)? = nil
     @ViewBuilder let card: () -> Card
     @ViewBuilder let preview: () -> Preview
 
@@ -392,7 +394,13 @@ struct EpisodeHoldCard<Card: View, Preview: View>: UIViewRepresentable {
             let share = UIAction(title: "Share", image: UIImage(systemName: "square.and.arrow.up")) { [weak self] _ in
                 self?.share()
             }
-            return UIMenu(children: [play, share])
+            var actions = [play, share]
+            if let delete = parent.delete {
+                actions.append(UIAction(title: "Delete Download", image: UIImage(systemName: "trash"), attributes: .destructive) { _ in
+                    withAnimation { delete() }
+                })
+            }
+            return UIMenu(children: actions)
         }
 
         private func share() {

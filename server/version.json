@@ -1,6 +1,6 @@
 {
-  "build": 168,
-  "version": "1.0.168",
-  "notes": "Downloads always newest first",
+  "build": 169,
+  "version": "1.0.169",
+  "notes": "Downloads: hold to preview episodes, no tick on saved items, white menu icons",
   "ipa": "com.spotify.client.ipa"
 }

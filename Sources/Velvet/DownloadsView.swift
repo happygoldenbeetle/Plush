@@ -79,6 +79,8 @@ struct DownloadsView: View {
         }
         // On the stack itself, so a show's episode list (a pushed screen) can play too.
         .environment(\.playTitle) { playback = $0 }
+        // Menu icons white rather than the app's red; Delete keeps its red as a destructive action.
+        .tint(.white)
         .fullScreenCover(item: $playback) { PlaybackScreen(request: $0) }
     }
 }
@@ -174,7 +176,7 @@ private struct ShowDownloadsView: View {
                 Section {
                     ForEach(records.filter { $0.season == season }) { record in
                         DownloadRecordRow(record: record, title: title(record),
-                                          still: info[EpisodeStills.key(record)]?["still"])
+                                          episode: info[EpisodeStills.key(record)])
                     }
                     .downloadRowStyle()
                 } header: {
@@ -206,48 +208,131 @@ private struct ShowDownloadsView: View {
 private struct DownloadRecordRow: View {
     let record: DownloadRecord
     let title: String
-    /// An episode's still, as in the details page's episode list.
-    var still: String?
+    /// An episode's name, synopsis and still ("name", "overview", "still"), as in the details
+    /// page's episode list.
+    var episode: [String: String]?
     @Environment(\.playTitle) private var playTitle
 
     var body: some View {
         HStack(spacing: 12) {
-            HStack(spacing: 12) {
-                if record.season != nil {
-                    RemoteImage(url: TMDB.image(still ?? CoverChoice.backdrop(for: record.item), size: "w300"),
-                                fallbackText: record.episode.map { "E\($0)" } ?? record.item.title)
-                        .frame(width: 130, height: 73)
-                        .clipShape(.rect(cornerRadius: 6))
-                } else {
-                    DownloadCover(item: record.item)
+            if record.season != nil {
+                // Like the details page's episodes: tap to play, hold for a bigger look (tapping
+                // that plays too) with Play, Share and Delete Download.
+                EpisodeHoldCard(title: title, shareURL: shareURL, play: play, delete: delete) {
+                    content
+                } preview: {
+                    DownloadEpisodePreview(record: record, episode: episode)
                 }
-                VStack(alignment: .leading, spacing: 4) {
-                    Text(title)
-                        .font(.subheadline.weight(.semibold))
-                        .foregroundStyle(.white)
-                        .lineLimit(2)
-                    Text(record.statusText)
-                        .font(.caption)
-                        .foregroundStyle(record.state == .failed ? Color.velvetRed : .secondary)
-                        .lineLimit(1)
-                    if record.isActive || record.state == .paused {
-                        ProgressView(value: record.progress)
-                            .tint(.white)
-                            .frame(maxWidth: 160)
-                    }
-                }
-                Spacer(minLength: 0)
+            } else {
+                content
+                    .onTapGesture(perform: play)
+                    .contextMenu { DownloadActions(record: record) }
             }
-            .contentShape(.rect)
-            .onTapGesture { if record.state == .completed { playTitle?(record.request) } }
-            DownloadButton(request: record.request)
+            // Only while it's on its way: a saved one is deleted by swiping or holding.
+            if record.state != .completed {
+                DownloadButton(request: record.request)
+            }
         }
-        .contextMenu { DownloadActions(record: record) }
         .swipeActions {
             Button("Delete", systemImage: "trash", role: .destructive) {
                 withAnimation { DownloadManager.shared.remove(record.id) }
             }
         }
+    }
+}
+
+extension DownloadRecordRow {
+    private var content: some View {
+        HStack(spacing: 12) {
+            if record.season != nil {
+                RemoteImage(url: TMDB.image(episode?["still"] ?? CoverChoice.backdrop(for: record.item), size: "w300"),
+                            fallbackText: record.episode.map { "E\($0)" } ?? record.item.title)
+                    .frame(width: 130, height: 73)
+                    .clipShape(.rect(cornerRadius: 6))
+            } else {
+                DownloadCover(item: record.item)
+            }
+            VStack(alignment: .leading, spacing: 4) {
+                Text(title)
+                    .font(.subheadline.weight(.semibold))
+                    .foregroundStyle(.white)
+                    .lineLimit(2)
+                Text(record.statusText)
+                    .font(.caption)
+                    .foregroundStyle(record.state == .failed ? Color.velvetRed : .secondary)
+                    .lineLimit(1)
+                if record.isActive || record.state == .paused {
+                    ProgressView(value: record.progress)
+                        .tint(.white)
+                        .frame(maxWidth: 160)
+                }
+            }
+            Spacer(minLength: 0)
+        }
+        .contentShape(.rect)
+    }
+
+    /// Plays once it's saved; until then the row's button and menu handle it.
+    private func play() {
+        if record.state == .completed { playTitle?(record.request) }
+    }
+
+    private func delete() {
+        DownloadManager.shared.remove(record.id)
+    }
+
+    private var shareURL: URL {
+        URL(string: "https://www.themoviedb.org/tv/\(record.item.tmdbID)/season/\(record.season ?? 1)/episode/\(record.episode ?? 1)")!
+    }
+}
+
+/// The card lifted when a downloaded episode is held, laid out like the details page's: the
+/// still with the episode's name on it, then its length, size and quality and its synopsis.
+private struct DownloadEpisodePreview: View {
+    let record: DownloadRecord
+    let episode: [String: String]?
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 0) {
+            RemoteImage(url: TMDB.image(episode?["still"] ?? CoverChoice.backdrop(for: record.item), size: "w780"),
+                        fallbackText: record.episode.map { "E\($0)" } ?? record.item.title)
+                .frame(width: 320, height: 180)
+                .overlay {
+                    LinearGradient(colors: [.clear, .black.opacity(0.6)], startPoint: .center, endPoint: .bottom)
+                }
+                .overlay(alignment: .bottomLeading) {
+                    VStack(alignment: .leading, spacing: 2) {
+                        Text("Season \(record.season ?? 1) · Episode \(record.episode ?? 1)")
+                            .font(.caption.weight(.semibold))
+                            .foregroundStyle(.white.opacity(0.8))
+                        Text(episode?["name"] ?? record.item.title)
+                            .font(.title3.weight(.bold))
+                            .foregroundStyle(.white)
+                            .lineLimit(2)
+                    }
+                    .shadow(color: .black.opacity(0.4), radius: 8)
+                    .padding(14)
+                }
+                .clipped()
+
+            VStack(alignment: .leading, spacing: 6) {
+                Text(record.statusText)
+                    .font(.caption)
+                    .foregroundStyle(.secondary)
+                    .lineLimit(1)
+                if let overview = episode?["overview"], !overview.isEmpty {
+                    Text(overview)
+                        .font(.footnote)
+                        .foregroundStyle(.white.opacity(0.75))
+                        .lineLimit(4)
+                }
+            }
+            .padding(14)
+            .frame(width: 320, alignment: .leading)
+            .fixedSize(horizontal: false, vertical: true)
+        }
+        .frame(width: 320, alignment: .leading)
+        .background(Color.velvetCard)
     }
 }
 
@@ -281,7 +366,7 @@ private struct DownloadCover: View {
         for season in seasons {
             guard let episodes = try? await TMDB.season(showID: item.tmdbID, number: season) else { continue }
             for episode in episodes {
-                var entry = ["name": episode.name]
+                var entry = ["name": episode.name, "overview": episode.overview]
                 if let path = episode.stillPath { entry["still"] = path }
                 info["\(item.id)-\(season)-\(episode.episodeNumber)"] = entry
             }
