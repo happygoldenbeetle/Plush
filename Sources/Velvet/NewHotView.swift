@@ -88,63 +88,75 @@ private struct ReleaseCard: View {
     }
 
     var body: some View {
-        HStack(alignment: .top, spacing: 12) {
-            if showDate, let date {
-                // The day as an outlined number, like the Top 10 ranks on Home.
-                VStack(spacing: 2) {
-                    Text(date.formatted(.dateTime.month(.abbreviated)).uppercased())
-                        .font(.caption.bold())
-                        .foregroundStyle(.secondary)
-                    Text(date.formatted(.dateTime.day()))
-                        .font(.system(size: 44, weight: .black, design: .rounded))
-                        .foregroundStyle(Color.velvetBackground)
-                        .shadow(color: .white.opacity(0.9), radius: 0, x: 1, y: 1)
-                        .shadow(color: .white.opacity(0.9), radius: 0, x: -1, y: -1)
-                        .shadow(color: .white.opacity(0.9), radius: 0, x: 1, y: -1)
-                        .shadow(color: .white.opacity(0.9), radius: 0, x: -1, y: 1)
-                        .minimumScaleFactor(0.8)
-                        .lineLimit(1)
-                }
-                .frame(width: 52)
-            }
-
-            VStack(alignment: .leading, spacing: 10) {
+        VStack(alignment: .leading, spacing: 10) {
+            // The cover is drawn after the date, so it sits over the date's lower part.
+            VStack(alignment: .leading, spacing: -44) {
+                if showDate, let date { dateHeader(date) }
                 Color.clear
                     .aspectRatio(16 / 9, contentMode: .fit)
                     .overlay { RemoteImage(url: TMDB.image(item.backdropPath, size: "w780"), fallbackText: item.title) }
                     .clipShape(.rect(cornerRadius: 10))
+            }
 
-                HStack(alignment: .top) {
-                    Text(item.title)
-                        .font(.title3.bold())
+            HStack(alignment: .center) {
+                Text(item.title)
+                    .font(.title3.bold())
+                    .foregroundStyle(.white)
+                Spacer()
+                // Sized to the title's line, so it doesn't push the genres down.
+                Button {
+                    myList.toggle(item)
+                } label: {
+                    Image(systemName: myList.contains(item) ? "checkmark" : "plus")
+                        .font(.subheadline.weight(.bold))
                         .foregroundStyle(.white)
-                    Spacer()
-                    Button {
-                        myList.toggle(item)
-                    } label: {
-                        Image(systemName: myList.contains(item) ? "checkmark" : "plus")
-                            .font(.headline)
-                            .frame(width: 36, height: 36)
-                            .contentTransition(.symbolEffect(.replace))
-                            .foregroundStyle(.white)
-                    }
-                    .buttonStyle(.glass)
-                    .tint(.white)
+                        .contentTransition(.symbolEffect(.replace))
+                        .frame(width: 30, height: 30)
+                        .contentShape(.circle)
                 }
+                .buttonStyle(.plain)
+                .glassEffect(.regular.interactive(), in: .circle)
+                .accessibilityLabel(myList.contains(item) ? "Remove from My List" : "Add to My List")
+            }
 
-                MetadataLine(parts: [item.mediaType.label] + Array(item.genreNames.prefix(2)), rating: IMDb.shared.rating(for: item))
-                    .font(.caption)
-                    .loadsIMDbRating(for: item)
-                if !item.overview.isEmpty {
-                    Text(item.overview)
-                        .font(.subheadline)
-                        .foregroundStyle(.white.opacity(0.75))
-                        .lineLimit(3)
-                }
+            MetadataLine(parts: [item.mediaType.label] + Array(item.genreNames.prefix(2)), rating: IMDb.shared.rating(for: item))
+                .font(.caption)
+                .loadsIMDbRating(for: item)
+            if !item.overview.isEmpty {
+                Text(item.overview)
+                    .font(.subheadline)
+                    .foregroundStyle(.white.opacity(0.75))
+                    .lineLimit(3)
             }
         }
         .padding(.horizontal)
         .contentShape(.rect)
+    }
+
+    /// A huge outlined day, like the Top 10 ranks on Home, with the month and weekday beside it.
+    /// Its lower part tucks behind the cover.
+    private func dateHeader(_ date: Date) -> some View {
+        HStack(alignment: .top, spacing: 8) {
+            Text(date.formatted(.dateTime.day()))
+                .font(.system(size: 96, weight: .black, design: .rounded))
+                .foregroundStyle(Color.velvetBackground)
+                .shadow(color: .white.opacity(0.9), radius: 0, x: 1.5, y: 1.5)
+                .shadow(color: .white.opacity(0.9), radius: 0, x: -1.5, y: -1.5)
+                .shadow(color: .white.opacity(0.9), radius: 0, x: 1.5, y: -1.5)
+                .shadow(color: .white.opacity(0.9), radius: 0, x: -1.5, y: 1.5)
+            VStack(alignment: .leading, spacing: 1) {
+                Text(date.formatted(.dateTime.month(.abbreviated)).uppercased())
+                    .font(.subheadline.weight(.heavy))
+                    .foregroundStyle(.white)
+                Text(date.formatted(.dateTime.weekday(.wide)))
+                    .font(.caption)
+                    .foregroundStyle(.secondary)
+            }
+            // Level with the top of the digits rather than the top of the text's line box.
+            .padding(.top, 26)
+        }
+        .accessibilityElement(children: .ignore)
+        .accessibilityLabel("Coming \(date.formatted(date: .long, time: .omitted))")
     }
 }
 
@@ -158,7 +170,7 @@ private struct SkeletonReleaseCard: View {
             HStack {
                 SkeletonBlock(width: 180, height: 22)
                 Spacer()
-                SkeletonBlock(shape: Circle(), width: 36, height: 36)
+                SkeletonBlock(shape: Circle(), width: 30, height: 30)
             }
             SkeletonBlock(width: 140, height: 12, radius: 6)
             SkeletonLines(count: 2)
