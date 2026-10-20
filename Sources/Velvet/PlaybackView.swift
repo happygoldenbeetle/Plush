@@ -77,6 +77,10 @@ private struct PlaybackError: LocalizedError {
     static var mask: UIInterfaceOrientationMask = .portrait
 
     private static var lastForced = Date.distantPast
+    /// A rotation asked for too soon after the last one, made once that one has had time to land.
+    private static var pendingMask: UIInterfaceOrientationMask?
+    private static var pendingTask: Task<Void, Never>?
+    private static let spacing: TimeInterval = 0.6
 
     /// Lets the system rotate on its own within `newMask` (used when the phone itself turns).
     /// No forced geometry request, so it never fights a rotation iOS is already animating.
@@ -86,16 +90,33 @@ private struct PlaybackError: LocalizedError {
         refreshSupportedOrientations()
     }
 
-    /// Rotates to `newMask` now, even with the system rotation lock on. Requests closer together
-    /// than a rotation animation are dropped: stacking them mid-rotation can crash SpringBoard.
-    @discardableResult
-    static func force(_ newMask: UIInterfaceOrientationMask) -> Bool {
-        guard Date.now.timeIntervalSince(lastForced) > 0.6 else { return false }
+    /// Rotates to `newMask`, even with the system rotation lock on. Requests are kept at least a
+    /// rotation animation apart (stacking them mid-rotation can crash SpringBoard): one that comes
+    /// too soon waits its turn rather than being dropped, and only the latest waiting one is made.
+    static func force(_ newMask: UIInterfaceOrientationMask) {
+        pendingMask = newMask
+        let wait = spacing - Date.now.timeIntervalSince(lastForced)
+        guard wait > 0 else { return applyPending() }
+        guard pendingTask == nil else { return }
+        pendingTask = Task {
+            try? await Task.sleep(for: .seconds(wait))
+            pendingTask = nil
+            applyPending()
+        }
+    }
+
+    /// Forgets a waiting rotation into landscape (the player closed before it was made).
+    static func cancelPendingLandscape() {
+        if pendingMask != .portrait { pendingMask = nil }
+    }
+
+    private static func applyPending() {
+        guard let newMask = pendingMask else { return }
+        pendingMask = nil
         lastForced = .now
         mask = newMask
         refreshSupportedOrientations()
         scene?.requestGeometryUpdate(.iOS(interfaceOrientations: newMask)) { _ in }
-        return true
     }
 
     private static var scene: UIWindowScene? {
@@ -116,6 +137,11 @@ struct PlaybackScreen: View {
     @Environment(\.dismiss) private var dismiss
     /// Remembered between titles so the player reopens the way it was last left.
     @AppStorage(PlayerOrientation.landscapeKey) private var landscape = false
+    /// The way it was last left, read once on opening: the first layout is always portrait and
+    /// overwrites `landscape` before the player has turned.
+    @State private var opensLandscape = UserDefaults.standard.bool(forKey: PlayerOrientation.landscapeKey)
+    /// Quality, speed and tracks to keep across Try Again.
+    @State private var choices: PlayerModel.Choices?
     @State private var model: PlayerModel?
     @State private var failure: String?
     @State private var attempt = 0
@@ -168,7 +194,7 @@ struct PlaybackScreen: View {
                 // Already holding the phone sideways means rotation lock is off: just follow it.
                 PlayerOrientation.allow(.allButUpsideDown)
             } else {
-                PlayerOrientation.force(landscape ? .landscape : .portrait)
+                PlayerOrientation.force(opensLandscape ? .landscape : .portrait)
             }
         }
         .onReceive(NotificationCenter.default.publisher(for: UIDevice.orientationDidChangeNotification)) { _ in
@@ -183,6 +209,7 @@ struct PlaybackScreen: View {
             model = nil
             UIDevice.current.endGeneratingDeviceOrientationNotifications()
             try? AVAudioSession.sharedInstance().setActive(false, options: .notifyOthersOnDeactivation)
+            PlayerOrientation.cancelPendingLandscape()
             if PlayerOrientation.mask != .portrait { PlayerOrientation.allow(.portrait) }
         }
     }
@@ -207,7 +234,10 @@ struct PlaybackScreen: View {
     }
     private func load() async {
         // Try Again picks up where playback stopped rather than from the start.
-        if let model { resumeFrom = model.current }
+        if let model {
+            resumeFrom = model.current
+            choices = model.choices
+        }
         model?.stop()
         model = nil
         failure = nil
@@ -216,7 +246,7 @@ struct PlaybackScreen: View {
             try Task.checkCancellation()
             try AVAudioSession.sharedInstance().setCategory(.playback, mode: .moviePlayback)
             try AVAudioSession.sharedInstance().setActive(true)
-            let next = PlayerModel(url: url, startAt: resumeFrom) { failure = $0 }
+            let next = PlayerModel(url: url, startAt: resumeFrom, choices: choices) { failure = $0 }
             model = next
             next.player.play()
         } catch {

@@ -1,6 +1,6 @@
 {
-  "build": 126,
-  "version": "1.0.126",
-  "notes": "Player: a closed player is freed at once even while its stream info is still loading.",
+  "build": 127,
+  "version": "1.0.127",
+  "notes": "Player: lost connections show Try Again, rotations never dropped, Try Again keeps your settings.",
   "ipa": "com.spotify.client.ipa"
 }

@@ -9,6 +9,23 @@ struct QualityOption: Hashable {
 
 /// Playback state for the custom player: time, play/pause, speed, quality and audio/subtitle tracks.
 @MainActor @Observable final class PlayerModel {
+    /// What the viewer picked, carried over to the new player when Try Again reopens the stream.
+    /// Tracks are matched by name, since the new stream's track objects are different ones.
+    struct Choices {
+        var rate: Float = 1
+        var quality: QualityOption?
+        var audio: String?
+        /// nil means subtitles off.
+        var subtitle: String?
+        /// False when the tracks hadn't loaded yet, so there's no audio/subtitle choice to restore.
+        var hasTracks = false
+    }
+
+    var choices: Choices {
+        Choices(rate: rate, quality: selectedQuality, audio: selectedAudio?.displayName,
+                subtitle: selectedSubtitle?.displayName, hasTracks: audioGroup != nil || subtitleGroup != nil)
+    }
+
     let player: AVPlayer
     private(set) var qualities: [QualityOption] = []
     /// `nil` means Auto: the player adapts to bandwidth.
@@ -36,8 +53,14 @@ struct QualityOption: Hashable {
     @ObservationIgnored private var resumeAt: Double?
     /// Bumped per quality switch, so a late seek callback from an earlier switch is ignored.
     @ObservationIgnored private var switchID = 0
-    /// Where to start once the stream is ready (picking up after Try Again).
+    /// Where to start once the stream is ready (picking up after Try Again, or a seek made before then).
     @ObservationIgnored private var startAt: Double?
+    /// Audio and subtitle choices waiting for the new stream's tracks to load.
+    @ObservationIgnored private var pendingTracks: Choices?
+    @ObservationIgnored private var brokeObserver: NSObjectProtocol?
+    @ObservationIgnored private var stallTask: Task<Void, Never>?
+    /// How long the player may sit buffering before it's treated as a lost connection.
+    private static let stallLimit: Duration = .seconds(30)
 
     /// Seeks land on the nearest keyframe within this window instead of decoding to the exact
     /// frame, which is noticeably slower on streams. Half a second either way isn't visible.
@@ -46,13 +69,22 @@ struct QualityOption: Hashable {
     /// The playhead is at (or within a second of) the end.
     var atEnd: Bool { duration > 0 && current >= duration - 1 }
 
-    init(url: URL, startAt: Double = 0, failed: @escaping @MainActor (String) -> Void) {
+    init(url: URL, startAt: Double = 0, choices: Choices? = nil, failed: @escaping @MainActor (String) -> Void) {
         let item = AVPlayerItem(url: url)
         player = AVPlayer(playerItem: item)
         self.failed = failed
         if startAt > 0 {
             self.startAt = startAt
             current = startAt
+        }
+        if let choices {
+            rate = choices.rate
+            player.defaultRate = choices.rate
+            if let quality = choices.quality {
+                selectedQuality = quality
+                item.preferredMaximumResolution = Self.cap(for: quality)
+            }
+            if choices.hasTracks { pendingTracks = choices }
         }
         player.setMediaSelectionCriteria(
             AVPlayerMediaSelectionCriteria(preferredLanguages: ["en"], preferredMediaCharacteristics: nil),
@@ -67,13 +99,41 @@ struct QualityOption: Hashable {
                 Task { @MainActor in
                     self?.isPlaying = status != .paused
                     self?.isBuffering = status == .waitingToPlayAtSpecifiedRate
+                    self?.watchForStall()
                 }
             },
         ]
         observe(item)
     }
 
+    /// Buffering that never ends (the laptop went to sleep, Wi-Fi dropped) is reported as an error
+    /// with Try Again, instead of a spinner that goes on forever.
+    private func watchForStall() {
+        stallTask?.cancel()
+        guard isBuffering else { return }
+        stallTask = Task { [weak self] in
+            try? await Task.sleep(for: Self.stallLimit)
+            guard !Task.isCancelled, let self, self.isBuffering else { return }
+            self.streamBroke("The stream stopped loading. Check that your lappy is awake and on the same Wi-Fi.")
+        }
+    }
+
+    private func streamBroke(_ message: String) {
+        stallTask?.cancel()
+        player.pause()
+        failed(message)
+    }
+
     private func observe(_ item: AVPlayerItem) {
+        // A stream that breaks partway through doesn't change the item's status; it posts this.
+        if let brokeObserver { NotificationCenter.default.removeObserver(brokeObserver) }
+        brokeObserver = NotificationCenter.default.addObserver(
+            forName: AVPlayerItem.failedToPlayToEndTimeNotification, object: item, queue: .main
+        ) { [weak self] note in
+            let error = note.userInfo?[AVPlayerItemFailedToPlayToEndTimeErrorKey] as? Error
+            let message = error?.localizedDescription ?? "The stream stopped partway through."
+            MainActor.assumeIsolated { self?.streamBroke(message) }
+        }
         itemObservation = item.observe(\.status, options: [.initial, .new]) { [weak self] item, _ in
             let status = item.status
             let message = item.error?.localizedDescription ?? "This stream couldn't be played. Try again."
@@ -106,6 +166,12 @@ struct QualityOption: Hashable {
         let target = min(max(seconds, 0), duration > 0 ? duration : seconds)
         current = target
         resumeAt = nil
+        // Before the stream is ready a seek would be lost (and the Try Again position would then
+        // win), so it becomes the starting point instead.
+        guard player.currentItem?.status == .readyToPlay else {
+            startAt = target
+            return
+        }
         player.seek(to: CMTime(seconds: target, preferredTimescale: 600),
                     toleranceBefore: Self.seekTolerance, toleranceAfter: Self.seekTolerance)
     }
@@ -123,7 +189,7 @@ struct QualityOption: Hashable {
     func selectQuality(_ option: QualityOption?) {
         guard option != selectedQuality, let old = player.currentItem else { return }
         selectedQuality = option
-        let cap = option.map { CGSize(width: 100_000, height: Double($0.height) + 1) } ?? .zero
+        let cap = option.map(Self.cap) ?? .zero
         guard let option, option.height != playingHeight else {
             old.preferredMaximumResolution = cap
             return
@@ -150,6 +216,11 @@ struct QualityOption: Hashable {
         }
     }
 
+    /// Largest picture size allowed for `quality` (any width, up to that height).
+    private static func cap(for quality: QualityOption) -> CGSize {
+        CGSize(width: 100_000, height: Double(quality.height) + 1)
+    }
+
     func selectAudio(_ option: AVMediaSelectionOption) {
         guard let audioGroup else { return }
         player.currentItem?.select(option, in: audioGroup)
@@ -173,6 +244,10 @@ struct QualityOption: Hashable {
         itemObservation = nil
         tracksTask?.cancel()
         tracksTask = nil
+        stallTask?.cancel()
+        stallTask = nil
+        if let brokeObserver { NotificationCenter.default.removeObserver(brokeObserver) }
+        brokeObserver = nil
         player.replaceCurrentItem(with: nil)
     }
 
@@ -205,6 +280,15 @@ struct QualityOption: Hashable {
             guard !Task.isCancelled, let self, self.player.currentItem === item else { return }
             self.audioGroup = audio
             self.subtitleGroup = subtitles
+            if let wanted = self.pendingTracks {
+                self.pendingTracks = nil
+                if let audio, let match = audio.options.first(where: { $0.displayName == wanted.audio }) {
+                    item.select(match, in: audio)
+                }
+                if let subtitles {
+                    item.select(wanted.subtitle.flatMap { name in subtitles.options.first { $0.displayName == name } }, in: subtitles)
+                }
+            }
             self.refreshSelection()
             self.qualities = heights.map { QualityOption(height: $0) }.sorted { $0.height > $1.height }
         }
@@ -390,6 +474,7 @@ struct PlayerView: View {
             }
             HStack(spacing: 12) {
                 Text(clock(model.isScrubbing ? scrubValue : model.current))
+                // Not draggable until the video's length is known (it has no range before then).
                 Slider(value: scrubBinding, in: 0...max(model.duration, 1)) { editing in
                     if editing {
                         scrubValue = model.current
@@ -402,7 +487,8 @@ struct PlayerView: View {
                     }
                 }
                 .tint(.white)
-                Text("-" + clock(model.duration - (model.isScrubbing ? scrubValue : model.current)))
+                .disabled(model.duration <= 0)
+                Text(model.duration > 0 ? "-" + clock(model.duration - (model.isScrubbing ? scrubValue : model.current)) : "--:--")
             }
             .font(.footnote.weight(.medium).monospacedDigit())
             .foregroundStyle(.white.opacity(0.85))
