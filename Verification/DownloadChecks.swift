@@ -47,6 +47,13 @@ import Darwin
         try expect(plan.playlists.values.contains { $0.contains("188@252") && $0.contains("64@0") }, "retain media and initialization byte ranges")
         let roundtrip = try JSONDecoder().decode(DownloadPlan.self, from: JSONEncoder().encode(plan))
         try expect(roundtrip.resources.count == plan.resources.count, "plan survives restart")
+        for language in ["spa": "es", "fra": "fr"] {
+            var translated = source
+            translated.master = master.replacingOccurrences(of: "LANGUAGE=\"jpn\"", with: "LANGUAGE=\"\(language.key)\"")
+            let original = try await planner.build(source: translated, audioLanguage: language.value)
+            let originalRoot = original.playlists[original.entry] ?? ""
+            try expect(originalRoot.contains("LANGUAGE=\"\(language.key)\"") && originalRoot.components(separatedBy: "TYPE=AUDIO").count == 2 && originalRoot.contains("TYPE=SUBTITLES"), "one original-language audio rendition plus English subtitles")
+        }
 
         var direct = source; direct.hls = false; direct.master = nil
         direct.qualities = [360, 720, 1080].map { .init(height: $0, url: URL(string: "https://media.example/\($0).mp4")!, headers: ["Cookie": "signed=yes"]) }

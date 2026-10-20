@@ -22,7 +22,7 @@ struct LocalPlayback: Sendable {
     }
 
     /// Shared resolution for playback and downloads. Downloads never start a player or relay.
-    @MainActor static func resolveSource(_ request: PlaybackRequest) async throws -> (StreamMedia, StreamSource) {
+    @MainActor static func resolveSource(_ request: PlaybackRequest, provider: String? = nil) async throws -> (StreamMedia, StreamSource) {
         let item = request.item
         var media = StreamMedia(type: item.mediaType.rawValue, id: item.tmdbID, title: item.title, aliases: [item.title],
                                 year: Int(item.year ?? "") ?? 0, language: "", countries: [], anime: false,
@@ -55,6 +55,13 @@ struct LocalPlayback: Sendable {
         let target = media
         let source = try await withThrowingTaskGroup(of: StreamSource.self) { group in
             group.addTask {
+                if let provider {
+                    switch provider {
+                    case "MovieBox": return try await MovieBoxStreamProvider().resolve(target)
+                    case "KissKH": return try await KissStreamProvider.resolve(target)
+                    default: return try await VixStreamProvider.resolve(target)
+                    }
+                }
                 return try await StreamSelection.resolve(target) { provider in
                     switch provider {
                     case "MovieBox": return try await MovieBoxStreamProvider().resolve(target)

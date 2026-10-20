@@ -8,7 +8,7 @@ enum DownloadQuality: Int, Codable, CaseIterable, Sendable {
 
 struct DownloadOptions: Codable, Sendable {
     var quality: DownloadQuality = .p720
-    /// nil prefers the original language for Korean/Japanese titles and English otherwise.
+    /// nil prefers original audio for movies and Korean/Japanese shows, English otherwise.
     var audioLanguage: String? = nil
     var includeEnglishSubtitles = true
     var allowsCellular = false
@@ -58,7 +58,7 @@ struct DownloadRecord: Identifiable, Codable, Sendable {
 }
 
 /// UI contract: observe `records`, call enqueue/pause/resume/retry/cancel/remove.
-/// One title at a time and four background file tasks keep memory and connections bounded.
+/// One title at a time and a bounded batch of background tasks avoid unbounded daemon queues.
 /// Preparation needs the app running; already scheduled transfers are owned by iOS.
 @MainActor @Observable final class DownloadManager {
     static let shared = DownloadManager()
@@ -75,12 +75,15 @@ struct DownloadRecord: Identifiable, Codable, Sendable {
     @ObservationIgnored private var skipped: [UUID: Set<String>] = [:]
     @ObservationIgnored private var active: [String: URLSessionDownloadTask] = [:]
     @ObservationIgnored private var metrics: [String: (Int64, Int64)] = [:]
+    @ObservationIgnored private var recoveries: [UUID: DownloadRecovery] = [:]
     @ObservationIgnored private var preparing: Task<Void, Never>?
     @ObservationIgnored private var preparingID: UUID?
     @ObservationIgnored private var preparingAttempt: UUID?
     @ObservationIgnored private var restoration: Task<Void, Never>?
     @ObservationIgnored private var lastProgress: [UUID: Date] = [:]
-    @ObservationIgnored private var backgroundCompletion: (() -> Void)?
+    @ObservationIgnored private let backgroundEvents = DownloadBackgroundEvents()
+    @ObservationIgnored private var refreshWake: Task<Void, Never>?
+    private static let batchSize = 32
     @ObservationIgnored private var loadedRecords = true
     @ObservationIgnored private var lastCheckpoint = Date.distantPast
 
@@ -122,7 +125,14 @@ struct DownloadRecord: Identifiable, Codable, Sendable {
     func record(for request: PlaybackRequest) -> DownloadRecord? { records.first { $0.matches(request) && $0.state != .cancelled } }
 
     /// Called when the app becomes active; provider/WebView preparation waits for foreground.
-    func processQueue() { pump() }
+    func processQueue() {
+        if UIApplication.shared.applicationState != .background {
+            for record in records where record.state == .queued && recoveries[record.id]?.waitingForForeground == true {
+                recoveries[record.id]?.activate(); saveRecovery(record.id)
+            }
+        }
+        pump()
+    }
 
     func pause(_ id: UUID) {
         guard let i = index(id), [.queued, .preparing, .downloading].contains(records[i].state) else { return }
@@ -134,20 +144,27 @@ struct DownloadRecord: Identifiable, Codable, Sendable {
 
     func resume(_ id: UUID) {
         guard let i = index(id), records[i].state == .paused else { return }
+        if UIApplication.shared.applicationState != .background { recoveries[id]?.activate(); saveRecovery(id) }
         records[i].state = .queued; records[i].error = nil
         checkpoint(); pump()
     }
 
-    /// Resolve new signed URLs. Old partial files are discarded rather than mixed with a new encode.
+    /// Explicit retry refreshes signed URLs and retains compatible, completed resources.
     func retry(_ id: UUID) {
         guard let i = index(id), [.failed, .cancelled].contains(records[i].state) else { return }
         stopTasks(id)
+        if records[i].state == .failed, plans[id] != nil {
+            recoveries[id] = DownloadRecovery(needsRefresh: true, waitingForForeground: UIApplication.shared.applicationState == .background)
+            records[i].state = .queued; records[i].error = nil
+            saveRecovery(id); checkpoint(); pump(); return
+        }
         let old = directory(records[i])
         records[i].attempt = UUID(); records[i].state = .queued; records[i].error = nil
         records[i].progress = 0; records[i].bytesReceived = 0; records[i].bytesExpected = nil
         records[i].filesCompleted = 0; records[i].filesExpected = 0; records[i].warnings = []
         records[i].entry = nil; records[i].subtitles = []; records[i].completedAt = nil
         plans[id] = nil; finished[id] = nil; skipped[id] = nil
+        recoveries[id] = nil
         checkpoint(); discard(old); pump()
     }
 
@@ -155,12 +172,14 @@ struct DownloadRecord: Identifiable, Codable, Sendable {
         guard let i = index(id), records[i].state != .completed else { return }
         records[i].state = .cancelled; records[i].error = nil
         stopTasks(id); plans[id] = nil; finished[id] = nil; skipped[id] = nil
+        recoveries[id] = nil
         lastProgress[id] = nil; checkpoint(); discard(directory(records[i])); pump()
     }
 
     func remove(_ id: UUID) {
         guard let i = index(id) else { return }
         stopTasks(id); plans[id] = nil; finished[id] = nil; skipped[id] = nil
+        recoveries[id] = nil
         let dir = root.appendingPathComponent(records[i].id.uuidString, isDirectory: true)
         records.remove(at: i); lastProgress[id] = nil; checkpoint(); discard(dir); pump()
     }
@@ -199,14 +218,14 @@ struct DownloadRecord: Identifiable, Codable, Sendable {
 
     func handleBackgroundEvents(identifier: String, completion: @escaping () -> Void) {
         guard identifier == Self.sessionIdentifier else { completion(); return }
-        backgroundCompletion = completion
+        backgroundEvents.attach(completion)
         // Accessing shared recreates the original background session before handling its events.
     }
 
     private func restore() async {
         let tasks = await session.allTasks
         guard storageError == nil else { for task in tasks { task.cancel() }; isRestoring = false; return }
-        for record in records where [.queued, .preparing, .downloading, .paused].contains(record.state) {
+        for record in records where [.queued, .preparing, .downloading, .paused, .failed].contains(record.state) {
             let dir = directory(record)
             if let state = try? await Task.detached(priority: .utility, operation: {
                 let plan = try JSONDecoder().decode(DownloadPlan.self, from: Data(contentsOf: dir.appendingPathComponent("plan.json")))
@@ -217,63 +236,118 @@ struct DownloadRecord: Identifiable, Codable, Sendable {
                     if size > 0 { done[r.name] = size }
                     if r.optional && FileManager.default.fileExists(atPath: file.appendingPathExtension("skip").path) { omitted.insert(r.name) }
                 }
-                return (plan, done, omitted)
+                let recovery = (try? JSONDecoder().decode(DownloadRecovery.self, from: Data(contentsOf: dir.appendingPathComponent("recovery.json")))) ?? DownloadRecovery()
+                return (plan, done, omitted, recovery)
             }).value {
                 guard let i = index(record.id), records[i].attempt == record.attempt,
-                      [.queued, .preparing, .downloading, .paused].contains(records[i].state) else { continue }
+                      [.queued, .preparing, .downloading, .paused, .failed].contains(records[i].state) else { continue }
                 plans[record.id] = state.0; finished[record.id] = state.1; skipped[record.id] = state.2
+                recoveries[record.id] = state.3
             }
             if let i = index(record.id), [.queued, .preparing, .downloading].contains(records[i].state) { records[i].state = .queued }
         }
+        let continuing = records.reversed().first { $0.state == .queued && plans[$0.id] != nil && recoveries[$0.id]?.needsRefresh != true && recoveries[$0.id]?.waitingForForeground != true }?.id
         for task in tasks {
             guard let task = task as? URLSessionDownloadTask, let token = task.taskDescription,
                   let (id, _, name) = identify(token), let i = index(id), plans[id] != nil,
                   finished[id]?[name] == nil, skipped[id]?.contains(name) != true,
                   [.queued, .paused].contains(records[i].state) else { task.cancel(); continue }
+            guard recoveries[id]?.needsRefresh != true, recoveries[id]?.waitingForForeground != true else { task.cancel(); continue }
             active[token] = task
-            // Choose one job after all old tasks have been reconciled.
-            if task.state == .running { task.suspend() }
+            // Don't suspend/restart the running batch simply because iOS relaunched the app.
+            if (records[i].state == .paused || id != continuing), task.state == .running { task.suspend() }
         }
-        isRestoring = false; checkpoint(); pump()
+        isRestoring = false; checkpoint(); processQueue()
     }
 
     private func pump() {
         guard !isRestoring, storageError == nil, preparingID == nil else { return }
         if let record = records.first(where: { $0.state == .downloading }) { schedule(record.id); return }
-        guard let queued = records.reversed().first(where: { $0.state == .queued }), let i = index(queued.id) else { return }
-        let next: DownloadRecord
-        if plans[queued.id] == nil { records[i].attempt = UUID() }
-        next = records[i]
-        if plans[next.id] != nil { records[i].state = .downloading; schedule(next.id); return }
-        guard UIApplication.shared.applicationState != .background else { return }
-        records[i].state = .preparing; preparingID = next.id; preparingAttempt = next.attempt
+        let background = UIApplication.shared.applicationState == .background
+        guard let next = records.reversed().first(where: {
+            $0.state == .queued && recoveries[$0.id]?.waitingForForeground != true && (!background || plans[$0.id] != nil && recoveries[$0.id]?.needsRefresh != true)
+        }), let i = index(next.id) else { return }
+        let recovering = recoveries[next.id]?.needsRefresh == true
+        if plans[next.id] != nil && !recovering { records[i].state = .downloading; schedule(next.id); return }
+        guard !background else { return }
+        if let date = recoveries[next.id]?.refreshNotBefore, date > .now {
+            refreshWake?.cancel()
+            refreshWake = Task { [weak self] in
+                do { try await Task.sleep(for: .seconds(max(0, date.timeIntervalSinceNow))) } catch { return }
+                self?.pump()
+            }
+            return
+        }
+        let attempt = UUID(), previous = plans[next.id], saved = finished[next.id] ?? [:], omitted = skipped[next.id] ?? []
+        let oldRecovery = recoveries[next.id]
+        records[i].state = .preparing; preparingID = next.id; preparingAttempt = attempt
+        checkpoint()
         preparing = Task { [weak self] in
             guard let self else { return }
+            var replacement = next; replacement.attempt = attempt
+            let dir = self.directory(replacement), oldDirectory = self.directory(next)
             do {
-                let (media, source) = try await LocalPlayback.resolveSource(next.request)
+                let (media, source) = try await LocalPlayback.resolveSource(next.request, provider: recovering ? next.provider : nil)
                 try Task.checkCancellation()
-                let language = next.options.audioLanguage ?? (["ko", "ja"].contains(media.language) ? media.language : "en")
+                let language = recovering ? next.audioLanguage : DownloadRecovery.audioLanguage(type: media.type, original: media.language, override: next.options.audioLanguage)
                 let plan = try await DownloadPlanner().build(source: source, height: next.options.quality.rawValue, audioLanguage: language, subtitles: next.options.includeEnglishSubtitles)
                 try Task.checkCancellation()
-                let dir = self.directory(next)
+                var reusable = recovering && source.provider == next.provider && previous.map { plan.canReuseFiles(from: $0) } == true
+                if reusable { reusable = try await Self.keysUnchanged(plan: plan, saved: saved, directory: oldDirectory) }
+                let retained = reusable ? saved : [:], retainedSkipped = reusable ? omitted : []
+                var recovery = self.recoveries[next.id] ?? DownloadRecovery()
+                recovery.needsRefresh = false; recovery.waitingForForeground = false; recovery.refreshFailures = 0
+                recovery.refreshNotBefore = nil; recovery.retries = [:]
+                let savedRecovery = recovery
                 try await Task.detached(priority: .utility) {
                     try Self.prepareDirectory(dir)
+                    for name in retained.keys {
+                        let old = try DownloadFiles.file(name, in: oldDirectory), new = try DownloadFiles.file(name, in: dir)
+                        do { try FileManager.default.linkItem(at: old, to: new) } catch { try FileManager.default.copyItem(at: old, to: new) }
+                    }
+                    for name in retainedSkipped { try Data().write(to: DownloadFiles.file(name, in: dir).appendingPathExtension("skip")) }
                     for (name, text) in plan.playlists { try Data(text.utf8).write(to: DownloadFiles.file(name, in: dir), options: .atomic) }
                     try JSONEncoder().encode(plan).write(to: dir.appendingPathComponent("plan.json"), options: .atomic)
+                    try JSONEncoder().encode(savedRecovery).write(to: dir.appendingPathComponent("recovery.json"), options: .atomic)
                 }.value
                 try Task.checkCancellation()
-                guard let i = self.index(next.id), self.records[i].attempt == next.attempt, self.records[i].state == .preparing else { return }
-                self.plans[next.id] = plan; self.finished[next.id] = [:]; self.skipped[next.id] = []
+                guard let i = self.index(next.id), self.records[i].attempt == next.attempt, self.preparingAttempt == attempt, self.records[i].state == .preparing else { self.discard(dir); return }
+                self.plans[next.id] = plan; self.finished[next.id] = retained; self.skipped[next.id] = retainedSkipped; self.recoveries[next.id] = recovery
+                self.records[i].attempt = attempt
                 self.records[i].state = .downloading; self.records[i].provider = source.provider
                 self.records[i].height = plan.height; self.records[i].audioLanguage = language; self.records[i].duration = source.duration
                 self.records[i].entry = plan.entry; self.records[i].hls = plan.hls; self.records[i].filesExpected = plan.resources.count
+                self.records[i].bytesExpected = nil
                 self.records[i].subtitles = plan.subtitles.map { .init(filename: $0.name, language: $0.language, label: $0.label) }
-                try self.persist()
+                self.records[i].error = nil
+                self.records[i].warnings.removeAll { $0.hasPrefix("Waiting for") }
+                if recovering && !reusable && !saved.isEmpty { self.warn(next.id, "The source changed its encoding or encryption. Downloading the new version from the beginning.") }
+                self.updateProgress(next.id, force: true)
+                do { try self.persist() } catch {
+                    self.records[i] = next; self.records[i].state = .preparing
+                    self.plans[next.id] = previous; self.finished[next.id] = saved; self.skipped[next.id] = omitted; self.recoveries[next.id] = oldRecovery
+                    throw error
+                }
+                self.discard(oldDirectory)
             } catch {
-                if Task.isCancelled { self.discard(self.directory(next)) }
-                if !Task.isCancelled, self.records.first(where: { $0.id == next.id })?.state == .preparing { self.fail(next.id, message: Self.message(error)) }
+                self.discard(dir)
+                if !Task.isCancelled, let i = self.index(next.id), self.preparingAttempt == attempt, self.records[i].state == .preparing {
+                    let background = UIApplication.shared.applicationState == .background
+                    if recovering || background {
+                        self.recoveries[next.id, default: DownloadRecovery()].needsRefresh = recovering
+                        self.recoveries[next.id, default: DownloadRecovery()].refreshFailures += 1
+                        let count = self.recoveries[next.id]?.refreshFailures ?? 0
+                        if background || count <= 3 {
+                            self.records[i].state = .queued; self.records[i].error = nil
+                            self.recoveries[next.id]?.waitingForForeground = background
+                            self.recoveries[next.id]?.refreshNotBefore = Date.now.addingTimeInterval(min(30, pow(2, Double(count))))
+                            if background { self.warn(next.id, "Waiting for Velvet to reopen to refresh the download source.") }
+                            self.saveRecovery(next.id); self.checkpoint()
+                        } else { self.fail(next.id, message: Self.message(error)) }
+                    } else { self.fail(next.id, message: Self.message(error)) }
+                }
             }
-            if self.preparingID == next.id, self.preparingAttempt == next.attempt { self.preparingID = nil; self.preparingAttempt = nil; self.preparing = nil }
+            if self.preparingID == next.id, self.preparingAttempt == attempt { self.preparingID = nil; self.preparingAttempt = nil; self.preparing = nil }
             self.pump()
         }
     }
@@ -284,15 +358,17 @@ struct DownloadRecord: Identifiable, Codable, Sendable {
         for (token, task) in active where token.hasPrefix(id.uuidString + "/") && task.state == .suspended { task.resume() }
         let done = finished[id] ?? [:], omitted = skipped[id] ?? []
         if plan.resources.allSatisfy({ done[$0.name] != nil || omitted.contains($0.name) }) { complete(id); return }
-        var slots = 4 - active.keys.filter { $0.hasPrefix(id.uuidString + "/") }.count
+        let busy = Set(active.keys.compactMap { identify($0) }.filter { $0.0 == id }.map { $0.2 })
+        var slots = Self.batchSize - busy.count
         for resource in plan.resources where done[resource.name] == nil && !omitted.contains(resource.name) {
             let token = token(record, resource.name)
-            guard active[token] == nil else { continue }; guard slots > 0 else { break }
+            guard !busy.contains(resource.name) else { continue }; guard slots > 0 else { break }
             var request = URLRequest(url: resource.url)
             request.allHTTPHeaderFields = resource.headers; request.allowsCellularAccess = record.options.allowsCellular
             request.setValue(StreamTools.userAgent, forHTTPHeaderField: "User-Agent")
             request.setValue("identity", forHTTPHeaderField: "Accept-Encoding")
             let task = session.downloadTask(with: request); task.taskDescription = token
+            task.earliestBeginDate = recoveries[id]?.retries[resource.name]?.notBefore
             active[token] = task; task.resume(); slots -= 1
         }
         updateProgress(id, force: true)
@@ -306,28 +382,35 @@ struct DownloadRecord: Identifiable, Codable, Sendable {
         let omitted = skipped[id] ?? []; records[i].subtitles.removeAll { omitted.contains($0.filename) }
         checkpoint()
         // Purge signed URLs/cookies as soon as the permanent metadata is committed.
-        if storageError == nil { try? FileManager.default.removeItem(at: directory(records[i]).appendingPathComponent("plan.json")) }
+        if storageError == nil {
+            try? FileManager.default.removeItem(at: directory(records[i]).appendingPathComponent("plan.json"))
+            try? FileManager.default.removeItem(at: directory(records[i]).appendingPathComponent("recovery.json"))
+        }
         plans[id] = nil; finished[id] = nil; skipped[id] = nil
+        recoveries[id] = nil
         lastProgress[id] = nil
         pump()
     }
 
-    fileprivate func downloaded(token: String, file: URL, status: Int) async {
+    fileprivate func downloaded(token: String, file: URL, status: Int, retryAfter: TimeInterval? = nil) async {
         await restoration?.value
-        guard let (id, _, name) = identify(token), let i = index(id), let resource = plans[id]?.resources.first(where: { $0.name == name }),
+        guard active[token] != nil, let (id, _, name) = identify(token), let i = index(id), let resource = plans[id]?.resources.first(where: { $0.name == name }),
               [.queued, .paused, .downloading].contains(records[i].state) else { discard(file); return }
+        guard status == 200 else {
+            discard(file); handleFailure(token: token, failure: DownloadFailure(status: status, retryAfter: retryAfter)); return
+        }
         let attempt = records[i].attempt, target = directory(records[i])
         do {
-            guard status == 200 else { throw StreamFailure("The source rejected the download (HTTP \(status)). Retry to request a fresh link.") }
             let bytes = try await Task.detached(priority: .utility) {
                 try DownloadFiles.validate(file, kind: resource.kind)
                 return DownloadFiles.size(file)
             }.value
-            guard let i = index(id), records[i].attempt == attempt, ![.cancelled, .failed].contains(records[i].state) else { discard(file); return }
+            guard active[token] != nil, let i = index(id), records[i].attempt == attempt, ![.cancelled, .failed].contains(records[i].state) else { discard(file); return }
             let destination = try DownloadFiles.file(name, in: target)
             if FileManager.default.fileExists(atPath: destination.path) { try FileManager.default.removeItem(at: destination) }
             try FileManager.default.moveItem(at: file, to: destination)
             finished[id, default: [:]][name] = bytes
+            recoveries[id]?.succeeded(name)
         } catch {
             discard(file)
             guard let i = index(id), records[i].attempt == attempt, ![.cancelled, .failed].contains(records[i].state) else { return }
@@ -341,18 +424,40 @@ struct DownloadRecord: Identifiable, Codable, Sendable {
         updateProgress(id, force: true); checkpoint(force: false); pump()
     }
 
-    fileprivate func transferFailed(token: String, message: String) async {
+    fileprivate func transferFailed(token: String, failure: DownloadFailure) async {
         await restoration?.value
-        guard let (id, _, name) = identify(token), let i = index(id) else { return }
+        handleFailure(token: token, failure: failure)
+    }
+
+    private func handleFailure(token: String, failure: DownloadFailure) {
+        guard active[token] != nil, let (id, _, name) = identify(token), let i = index(id) else { return }
         active[token] = nil; metrics[token] = nil
         guard ![.paused, .cancelled, .failed, .completed].contains(records[i].state) else { return }
-        if plans[id]?.resources.first(where: { $0.name == name })?.optional == true {
+        let optional = plans[id]?.resources.first(where: { $0.name == name })?.optional == true
+        let background = UIApplication.shared.applicationState == .background
+        let action = recoveries[id, default: DownloadRecovery()].receive(failure, resource: name, background: background)
+        saveRecovery(id)
+        if optional && (action == .fail || failure.expired) {
             skipped[id, default: []].insert(name)
             if let marker = try? DownloadFiles.file(name, in: directory(records[i])).appendingPathExtension("skip") { try? Data().write(to: marker) }
-            records[i].warnings.append("English subtitles could not be saved.")
+            // An optional caption failure doesn't require refreshing the movie's valid URL.
+            recoveries[id]?.needsRefresh = false; recoveries[id]?.waitingForForeground = false
+            warn(id, "English subtitles could not be saved.")
+            saveRecovery(id)
             checkpoint(force: false); pump(); return
         }
-        fail(id, message: message); pump()
+        switch action {
+        case .retry:
+            checkpoint(force: false)
+        case .refresh, .waitForForeground:
+            stopTasks(id)
+            records[i].state = .queued; records[i].error = nil
+            if background || action == .waitForForeground { warn(id, "Waiting for Velvet to reopen or reconnect to continue the download.") }
+            checkpoint()
+        case .fail:
+            fail(id, message: failure.message + " Automatic recovery could not finish. Retry to continue saved progress.")
+        }
+        pump()
     }
 
     fileprivate func progressed(token: String, received: Int64, expected: Int64) {
@@ -363,7 +468,7 @@ struct DownloadRecord: Identifiable, Codable, Sendable {
     fileprivate func finishedBackgroundEvents() async {
         await restoration?.value
         checkpoint()
-        let completion = backgroundCompletion; backgroundCompletion = nil; completion?()
+        backgroundEvents.didFinish()
     }
 
     private func updateProgress(_ id: UUID, force: Bool = false) {
@@ -374,7 +479,8 @@ struct DownloadRecord: Identifiable, Codable, Sendable {
         let running = metrics.filter { $0.key.hasPrefix(id.uuidString + "/") }.map(\.value)
         records[i].bytesReceived = done.values.reduce(0, +) + running.reduce(0) { $0 + $1.0 }
         records[i].filesCompleted = done.count + omitted.count
-        let videoMetrics = plans[id]?.resources.first(where: { $0.kind == .video }).flatMap { metrics[token(records[i], $0.name)] }
+        let videoName = plans[id]?.resources.first(where: { $0.kind == .video })?.name
+        let videoMetrics = active.keys.first(where: { identify($0)?.0 == id && identify($0)?.2 == videoName }).flatMap { metrics[$0] }
         if plans[id]?.hls == false, let first = videoMetrics, first.1 > 0 {
             records[i].bytesExpected = first.1
             records[i].progress = min(0.999, Double(first.0) / Double(first.1))
@@ -394,13 +500,32 @@ struct DownloadRecord: Identifiable, Codable, Sendable {
         if preparingID == id { preparing?.cancel(); preparing = nil; preparingID = nil; preparingAttempt = nil }
         for key in Array(active.keys) where key.hasPrefix(id.uuidString + "/") { active.removeValue(forKey: key)?.cancel(); metrics[key] = nil }
     }
-    private func token(_ record: DownloadRecord, _ name: String) -> String { "\(record.id.uuidString)/\(record.attempt.uuidString)/\(name)" }
+    private func token(_ record: DownloadRecord, _ name: String) -> String { "\(record.id.uuidString)/\(record.attempt.uuidString)/\(name)/\(UUID().uuidString)" }
     private func identify(_ token: String) -> (UUID, UUID, String)? {
-        let parts = token.split(separator: "/"); guard parts.count == 3, let id = UUID(uuidString: String(parts[0])), let attempt = UUID(uuidString: String(parts[1])),
+        let parts = token.split(separator: "/"); guard [3, 4].contains(parts.count), let id = UUID(uuidString: String(parts[0])), let attempt = UUID(uuidString: String(parts[1])),
               let i = index(id), records[i].attempt == attempt else { return nil }
         return (id, attempt, String(parts[2]))
     }
     private func index(_ id: UUID) -> Int? { records.firstIndex { $0.id == id } }
+    private func warn(_ id: UUID, _ message: String) {
+        if let i = index(id), !records[i].warnings.contains(message) { records[i].warnings.append(message) }
+    }
+    private func saveRecovery(_ id: UUID) {
+        guard let i = index(id), let recovery = recoveries[id] else { return }
+        do {
+            let dir = directory(records[i]); try Self.prepareDirectory(dir)
+            try JSONEncoder().encode(recovery).write(to: dir.appendingPathComponent("recovery.json"), options: .atomic)
+        } catch { storageError = "Download recovery state could not be saved. Check available storage." }
+    }
+    nonisolated private static func keysUnchanged(plan: DownloadPlan, saved: [String: Int64], directory: URL) async throws -> Bool {
+        for key in plan.resources where key.kind == .key {
+            guard saved[key.name] == 16 else { return false }
+            var request = URLRequest(url: key.url); request.allHTTPHeaderFields = key.headers
+            let (bytes, _) = try await StreamHTTP.load(request, limit: 32)
+            guard bytes.count == 16, bytes == (try Data(contentsOf: DownloadFiles.file(key.name, in: directory))) else { return false }
+        }
+        return true
+    }
     private func directory(_ record: DownloadRecord) -> URL { root.appendingPathComponent(record.id.uuidString, isDirectory: true).appendingPathComponent(record.attempt.uuidString, isDirectory: true) }
     private func persist() throws {
         guard loadedRecords else { throw StreamFailure(storageError ?? "Download metadata could not be read.") }
@@ -446,9 +571,11 @@ private final class DownloadDelegate: NSObject, URLSessionDownloadDelegate, @unc
         let stage = incoming.appendingPathComponent(UUID().uuidString)
         do {
             try FileManager.default.moveItem(at: location, to: stage)
-            let status = (downloadTask.response as? HTTPURLResponse)?.statusCode ?? 0
-            deliver { await $0.downloaded(token: token, file: stage, status: status) }
-        } catch { deliver { await $0.transferFailed(token: token, message: "The downloaded file could not be saved. Check available storage.") } }
+            let response = downloadTask.response as? HTTPURLResponse
+            let status = response?.statusCode ?? 0
+            let retryAfter = DownloadRecovery.retryAfter(response?.value(forHTTPHeaderField: "Retry-After"))
+            deliver { await $0.downloaded(token: token, file: stage, status: status, retryAfter: retryAfter) }
+        } catch { deliver { await $0.transferFailed(token: token, failure: DownloadFailure(detail: "The downloaded file could not be saved. Check available storage.")) } }
     }
     func urlSession(_ session: URLSession, downloadTask: URLSessionDownloadTask, didWriteData bytesWritten: Int64, totalBytesWritten: Int64, totalBytesExpectedToWrite: Int64) {
         guard let token = downloadTask.taskDescription else { return }
@@ -459,8 +586,8 @@ private final class DownloadDelegate: NSObject, URLSessionDownloadDelegate, @unc
     func urlSession(_ session: URLSession, task: URLSessionTask, didCompleteWithError error: (any Error)?) {
         lastProgress[task.taskIdentifier] = nil
         guard let error, let token = task.taskDescription else { return }
-        let message = (error as? URLError)?.code == .notConnectedToInternet ? "No internet connection. Retry when connected." : "The transfer stopped. Retry to request a fresh download link."
-        deliver { await $0.transferFailed(token: token, message: message) }
+        let failure = DownloadFailure(error: error)
+        deliver { await $0.transferFailed(token: token, failure: failure) }
     }
     func urlSessionDidFinishEvents(forBackgroundURLSession session: URLSession) {
         deliver { await $0.finishedBackgroundEvents() }

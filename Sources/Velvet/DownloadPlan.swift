@@ -22,6 +22,26 @@ struct DownloadPlan: Codable, Sendable {
     var playlists: [String: String] = [:]
     var resources: [Resource] = []
     var subtitles: [Subtitle] = []
+
+    /// Signed query parameters may change; encoding, paths, timeline, IVs and rendition
+    /// layout must not. A different source/encode must never be spliced into saved media.
+    func canReuseFiles(from previous: DownloadPlan) -> Bool {
+        guard hls == previous.hls, height == previous.height, entry == previous.entry,
+              playlists == previous.playlists, resources.count == previous.resources.count else { return false }
+        return zip(resources, previous.resources).allSatisfy { fresh, old in
+            fresh.name == old.name && fresh.kind == old.kind && Self.identity(fresh.url) == Self.identity(old.url)
+        }
+    }
+    private static func identity(_ url: URL) -> String {
+        var parts = URLComponents(url: url, resolvingAgainstBaseURL: false)!
+        let signing: Set<String> = ["token", "expires", "expire", "signature", "sig", "sign", "policy", "key-pair-id", "auth", "hdnts", "hdnea", "wssecret", "wstime"]
+        parts.queryItems = parts.queryItems?.filter { !signing.contains($0.name.lowercased()) && !$0.name.lowercased().hasPrefix("x-amz-") }.sorted {
+            ($0.name + "=" + ($0.value ?? "")) < ($1.name + "=" + ($1.value ?? ""))
+        }
+        if parts.queryItems?.isEmpty == true { parts.queryItems = nil }
+        parts.fragment = nil
+        return parts.string ?? url.absoluteString
+    }
 }
 
 /// Builds a closed, finite VOD graph. No player, local proxy, or video warmup is involved.
@@ -162,7 +182,7 @@ actor DownloadPlanner {
             ?? StreamTools.capture("(?:[:,])" + name + #"=(?:"([^"]*)"|([^,]*))"#, in: line, group: 2)
     }
     private func language(_ value: String?, matches wanted: String) -> Bool {
-        let aliases = ["eng": "en", "jpn": "ja", "kor": "ko", "ita": "it"]
+        let aliases = ["eng": "en", "jpn": "ja", "kor": "ko", "ita": "it", "spa": "es", "fra": "fr", "fre": "fr", "deu": "de", "ger": "de", "por": "pt", "ara": "ar", "hin": "hi", "zho": "zh", "chi": "zh"]
         let code = (value ?? "").lowercased().split(separator: "-").first.map(String.init) ?? ""
         let desired = wanted.lowercased().split(separator: "-").first.map(String.init) ?? wanted
         return (aliases[code] ?? code) == (aliases[desired] ?? desired)

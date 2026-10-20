@@ -1,6 +1,6 @@
 {
-  "build": 177,
-  "version": "1.0.177",
-  "notes": "Soft tap when opening a title",
+  "build": 178,
+  "version": "1.0.178",
+  "notes": "Fixed background download recovery: retry transient errors, refresh expired links, preserve compatible saved segments across relaunch, and prefer original film audio.",
   "ipa": "com.spotify.client.ipa"
 }

@@ -1,7 +1,6 @@
 # Download integration
 
-The download engine is independent of DownloadsView. No download buttons, menus, lists,
-or other visual UI are supplied. Everything below is main actor isolated.
+The download engine is independent of DownloadsView. Everything below is main actor isolated.
 
 ```swift
 @State private var downloads = DownloadManager.shared
@@ -18,7 +17,7 @@ let id = try downloads.enqueue(request, options: DownloadOptions(
 downloads.pause(id)
 downloads.resume(id)
 downloads.cancel(id)  // Cancels transfers and deletes partial files; retains cancelled metadata.
-downloads.retry(id)   // Failed/cancelled only; fresh source URLs, no mixing old/new encodes.
+downloads.retry(id)   // Failed/cancelled only; fresh source URLs, compatible partial files retained.
 downloads.remove(id)  // Deletes metadata and all files, including completed downloads.
 ```
 
@@ -51,21 +50,35 @@ HLS subtitle renditions are included in the saved playlists.
 * VixSrc/KissKH: a finite VOD playlist graph, one quality, preferred audio, full English subtitle
   rendition when available, initialization files, segments, and AES-128 identity keys. Native
   caption files and byte ranges are retained. SAMPLE-AES/FairPlay and live streams are rejected.
-* Original Korean/Japanese audio is preferred unless the caller supplies another language;
-  otherwise English is preferred. If unavailable, use the provider default/first rendition.
+* Original audio is preferred for films and Korean/Japanese shows unless the caller supplies
+  another language. Other shows still prefer English. If unavailable, use the provider default/
+  first rendition. Only one audio rendition and English subtitles are selected.
 * Requested quality is a ceiling where possible; the lowest available rendition is the fallback
   when every rendition exceeds it. `height` is the actual selected quality, not the request.
 * Downloads use an iOS background URLSession directly against the provider, never the playback
   relay. No player or media warmup is started. KissKH may still need its existing blocked-media
   token WebView while preparing a source.
-* One title at a time, at most four file transfers per active title, Wi-Fi only by default.
+* One title at a time, at most 32 queued background file tasks per active title and a four
+  connection limit per host, Wi-Fi only by default. Never enqueue the whole HLS catalog.
   Transfer bodies go to disk. Offline serving uses one 64 KB chunk per socket write.
 * Preparation/resolution requires the app to be running. iOS owns scheduled file transfers and
   can wake the app to commit files/schedule more segments. The app delegate reconnects the
   background session. iOS scheduling and force quitting can delay work until the next launch.
-* Pause suspends scheduled tasks and preserves completed files. Resume reuses that attempt;
-  expired URLs may require Retry, which resolves a fresh source and discards the old partial
-  package. Interrupted preparation starts a new attempt. Retries are explicit, not infinite.
+* Pause suspends scheduled tasks and preserves completed files. HTTP 408/429/5xx and transient
+  networking errors receive three retries with 2/8/30 second minimum delays. Retry-After is
+  honored up to five minutes; background tasks own the delay via earliestBeginDate.
+* HTTP 401/403/410 triggers source refresh with the same provider, quality and audio selection.
+  A refresh that needs provider resolution waits in queued state while backgrounded and resumes
+  automatically on processQueue when active. Temporary daemon disconnections and exhausted
+  background transient retries also wait rather than becoming failed merely due to backgrounding.
+* Refresh retains completed resources only if the local playlist graph, timeline, paths and
+  rendition match, and freshly fetched AES keys match saved keys. Signing query fields may
+  change. A changed encode/key restarts safely with a warning. Replacement files are linked into
+  a new attempt directory before the metadata pointer is committed; late callbacks can't alter it.
+  Explicit Retry follows the same preservation rules. Persistent failures remain bounded.
+* Private recovery.json stores retry budgets, refresh intent and sanitized HTTP/network codes
+  across relaunch. Completion handlers are dispatched once on the main actor after the serial
+  delegate delivery pipeline finishes committing files. No signed URL appears in diagnostics.
 * Files and metadata live in Application Support/Downloads, outside purgeable caches and excluded
   from backups. Files inherit protection available after the first device unlock. Signed plans
   are discarded on successful completion. Late attempt callbacks cannot revive removed jobs.
@@ -89,6 +102,23 @@ The portable checks cover quality/language/subtitle selection, a closed local HL
 AES keys, initialization maps, byte-range deduplication, signed MP4 headers, Codable plans,
 range parsing, traversal/symlink rejection, invalid media responses, and SRT conversion.
 Build the entire iOS app with `xtool dev build` as well.
+
+For recovery policy and actual manager HTTP fault injection:
+
+```sh
+/opt/swift/usr/bin/swiftc -swift-version 6 \
+  Sources/Velvet/StreamSupport.swift Sources/Velvet/StreamPlaylist.swift \
+  Sources/Velvet/DownloadPlan.swift Sources/Velvet/DownloadRecovery.swift \
+  Verification/DownloadRecoveryChecks.swift -o .build/velvet-download-recovery-checks
+.build/velvet-download-recovery-checks
+python3 Verification/DownloadManagerFixture.py
+```
+
+The manager fixture runs production recovery/delegate/file logic with small HTTP transfers,
+substituting UIKit state, the storage root, provider resolution and the iOS-only background
+transport. It verifies 503 recovery, 403 while backgrounded, relaunch, preserved segment request
+counts, a 32-task cap, retry exhaustion/manual retry, and safe restart after AES key rotation.
+It does not emulate iOS background scheduling or earliestBeginDate timing.
 
 `DownloadLiveChecks.swift` is an opt-in HTTP-only compatibility check for VixSrc HLS and
 MovieBox MP4. Compile it with StreamSupport, StreamProviders, StreamPlaylist and DownloadPlan;
