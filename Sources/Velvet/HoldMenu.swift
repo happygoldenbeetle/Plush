@@ -72,7 +72,13 @@ struct HoldMenuCard<Card: View>: UIViewRepresentable {
         private var item: MediaItem { parent.item }
 
         @objc func tapped() {
-            if parent.tapPlays { play() } else { open() }
+            if parent.tapPlays {
+                play()
+            } else {
+                // The same soft tap as opening from the preview.
+                UIImpactFeedbackGenerator(style: .soft).impactOccurred()
+                open()
+            }
         }
 
         private func open() { parent.openTitle?(item) }
@@ -383,7 +389,6 @@ struct DownloadHoldCard<Card: View, Preview: View>: UIViewRepresentable {
         init(parent: DownloadHoldCard) { self.parent = parent }
 
         @objc func tapped() {
-            UIImpactFeedbackGenerator(style: .soft).impactOccurred()
             parent.open()
         }
 
@@ -408,7 +413,6 @@ struct DownloadHoldCard<Card: View, Preview: View>: UIViewRepresentable {
             willPerformPreviewActionForMenuWith configuration: UIContextMenuConfiguration,
             animator: any UIContextMenuInteractionCommitAnimating
         ) {
-            UIImpactFeedbackGenerator(style: .soft).impactOccurred()
             animator.preferredCommitStyle = .dismiss
             animator.addCompletion { [weak self] in self?.parent.open() }
         }
@@ -455,6 +459,8 @@ struct EpisodeHoldCard<Card: View, Preview: View>: UIViewRepresentable {
     let play: @MainActor () -> Void
     /// Adds a red Delete Download to the menu (on the Downloads page).
     var delete: (@MainActor () -> Void)? = nil
+    /// A soft tap felt when playing (the details page; not the Downloads page).
+    var buzz = true
     @ViewBuilder let card: () -> Card
     @ViewBuilder let preview: () -> Preview
 
@@ -495,7 +501,7 @@ struct EpisodeHoldCard<Card: View, Preview: View>: UIViewRepresentable {
         init(parent: EpisodeHoldCard) { self.parent = parent }
 
         @objc func tapped() {
-            UIImpactFeedbackGenerator(style: .soft).impactOccurred()
+            if parent.buzz { UIImpactFeedbackGenerator(style: .soft).impactOccurred() }
             parent.play()
         }
 
@@ -520,7 +526,7 @@ struct EpisodeHoldCard<Card: View, Preview: View>: UIViewRepresentable {
             willPerformPreviewActionForMenuWith configuration: UIContextMenuConfiguration,
             animator: any UIContextMenuInteractionCommitAnimating
         ) {
-            UIImpactFeedbackGenerator(style: .soft).impactOccurred()
+            if parent.buzz { UIImpactFeedbackGenerator(style: .soft).impactOccurred() }
             animator.preferredCommitStyle = .dismiss
             animator.addCompletion { [weak self] in self?.parent.play() }
         }

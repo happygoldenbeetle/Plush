@@ -269,7 +269,7 @@ private struct DownloadRecordRow: View {
             if record.season != nil {
                 // Like the details page's episodes: tap to play, hold for a bigger look (tapping
                 // that plays too) with Play, Share and Delete Download.
-                EpisodeHoldCard(title: title, shareURL: shareURL, play: play, delete: delete) {
+                EpisodeHoldCard(title: title, shareURL: shareURL, play: play, delete: delete, buzz: false) {
                     content
                 } preview: {
                     DownloadEpisodePreview(record: record, episode: episode)
