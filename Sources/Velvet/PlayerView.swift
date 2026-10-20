@@ -1,6 +1,7 @@
 import SwiftUI
 import AVKit
 import UniformTypeIdentifiers
+import MediaAccessibility
 
 /// One rung of the stream's quality ladder, e.g. 1080p.
 struct QualityOption: Hashable {
@@ -477,6 +478,9 @@ struct PlayerView: View {
     /// With the controls hidden, a double tap shows just its skip button for a moment (true: ahead).
     @State private var skipFlash: Bool?
     @State private var flashTask: Task<Void, Never>?
+    @State private var playTaps = 0
+    /// The system-wide subtitle style, mirrored here so the menu's tick follows a change.
+    @State private var captionStyle = CaptionStyles.active
 
     private static let speeds: [Float] = [0.5, 0.75, 1, 1.25, 1.5, 2]
 
@@ -569,7 +573,7 @@ struct PlayerView: View {
                 if side == forward {
                     skipIcon(forward: side)
                         .frame(width: 60, height: 60)
-                        .glassEffect(.regular, in: .circle)
+                        .pressGlow(side ? forwardSpins : backSpins, in: .circle)
                 } else {
                     Color.clear.frame(width: 60, height: 60)
                 }
@@ -654,7 +658,7 @@ struct PlayerView: View {
     private var centerButtons: some View {
         HStack(spacing: landscape ? 28 : 20) {
             skipButton(forward: false)
-            Button { model.togglePlay(); poke() } label: {
+            Button { playTaps += 1; model.togglePlay(); poke() } label: {
                 ZStack {
                     if model.isBuffering {
                         ProgressView().controlSize(.large).tint(.white)
@@ -669,7 +673,7 @@ struct PlayerView: View {
                 .contentShape(.circle)
             }
             .buttonStyle(.plain)
-            .glassEffect(.regular.interactive(), in: .circle)
+            .pressGlow(playTaps, in: .circle)
             .accessibilityLabel(model.isPlaying ? "Pause" : model.atEnd ? "Play Again" : "Play")
             skipButton(forward: true)
         }
@@ -686,7 +690,7 @@ struct PlayerView: View {
                 .contentShape(.circle)
         }
         .buttonStyle(.plain)
-        .glassEffect(.regular.interactive(), in: .circle)
+        .pressGlow(forward ? forwardSpins : backSpins, in: .circle)
         .accessibilityLabel(forward ? "Forward 10 seconds" : "Back 10 seconds")
     }
 
@@ -700,9 +704,8 @@ struct PlayerView: View {
                     rotate()
                 }
                 HStack(spacing: 0) {
-                    if model.audioOptions.count > 1 { audioMenu }
                     speedMenu
-                    if !model.subtitleOptions.isEmpty { subtitleMenu }
+                    if !model.subtitleOptions.isEmpty || model.audioOptions.count > 1 { subtitleMenu }
                     qualityMenu
                 }
                 .padding(.horizontal, 4)
@@ -750,18 +753,34 @@ struct PlayerView: View {
         })
     }
 
-    private var audioMenu: some View {
-        menu("waveform", title: "Audio", model.audioOptions.map { option in
-            PlayerMenuChoice(title: option.displayName, selected: model.selectedAudio == option) { model.selectAudio(option) }
-        })
-    }
-
+    /// Laid out like the system player's: the subtitle tracks, then Audio (when there's more than one
+    /// language) and the system-wide subtitle Style, each opening its own list.
     private var subtitleMenu: some View {
-        menu("captions.bubble", title: "Subtitles",
-             [PlayerMenuChoice(title: "Off", selected: model.selectedSubtitle == nil) { model.selectSubtitle(nil) }]
-             + model.subtitleOptions.map { option in
-                 PlayerMenuChoice(title: option.displayName, selected: model.selectedSubtitle == option) { model.selectSubtitle(option) }
-             })
+        var sections: [PlayerMenuSection] = []
+        if !model.subtitleOptions.isEmpty {
+            sections.append(PlayerMenuSection(title: "Subtitles", inline: true,
+                [PlayerMenuChoice(title: "Off", selected: model.selectedSubtitle == nil) { model.selectSubtitle(nil) }]
+                + model.subtitleOptions.map { option in
+                    PlayerMenuChoice(title: option.displayName, selected: model.selectedSubtitle == option) { model.selectSubtitle(option) }
+                }))
+        }
+        if model.audioOptions.count > 1 {
+            sections.append(PlayerMenuSection(title: "Audio", subtitle: model.selectedAudio?.displayName, inline: false,
+                model.audioOptions.map { option in
+                    PlayerMenuChoice(title: option.displayName, selected: model.selectedAudio == option) { model.selectAudio(option) }
+                }))
+        }
+        let styles = CaptionStyles.all
+        if !model.subtitleOptions.isEmpty, !styles.isEmpty {
+            sections.append(PlayerMenuSection(title: "Style", subtitle: styles.first { $0.id == captionStyle }?.name, inline: false,
+                styles.map { style in
+                    PlayerMenuChoice(title: style.name, selected: style.id == captionStyle) {
+                        CaptionStyles.activate(style.id)
+                        captionStyle = style.id
+                    }
+                }))
+        }
+        return menu("captions.bubble", title: "", sections)
     }
 
     private var scrubBinding: Binding<Double> {
@@ -770,7 +789,12 @@ struct PlayerView: View {
 
     /// Controls stay up while a menu is open and start their fade timer again once it closes.
     private func menu(_ symbol: String, title: String, _ choices: [PlayerMenuChoice]) -> some View {
-        PlayerMenuButton(symbol: symbol, title: title, choices: choices) { open in
+        menu(symbol, title: title, [PlayerMenuSection(title: "", inline: true, choices)])
+    }
+
+    private func menu(_ symbol: String, title: String, _ sections: [PlayerMenuSection]) -> some View {
+        PlayerMenuButton(symbol: symbol, title: title, sections: sections) { open in
+            if open { captionStyle = CaptionStyles.active }
             menuOpen = open
             if open { hideTask?.cancel(); visible = true } else { scheduleHide() }
         }
@@ -779,16 +803,7 @@ struct PlayerView: View {
 
     private func glassCircle(_ symbol: String, size: CGFloat = 44, font: Font = .body.weight(.semibold),
                              label: String, action: @escaping () -> Void) -> some View {
-        Button(action: action) {
-            Image(systemName: symbol)
-                .font(font)
-                .foregroundStyle(.white)
-                .frame(width: size, height: size)
-                .contentShape(.circle)
-        }
-        .buttonStyle(.plain)
-        .glassEffect(.regular.interactive(), in: .circle)
-        .accessibilityLabel(label)
+        GlassCircleButton(symbol: symbol, size: size, font: font, label: label, action: action)
     }
 
     private func clock(_ seconds: Double) -> String {
@@ -844,11 +859,101 @@ struct PlayerMenuChoice {
     let action: @MainActor () -> Void
 }
 
+/// A group of choices: shown in place under its title (`inline`), or as a row that opens its own
+/// list, with the current choice written under it.
+struct PlayerMenuSection {
+    let title: String
+    var subtitle: String?
+    let inline: Bool
+    let choices: [PlayerMenuChoice]
+
+    init(title: String, subtitle: String? = nil, inline: Bool, _ choices: [PlayerMenuChoice]) {
+        self.title = title
+        self.subtitle = subtitle
+        self.inline = inline
+        self.choices = choices
+    }
+}
+
+/// The subtitle styles set up in Settings › Accessibility › Subtitles & Captioning. Picking one
+/// changes it system-wide, as the system player does, and AVPlayer draws subtitles with it.
+enum CaptionStyles {
+    struct Style {
+        let id: String
+        let name: String
+    }
+
+    static var all: [Style] {
+        let ids = (MACaptionAppearanceCopyProfileIDs() as? [String]) ?? []
+        return ids.map { Style(id: $0, name: MACaptionAppearanceCopyProfileName($0 as CFString) as String) }
+    }
+
+    static var active: String { MACaptionAppearanceCopyActiveProfileID() as String }
+
+    static func activate(_ id: String) { MACaptionAppearanceSetActiveProfileID(id as CFString) }
+}
+
+/// The glass a control sits on, lit up for a moment after each tap the way the system player's
+/// buttons are: it brightens and grows within a tenth of a second, holds, then fades back.
+private struct PressGlow<S: Shape>: ViewModifier {
+    let trigger: Int
+    let shape: S
+    @State private var lit = false
+    @State private var fade: Task<Void, Never>?
+
+    func body(content: Content) -> some View {
+        content
+            .glassEffect(lit ? .regular.tint(.white.opacity(0.35)).interactive() : .regular.interactive(), in: shape)
+            .scaleEffect(lit ? 1.1 : 1)
+            .onChange(of: trigger) {
+                fade?.cancel()
+                withAnimation(.easeOut(duration: 0.12)) { lit = true }
+                fade = Task {
+                    try? await Task.sleep(for: .milliseconds(220))
+                    guard !Task.isCancelled else { return }
+                    withAnimation(.easeInOut(duration: 0.3)) { lit = false }
+                }
+            }
+    }
+}
+
+extension View {
+    fileprivate func pressGlow<S: Shape>(_ trigger: Int, in shape: S) -> some View {
+        modifier(PressGlow(trigger: trigger, shape: shape))
+    }
+}
+
+/// A round glass button with the press glow.
+private struct GlassCircleButton: View {
+    let symbol: String
+    let size: CGFloat
+    let font: Font
+    let label: String
+    let action: () -> Void
+    @State private var taps = 0
+
+    var body: some View {
+        Button {
+            taps += 1
+            action()
+        } label: {
+            Image(systemName: symbol)
+                .font(font)
+                .foregroundStyle(.white)
+                .frame(width: size, height: size)
+                .contentShape(.circle)
+        }
+        .buttonStyle(.plain)
+        .pressGlow(taps, in: .circle)
+        .accessibilityLabel(label)
+    }
+}
+
 /// A UIKit menu button, because SwiftUI's `Menu` can't report when it opens or closes.
 private struct PlayerMenuButton: UIViewRepresentable {
     let symbol: String
     let title: String
-    let choices: [PlayerMenuChoice]
+    let sections: [PlayerMenuSection]
     let onOpenChange: @MainActor (Bool) -> Void
 
     func makeUIView(context: Context) -> MenuButton {
@@ -857,7 +962,7 @@ private struct PlayerMenuButton: UIViewRepresentable {
         button.setImage(UIImage(systemName: symbol, withConfiguration: config), for: .normal)
         button.tintColor = .white
         button.showsMenuAsPrimaryAction = true
-        button.accessibilityLabel = title
+        button.accessibilityLabel = title.isEmpty ? sections.first?.title : title
         return button
     }
 
@@ -865,12 +970,19 @@ private struct PlayerMenuButton: UIViewRepresentable {
         button.onOpenChange = onOpenChange
         // The view refreshes every half second with the playhead; only rebuild the menu when its
         // contents change so an open menu isn't disturbed.
-        let signature = choices.map { "\($0.title)|\($0.selected)" }
+        let signature = sections.flatMap { section in
+            ["\(section.title)|\(section.subtitle ?? "")"] + section.choices.map { "\($0.title)|\($0.selected)" }
+        }
         guard signature != button.signature else { return }
         button.signature = signature
-        button.menu = UIMenu(title: title, options: .singleSelection, children: choices.map { choice in
-            UIAction(title: choice.title, state: choice.selected ? .on : .off) { _ in choice.action() }
-        })
+        let groups = sections.map { section in
+            UIMenu(title: section.title, subtitle: section.subtitle,
+                   options: section.inline ? [.displayInline, .singleSelection] : .singleSelection,
+                   children: section.choices.map { choice in
+                       UIAction(title: choice.title, state: choice.selected ? .on : .off) { _ in choice.action() }
+                   })
+        }
+        button.menu = UIMenu(title: title, children: groups)
     }
 
     final class MenuButton: UIButton {
