@@ -1,6 +1,6 @@
 {
-  "build": 155,
-  "version": "1.0.155",
-  "notes": "New Downloads tab with storage overview",
+  "build": 156,
+  "version": "1.0.156",
+  "notes": "Storage moved to Settings, arrow download icon",
   "ipa": "com.spotify.client.ipa"
 }

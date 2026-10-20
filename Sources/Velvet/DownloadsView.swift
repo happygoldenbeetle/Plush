@@ -1,10 +1,7 @@
 import SwiftUI
 
-/// The Downloads tab. Nothing is saved for offline yet, so it shows an empty state, with the
-/// phone's storage along the bottom the way Netflix shows it: Velvet, everything else, free.
+/// The Downloads tab. Nothing is saved for offline yet, so it shows an empty state.
 struct DownloadsView: View {
-    @State private var storage: DeviceStorage?
-
     var body: some View {
         NavigationStack {
             ContentUnavailableView {
@@ -20,12 +17,8 @@ struct DownloadsView: View {
                 }
             }
             .frame(maxWidth: .infinity, maxHeight: .infinity)
-            .safeAreaInset(edge: .bottom) {
-                if let storage { StorageBar(storage: storage).padding(.horizontal).padding(.bottom, 12) }
-            }
             .background(Color.velvetBackground)
             .pageTitle("Downloads")
-            .task { storage = await DeviceStorage.read() }
         }
     }
 }
@@ -63,8 +56,8 @@ struct DeviceStorage: Sendable {
     }
 }
 
-/// One bar split into Velvet, other apps and free space, with a key underneath.
-private struct StorageBar: View {
+/// One bar split into Velvet, other apps and free space, with a key underneath (Settings › Storage).
+struct StorageBar: View {
     let storage: DeviceStorage
 
     var body: some View {
@@ -86,8 +79,7 @@ private struct StorageBar: View {
             }
             .font(.caption)
         }
-        .padding(16)
-        .glassEffect(.regular, in: .rect(cornerRadius: 20))
+        .padding(.vertical, 6)
         .accessibilityElement(children: .combine)
     }
 

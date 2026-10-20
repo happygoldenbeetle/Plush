@@ -7,6 +7,7 @@ struct SettingsView: View {
     @AppStorage(TabBarColor.storageKey) private var tabBarColor = ""
     @AppStorage(TabBarColor.showLabelsKey) private var showTabLabels = true
     @AppStorage(MemoryUsage.showMeterKey) private var showMemoryMeter = false
+    @State private var storage: DeviceStorage?
     @State private var serverText = ""
     @State private var serverTextInvalid = false
     @FocusState private var serverFieldFocused: Bool
@@ -30,6 +31,15 @@ struct SettingsView: View {
                 Section("Library") {
                     LabeledContent("Titles in My List", value: "\(myList.items.count)")
                 }
+
+                Section("Storage") {
+                    if let storage {
+                        StorageBar(storage: storage)
+                    } else {
+                        ProgressView().frame(maxWidth: .infinity)
+                    }
+                }
+                .task { storage = await DeviceStorage.read() }
 
                 Section {
                     LabeledContent("Playback", value: "On this iPhone")
