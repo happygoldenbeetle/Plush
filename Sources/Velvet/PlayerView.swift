@@ -515,7 +515,7 @@ struct PlayerView: View {
                     SpatialTapGesture(count: 2)
                         .onEnded { doubleTap(at: $0.location.x) }
                         .exclusively(before: TapGesture().onEnded {
-                            if locked { flashUnlock() } else { visible ? hide() : poke() }
+                            if locked { toggleUnlock() } else { visible ? hide() : poke() }
                         })
                 )
                 .gesture(DragGesture(minimumDistance: 30).onEnded { drag in
@@ -561,7 +561,7 @@ struct PlayerView: View {
     }
 
     private func doubleTap(at x: CGFloat) {
-        guard !locked else { flashUnlock(); return }
+        guard !locked else { toggleUnlock(); return }
         let forward: Bool
         if x < width / 3 { forward = false } else if x > width * 2 / 3 { forward = true } else {
             // The middle has no skip: treat it as a single tap.
@@ -628,6 +628,16 @@ struct PlayerView: View {
         locked = true
         visible = false
         flashUnlock()
+    }
+
+    /// While locked, a tap shows the unlock button and the next one hides it, like the controls.
+    private func toggleUnlock() {
+        if showUnlock {
+            hideTask?.cancel()
+            showUnlock = false
+        } else {
+            flashUnlock()
+        }
     }
 
     private func flashUnlock() {
@@ -919,8 +929,11 @@ private struct PressGlow<S: Shape>: ViewModifier {
     @State private var fade: Task<Void, Never>?
 
     func body(content: Content) -> some View {
+        // The glass itself never changes: animating its tint while the window rotated took down
+        // the system's renderer. The light is a plain layer over it instead.
         content
-            .glassEffect(lit ? .regular.tint(.white.opacity(0.35)).interactive() : .regular.interactive(), in: shape)
+            .background { shape.fill(.white.opacity(lit ? 0.3 : 0)) }
+            .glassEffect(.regular.interactive(), in: shape)
             .scaleEffect(lit ? 1.1 : 1)
             .onChange(of: trigger) {
                 fade?.cancel()

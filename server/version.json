@@ -1,6 +1,6 @@
 {
-  "build": 151,
-  "version": "1.0.151",
-  "notes": "Resume shows time at once, smoother seeking, Play in hold menus, Continue Watching covers with logos",
+  "build": 152,
+  "version": "1.0.152",
+  "notes": "Fix rotation crash in player, tap toggles the unlock button",
   "ipa": "com.spotify.client.ipa"
 }
