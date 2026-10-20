@@ -103,7 +103,8 @@ final class UpdateService {
     let currentBuild: Int
     let currentVersion: String
 
-    private static let serverKey = "HGServerOverride"
+    /// Also where RemoteLog sends the app's logs.
+    static let serverKey = "HGServerOverride"
     private static let defaultPort = 8080
 
     private var host: String { serverURL.map(Self.displayAddress) ?? "your computer" }

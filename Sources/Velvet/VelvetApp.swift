@@ -15,6 +15,8 @@ struct VelvetApp: App {
         URLCache.shared = URLCache(memoryCapacity: 8 * 1024 * 1024, diskCapacity: 50 * 1024 * 1024)
         // Reattach background transfers on every launch, even before Downloads is opened.
         _ = DownloadManager.shared
+        // Launches, playback, downloads and crash reports go to the laptop's logs.
+        RemoteLog.shared.start()
         // Pictures cached by earlier builds sat in the shared cache: clear them out once.
         if !UserDefaults.standard.bool(forKey: "VelvetImageCacheMoved") {
             URLCache.shared.removeAllCachedResponses()
@@ -33,6 +35,8 @@ struct VelvetApp: App {
                 .environment(homeFeeds)
                 .preferredColorScheme(.dark)
                 .onChange(of: scenePhase, initial: true) { _, phase in
+                    // Send waiting logs before iOS suspends the app.
+                    if phase == .background { Task { await RemoteLog.shared.flush() } }
                     // Look for a new build whenever the app comes to the foreground.
                     guard phase == .active else { return }
                     DownloadManager.shared.processQueue()

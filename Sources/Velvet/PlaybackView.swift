@@ -222,19 +222,27 @@ struct PlaybackScreen: View {
         playback?.stop()
         playback = nil
         failure = nil
+        let started = ContinuousClock.now
+        RemoteLog.info("playback", "Opening \(request.title)")
         do {
             let resolved = try await LocalPlayback.resolve(request)
             guard !Task.isCancelled, !closing else { resolved.stop(); return }
+            let wait = (ContinuousClock.now - started).formatted(.units(allowed: [.seconds], fractionalPart: .show(length: 1)))
+            RemoteLog.info("playback", "\(request.title): playing from \(resolved.provider) after \(wait)")
             playback = resolved
             try AVAudioSession.sharedInstance().setCategory(.playback, mode: .moviePlayback)
             try AVAudioSession.sharedInstance().setActive(true)
-            let next = PlayerModel(url: resolved.url, qualityURLs: resolved.qualityURLs, preferredAudioLanguage: resolved.preferredAudioLanguage, startAt: resumeFrom, knownLength: knownLength, choices: choices) { failure = $0 }
+            let next = PlayerModel(url: resolved.url, qualityURLs: resolved.qualityURLs, preferredAudioLanguage: resolved.preferredAudioLanguage, startAt: resumeFrom, knownLength: knownLength, choices: choices) { [request] message in
+                failure = message
+                RemoteLog.error("playback", "\(request.title): stopped while playing", details: message)
+            }
             model = next
             next.player.play()
         } catch {
             playback?.stop()
             playback = nil
             guard !Task.isCancelled else { return }
+            RemoteLog.error("playback", "\(request.title): couldn't start", details: String(describing: error))
             if let error = error as? URLError, [.cannotConnectToHost, .timedOut, .notConnectedToInternet, .cannotFindHost].contains(error.code) {
                 failure = "The video source could not be reached. Check your internet connection and try again."
             } else { failure = error.localizedDescription }

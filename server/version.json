@@ -1,6 +1,6 @@
 {
-  "build": 178,
-  "version": "1.0.178",
-  "notes": "Fixed background download recovery: retry transient errors, refresh expired links, preserve compatible saved segments across relaunch, and prefer original film audio.",
+  "build": 179,
+  "version": "1.0.179",
+  "notes": "Sends logs (playback, downloads, crashes) to the laptop",
   "ipa": "com.spotify.client.ipa"
 }

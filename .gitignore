@@ -10,3 +10,4 @@ DerivedData/
 /xtool
 server/*.ipa
 /.bsp
+/logs
