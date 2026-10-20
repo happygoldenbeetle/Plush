@@ -133,7 +133,7 @@ private struct ShowDownloadRow: View {
 
     var body: some View {
         HStack(spacing: 12) {
-            DownloadThumbnail(item: group.item)
+            DownloadCover(item: group.item)
             VStack(alignment: .leading, spacing: 4) {
                 Text(group.item.title)
                     .font(.subheadline.weight(.semibold))
@@ -163,14 +163,19 @@ private struct ShowDownloadRow: View {
 private struct ShowDownloadsView: View {
     let item: MediaItem
     @State private var downloads = DownloadManager.shared
+    @State private var stills = EpisodeStills.saved
 
     var body: some View {
         let records = DownloadGroup.make(from: downloads.records).first { $0.item.id == item.id }?.records ?? []
         List {
             ForEach(records) { record in
-                DownloadRecordRow(record: record, title: record.episodeLabel)
+                DownloadRecordRow(record: record, title: record.episodeLabel,
+                                  still: stills[EpisodeStills.key(record)])
             }
             .downloadRowStyle()
+        }
+        .task(id: Set(records.compactMap(\.season))) {
+            stills = await EpisodeStills.load(for: item, seasons: Set(records.compactMap(\.season)))
         }
         .listStyle(.plain)
         .scrollContentBackground(.hidden)
@@ -184,12 +189,21 @@ private struct ShowDownloadsView: View {
 private struct DownloadRecordRow: View {
     let record: DownloadRecord
     let title: String
+    /// An episode's still, as in the details page's episode list.
+    var still: String?
     @Environment(\.playTitle) private var playTitle
 
     var body: some View {
         HStack(spacing: 12) {
             HStack(spacing: 12) {
-                DownloadThumbnail(item: record.item)
+                if record.season != nil {
+                    RemoteImage(url: TMDB.image(still ?? CoverChoice.backdrop(for: record.item), size: "w300"),
+                                fallbackText: record.episode.map { "E\($0)" } ?? record.item.title)
+                        .frame(width: 130, height: 73)
+                        .clipShape(.rect(cornerRadius: 6))
+                } else {
+                    DownloadCover(item: record.item)
+                }
                 VStack(alignment: .leading, spacing: 4) {
                     Text(title)
                         .font(.subheadline.weight(.semibold))
@@ -220,13 +234,41 @@ private struct DownloadRecordRow: View {
     }
 }
 
-private struct DownloadThumbnail: View {
+/// A title's backdrop with its logo, small, for the Downloads rows.
+private struct DownloadCover: View {
     let item: MediaItem
 
     var body: some View {
-        RemoteImage(url: TMDB.image(item.backdropPath ?? item.posterPath, size: "w300"), fallbackText: item.title)
+        ReleaseCover(item: item, logoWidth: 72, logoHeight: 24, inset: 7, radius: 6)
             .frame(width: 130, height: 73)
-            .clipShape(.rect(cornerRadius: 6))
+    }
+}
+
+/// Episode stills for a show's downloads, remembered so they still show offline (the pictures
+/// themselves come from the image cache).
+@MainActor enum EpisodeStills {
+    private static let storageKey = "VelvetDownloadStills"
+
+    static var saved: [String: String] {
+        UserDefaults.standard.dictionary(forKey: storageKey) as? [String: String] ?? [:]
+    }
+
+    static func key(_ record: DownloadRecord) -> String {
+        "\(record.item.id)-\(record.season ?? 0)-\(record.episode ?? 0)"
+    }
+
+    /// Looks the seasons up on TMDB and merges what it finds into the saved stills; offline, the
+    /// saved ones are all there is.
+    static func load(for item: MediaItem, seasons: Set<Int>) async -> [String: String] {
+        var stills = saved
+        for season in seasons {
+            guard let episodes = try? await TMDB.season(showID: item.tmdbID, number: season) else { continue }
+            for episode in episodes {
+                if let path = episode.stillPath { stills["\(item.id)-\(season)-\(episode.episodeNumber)"] = path }
+            }
+        }
+        UserDefaults.standard.set(stills, forKey: storageKey)
+        return stills
     }
 }
 

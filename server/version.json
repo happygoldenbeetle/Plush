@@ -1,6 +1,6 @@
 {
-  "build": 162,
-  "version": "1.0.162",
-  "notes": "Steadier size estimate for chunked downloads",
+  "build": 163,
+  "version": "1.0.163",
+  "notes": "Downloads: logo covers for titles, episode stills for episodes",
   "ipa": "com.spotify.client.ipa"
 }
