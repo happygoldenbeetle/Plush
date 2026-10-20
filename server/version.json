@@ -1,6 +1,6 @@
 {
-  "build": 163,
-  "version": "1.0.163",
-  "notes": "Downloads: logo covers for titles, episode stills for episodes",
+  "build": 164,
+  "version": "1.0.164",
+  "notes": "Downloaded episodes show their names, grouped by season",
   "ipa": "com.spotify.client.ipa"
 }

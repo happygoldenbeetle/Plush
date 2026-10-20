@@ -163,25 +163,41 @@ private struct ShowDownloadRow: View {
 private struct ShowDownloadsView: View {
     let item: MediaItem
     @State private var downloads = DownloadManager.shared
-    @State private var stills = EpisodeStills.saved
+    @State private var info = EpisodeStills.saved
 
     var body: some View {
         let records = DownloadGroup.make(from: downloads.records).first { $0.item.id == item.id }?.records ?? []
+        let seasons = Array(Set(records.compactMap(\.season))).sorted()
         List {
-            ForEach(records) { record in
-                DownloadRecordRow(record: record, title: record.episodeLabel,
-                                  still: stills[EpisodeStills.key(record)])
+            // Grouped by season (with headings once there's more than one), named as in the
+            // details page's episode list: "1. The Errand Girls".
+            ForEach(seasons, id: \.self) { season in
+                Section {
+                    ForEach(records.filter { $0.season == season }) { record in
+                        DownloadRecordRow(record: record, title: title(record),
+                                          still: info[EpisodeStills.key(record)]?["still"])
+                    }
+                    .downloadRowStyle()
+                } header: {
+                    if seasons.count > 1 { DownloadSectionHeader(title: "Season \(season)") }
+                }
             }
-            .downloadRowStyle()
         }
-        .task(id: Set(records.compactMap(\.season))) {
-            stills = await EpisodeStills.load(for: item, seasons: Set(records.compactMap(\.season)))
+        .task(id: Set(seasons)) {
+            info = await EpisodeStills.load(for: item, seasons: Set(seasons))
         }
         .listStyle(.plain)
         .scrollContentBackground(.hidden)
         .background(Color.velvetBackground)
         .navigationTitle(item.title)
         .navigationBarTitleDisplayMode(.inline)
+    }
+
+    private func title(_ record: DownloadRecord) -> String {
+        guard let episode = record.episode, let name = info[EpisodeStills.key(record)]?["name"], !name.isEmpty else {
+            return record.episodeLabel
+        }
+        return "\(episode). \(name)"
     }
 }
 
@@ -244,13 +260,13 @@ private struct DownloadCover: View {
     }
 }
 
-/// Episode stills for a show's downloads, remembered so they still show offline (the pictures
-/// themselves come from the image cache).
+/// Episode names and stills for a show's downloads, remembered so they still show offline (the
+/// pictures themselves come from the image cache). Each entry has "name" and "still".
 @MainActor enum EpisodeStills {
-    private static let storageKey = "VelvetDownloadStills"
+    private static let storageKey = "VelvetDownloadEpisodes"
 
-    static var saved: [String: String] {
-        UserDefaults.standard.dictionary(forKey: storageKey) as? [String: String] ?? [:]
+    static var saved: [String: [String: String]] {
+        UserDefaults.standard.dictionary(forKey: storageKey) as? [String: [String: String]] ?? [:]
     }
 
     static func key(_ record: DownloadRecord) -> String {
@@ -259,16 +275,18 @@ private struct DownloadCover: View {
 
     /// Looks the seasons up on TMDB and merges what it finds into the saved stills; offline, the
     /// saved ones are all there is.
-    static func load(for item: MediaItem, seasons: Set<Int>) async -> [String: String] {
-        var stills = saved
+    static func load(for item: MediaItem, seasons: Set<Int>) async -> [String: [String: String]] {
+        var info = saved
         for season in seasons {
             guard let episodes = try? await TMDB.season(showID: item.tmdbID, number: season) else { continue }
             for episode in episodes {
-                if let path = episode.stillPath { stills["\(item.id)-\(season)-\(episode.episodeNumber)"] = path }
+                var entry = ["name": episode.name]
+                if let path = episode.stillPath { entry["still"] = path }
+                info["\(item.id)-\(season)-\(episode.episodeNumber)"] = entry
             }
         }
-        UserDefaults.standard.set(stills, forKey: storageKey)
-        return stills
+        UserDefaults.standard.set(info, forKey: storageKey)
+        return info
     }
 }
 
