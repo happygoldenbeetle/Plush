@@ -1,6 +1,6 @@
 {
-  "build": 165,
-  "version": "1.0.165",
-  "notes": "More room above downloaded episodes",
+  "build": 166,
+  "version": "1.0.166",
+  "notes": "Sort downloads by newest or title",
   "ipa": "com.spotify.client.ipa"
 }

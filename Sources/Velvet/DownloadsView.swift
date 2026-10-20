@@ -18,11 +18,13 @@ enum DownloadSettings {
 struct DownloadsView: View {
     @State private var downloads = DownloadManager.shared
     @State private var playback: PlaybackRequest?
+    /// "newest" or "title"; the order is remembered.
+    @AppStorage("VelvetDownloadSort") private var sort = "newest"
 
     var body: some View {
         NavigationStack {
             Group {
-                let groups = DownloadGroup.make(from: downloads.records)
+                let groups = sorted(DownloadGroup.make(from: downloads.records))
                 if groups.isEmpty {
                     ContentUnavailableView {
                         Label {
@@ -75,6 +77,22 @@ struct DownloadsView: View {
             }
             .background(Color.velvetBackground)
             .pageTitle("Downloads")
+            .toolbar {
+                if !downloads.records.isEmpty {
+                    ToolbarItem(placement: .topBarTrailing) {
+                        Menu {
+                            Picker("Sort By", selection: $sort) {
+                                Label("Newest First", systemImage: "clock").tag("newest")
+                                Label("Title (A–Z)", systemImage: "textformat").tag("title")
+                            }
+                        } label: {
+                            Label("Sort", systemImage: "arrow.up.arrow.down")
+                        }
+                        .tint(.white)
+                        .sensoryFeedback(.selection, trigger: sort)
+                    }
+                }
+            }
             .navigationDestination(for: MediaItem.self) { ShowDownloadsView(item: $0) }
         }
         // On the stack itself, so a show's episode list (a pushed screen) can play too.
@@ -101,6 +119,14 @@ extension View {
         listRowBackground(Color.clear)
             .listRowSeparator(.hidden)
             .listRowInsets(EdgeInsets(top: 6, leading: 16, bottom: 6, trailing: 12))
+    }
+}
+
+extension DownloadsView {
+    /// Titles newest first (as they come), or by name; a show's episodes stay in number order.
+    fileprivate func sorted(_ groups: [DownloadGroup]) -> [DownloadGroup] {
+        guard sort == "title" else { return groups }
+        return groups.sorted { $0.item.title.localizedStandardCompare($1.item.title) == .orderedAscending }
     }
 }
 
