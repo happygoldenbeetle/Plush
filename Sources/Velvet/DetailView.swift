@@ -86,13 +86,6 @@ struct DetailView: View {
         .animation(.easeInOut(duration: 0.5), value: accent)
         .navigationBarTitleDisplayMode(.inline)
         .toolbar {
-            if let url = details?.trailerURL {
-                ToolbarItem(placement: .topBarTrailing) {
-                    Button { openURL(url) } label: { Image(systemName: "film") }
-                        .tint(.white)
-                        .accessibilityLabel("Watch trailer")
-                }
-            }
             ToolbarItem(placement: .topBarTrailing) {
                 ShareLink(item: item.shareURL)
                     .labelStyle(.iconOnly)
@@ -205,36 +198,57 @@ struct DetailView: View {
             .foregroundStyle(.white)
     }
 
+    /// The Home hero's controls: Trailer on the left, a big white Play in the middle and My List on
+    /// the right, as glass circles.
     private var actionButtons: some View {
-        HStack(spacing: 10) {
-            // System Liquid Glass buttons: white for the main action, clear glass beside it.
+        HStack(spacing: 30) {
+            Button {
+                if let url = details?.trailerURL { openURL(url) }
+            } label: {
+                Image(systemName: "film")
+                    .font(.title3.bold())
+                    .frame(width: 54, height: 54)
+                    .contentShape(.circle)
+            }
+            .buttonStyle(.plain)
+            .glassEffect(.regular.interactive(), in: .circle)
+            // Faded until the details (and with them the trailer) arrive, or when there's none.
+            .opacity(details?.trailerURL == nil ? 0.4 : 1)
+            .disabled(details?.trailerURL == nil)
+            .accessibilityLabel("Watch trailer")
+
             Button {
                 let season = selectedSeason ?? details?.seasons.first?.seasonNumber ?? 1
                 playback = PlaybackRequest(item: item, season: item.mediaType == .tv ? season : nil,
                     episode: item.mediaType == .tv ? (episodes[season]?.first?.episodeNumber ?? 1) : nil)
             } label: {
-                Label("Play", systemImage: "play.fill")
-                    .frame(maxWidth: .infinity)
+                Image(systemName: "play.fill")
+                    .font(.title.bold())
                     .foregroundStyle(.black)
+                    .frame(width: 78, height: 78)
+                    .contentShape(.circle)
             }
-            .buttonStyle(.glassProminent)
-            .tint(.white)
+            .buttonStyle(.plain)
+            .glassEffect(.regular.tint(.white).interactive(), in: .circle)
+            .accessibilityLabel("Play \(shown.title)")
 
             Button {
                 myList.toggle(shown)
                 listTaps += 1
             } label: {
-                Label(myList.contains(shown) ? "In My List" : "My List", systemImage: myList.contains(shown) ? "checkmark" : "plus")
+                Image(systemName: myList.contains(shown) ? "checkmark" : "plus")
+                    .font(.title3.bold())
                     .contentTransition(.symbolEffect(.replace))
-                    .frame(maxWidth: .infinity)
-                    .foregroundStyle(.white)
+                    .frame(width: 54, height: 54)
+                    .contentShape(.circle)
             }
-            .buttonStyle(.glass)
+            .buttonStyle(.plain)
+            .glassEffect(.regular.interactive(), in: .circle)
+            .accessibilityLabel(myList.contains(shown) ? "Remove from My List" : "Add to My List")
             .sensoryFeedback(.success, trigger: listTaps)
         }
-        .font(.headline)
-        .buttonBorderShape(.capsule)
-        .controlSize(.large)
+        .foregroundStyle(.white)
+        .frame(maxWidth: .infinity)
     }
 
     @ViewBuilder

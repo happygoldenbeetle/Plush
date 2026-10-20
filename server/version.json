@@ -1,6 +1,6 @@
 {
-  "build": 139,
-  "version": "1.0.139",
-  "notes": "Faster, lighter images: disk cache, instant art on revisits, Home rows ready at launch.",
+  "build": 140,
+  "version": "1.0.140",
+  "notes": "Details page: Trailer, Play and My List as glass circles like the Home hero.",
   "ipa": "com.spotify.client.ipa"
 }
