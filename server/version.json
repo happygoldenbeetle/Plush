@@ -1,6 +1,6 @@
 {
-  "build": 145,
-  "version": "1.0.145",
-  "notes": "Search uses the system search bar again (with its own mic)",
+  "build": 146,
+  "version": "1.0.146",
+  "notes": "Double-tap skip looks like the system player: the 10-second button spins",
   "ipa": "com.spotify.client.ipa"
 }

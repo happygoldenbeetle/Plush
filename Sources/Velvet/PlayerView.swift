@@ -471,14 +471,12 @@ struct PlayerView: View {
     @State private var locked = false
     @State private var showUnlock = false
     @State private var width: CGFloat = 0
-    /// The "10 seconds" badge after a double tap; repeated double taps add up, as on YouTube.
-    @State private var skipBadge: SkipBadge?
-    @State private var badgeTask: Task<Void, Never>?
-
-    private struct SkipBadge: Equatable {
-        let forward: Bool
-        var seconds: Int
-    }
+    /// Bumped by each skip, spinning that button's arrow as the system player does.
+    @State private var backSpins = 0
+    @State private var forwardSpins = 0
+    /// With the controls hidden, a double tap shows just its skip button for a moment (true: ahead).
+    @State private var skipFlash: Bool?
+    @State private var flashTask: Task<Void, Never>?
 
     private static let speeds: [Float] = [0.5, 0.75, 1, 1.25, 1.5, 2]
 
@@ -506,9 +504,8 @@ struct PlayerView: View {
                 })
                 // Pinch to fill the screen (or back), allowed while locked too.
                 .simultaneousGesture(MagnifyGesture().onEnded { fill = $0.magnification > 1 })
-            if let skipBadge {
-                skipBadgeView(skipBadge)
-                    .id(skipBadge.forward)
+            if let skipFlash, !visible || locked {
+                skipFlashView(forward: skipFlash)
                     .transition(.opacity)
                     .allowsHitTesting(false)
             }
@@ -524,8 +521,8 @@ struct PlayerView: View {
         .animation(.easeInOut(duration: 0.25), value: visible)
         .animation(.easeInOut(duration: 0.25), value: showUnlock)
         .animation(.easeInOut(duration: 0.25), value: fill)
-        .animation(.easeInOut(duration: 0.2), value: skipBadge)
-        .sensoryFeedback(.impact(flexibility: .soft), trigger: skipBadge?.seconds) { _, new in new != nil }
+        .animation(.easeInOut(duration: 0.2), value: skipFlash)
+        .sensoryFeedback(.impact(flexibility: .soft), trigger: backSpins + forwardSpins)
         .onAppear(perform: scheduleHide)
         .onChange(of: landscape) {
             guard !locked else { return }
@@ -551,44 +548,42 @@ struct PlayerView: View {
             return
         }
         model.skip(forward ? 10 : -10)
-        if let badge = skipBadge, badge.forward == forward {
-            skipBadge?.seconds += 10
-        } else {
-            skipBadge = SkipBadge(forward: forward, seconds: 10)
+        if forward { forwardSpins += 1 } else { backSpins += 1 }
+        if visible {
+            poke()
+            return
         }
-        badgeTask?.cancel()
-        badgeTask = Task {
-            try? await Task.sleep(for: .milliseconds(800))
+        skipFlash = forward
+        flashTask?.cancel()
+        flashTask = Task {
+            try? await Task.sleep(for: .milliseconds(700))
             guard !Task.isCancelled else { return }
-            skipBadge = nil
+            skipFlash = nil
         }
     }
 
-    /// A soft glow on the tapped side with the seconds skipped.
-    private func skipBadgeView(_ badge: SkipBadge) -> some View {
-        HStack {
-            if badge.forward { Spacer() }
-            VStack(spacing: 6) {
-                Image(systemName: badge.forward ? "goforward" : "gobackward")
-                    .font(.title2.weight(.semibold))
-                Text("\(badge.seconds) seconds")
-                    .font(.caption.weight(.semibold))
-                    .contentTransition(.numericText())
+    /// Just the one skip button, where it sits among the controls.
+    private func skipFlashView(forward: Bool) -> some View {
+        HStack(spacing: landscape ? 28 : 20) {
+            ForEach([false, true], id: \.self) { side in
+                if side == forward {
+                    skipIcon(forward: side)
+                        .frame(width: 60, height: 60)
+                        .glassEffect(.regular, in: .circle)
+                } else {
+                    Color.clear.frame(width: 60, height: 60)
+                }
+                if !side { Color.clear.frame(width: 80, height: 80) }
             }
-            .foregroundStyle(.white)
-            .frame(width: width / 3)
-            .frame(maxHeight: .infinity)
-            .background {
-                Ellipse()
-                    .fill(.white.opacity(0.12))
-                    .frame(width: width / 2)
-                    .offset(x: badge.forward ? width / 12 : -width / 12)
-            }
-            .clipped()
-            if !badge.forward { Spacer() }
         }
-        .ignoresSafeArea()
-        .animation(.snappy, value: badge.seconds)
+    }
+
+    private func skipIcon(forward: Bool) -> some View {
+        Image(systemName: forward ? "goforward.10" : "gobackward.10")
+            .font(.system(size: 26, weight: .bold))
+            .foregroundStyle(.white)
+            .symbolEffect(forward ? .rotate.clockwise.byLayer : .rotate.counterClockwise.byLayer,
+                          value: forward ? forwardSpins : backSpins)
     }
 
     /// While locked, a tap only reveals this; everything else ignores touches.
@@ -658,7 +653,7 @@ struct PlayerView: View {
 
     private var centerButtons: some View {
         HStack(spacing: landscape ? 28 : 20) {
-            glassCircle("gobackward.10", size: 60, font: .system(size: 26, weight: .bold), label: "Back 10 seconds") { model.skip(-10); poke() }
+            skipButton(forward: false)
             Button { model.togglePlay(); poke() } label: {
                 ZStack {
                     if model.isBuffering {
@@ -676,8 +671,23 @@ struct PlayerView: View {
             .buttonStyle(.plain)
             .glassEffect(.regular.interactive(), in: .circle)
             .accessibilityLabel(model.isPlaying ? "Pause" : model.atEnd ? "Play Again" : "Play")
-            glassCircle("goforward.10", size: 60, font: .system(size: 26, weight: .bold), label: "Forward 10 seconds") { model.skip(10); poke() }
+            skipButton(forward: true)
         }
+    }
+
+    private func skipButton(forward: Bool) -> some View {
+        Button {
+            model.skip(forward ? 10 : -10)
+            if forward { forwardSpins += 1 } else { backSpins += 1 }
+            poke()
+        } label: {
+            skipIcon(forward: forward)
+                .frame(width: 60, height: 60)
+                .contentShape(.circle)
+        }
+        .buttonStyle(.plain)
+        .glassEffect(.regular.interactive(), in: .circle)
+        .accessibilityLabel(forward ? "Forward 10 seconds" : "Back 10 seconds")
     }
 
     private var bottomBar: some View {
