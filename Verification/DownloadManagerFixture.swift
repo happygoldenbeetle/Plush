@@ -16,10 +16,31 @@ struct MediaItem: Codable, Sendable {
     var id: String { "\(mediaType.rawValue)-\(tmdbID)" }
 }
 struct PlaybackRequest { let item: MediaItem; var season: Int? = nil; var episode: Int? = nil }
+struct UIBackgroundTaskIdentifier: Hashable, Sendable {
+    let rawValue: Int
+    static let invalid = Self(rawValue: -1)
+}
 @MainActor final class UIApplication {
-    enum State { case active, background }
+    enum State { case active, inactive, background }
+    nonisolated static let willResignActiveNotification = Notification.Name("willResignActive")
+    nonisolated static let didEnterBackgroundNotification = Notification.Name("didEnterBackground")
+    nonisolated static let willEnterForegroundNotification = Notification.Name("willEnterForeground")
     static let shared = UIApplication()
     var applicationState = State.active
+    var backgroundTimeRemaining: Double = 60
+    var grantsBackgroundTime = true
+    var backgroundTasksBegun = 0, backgroundTasksEnded = 0
+    var assertions = Set<UIBackgroundTaskIdentifier>()
+    func beginBackgroundTask(withName: String?, expirationHandler: (@Sendable () -> Void)?) -> UIBackgroundTaskIdentifier {
+        guard grantsBackgroundTime else { return .invalid }
+        backgroundTasksBegun += 1
+        let id = UIBackgroundTaskIdentifier(rawValue: backgroundTasksBegun)
+        assertions.insert(id); return id
+    }
+    func endBackgroundTask(_ id: UIBackgroundTaskIdentifier) {
+        precondition(assertions.remove(id) != nil, "background assertion ended twice")
+        backgroundTasksEnded += 1
+    }
 }
 struct LocalPlayback: Sendable {
     let url: URL; let provider: String; let qualityURLs: [Int: URL]; let preferredAudioLanguage: String; let relay: MediaRelay?
@@ -36,7 +57,8 @@ struct LocalPlayback: Sendable {
             let shared = "\(base)shared.mp4?scenario=\(scenario)&token=\(gen)"
             master += "#EXT-X-MAP:URI=\"\(shared)\",BYTERANGE=\"64@0\"\n#EXTINF:6,\n#EXT-X-BYTERANGE:188@64\n\(shared)\n#EXTINF:6,\n#EXT-X-BYTERANGE:188\n\(shared)\n"
         } else {
-            for i in 0..<(scenario == "transient" || scenario == "growing" ? 90 : 12) { master += "#EXTINF:6,\n\(base)seg\(i).ts?scenario=\(scenario)&token=\(gen)\n" }
+            let count = scenario == "prefill" ? 700 : (scenario == "transient" || scenario == "growing" ? 90 : 12)
+            for i in 0..<count { master += "#EXTINF:6,\n\(base)seg\(i).ts?scenario=\(scenario)&token=\(gen)\n" }
         }
         master += "#EXT-X-ENDLIST\n"
         let media = StreamMedia(type: "movie", id: 1, title: request.item.title, aliases: [], year: 2020, language: "es", countries: [], anime: false, season: 1, episode: 1)
@@ -55,6 +77,7 @@ final class MediaRelay: @unchecked Sendable {
     static var root = URL(fileURLWithPath: "/unused")
     static var scenario = ""
     static var generation = 0
+    static var progressPublications = 0
     nonisolated static func route(_ url: URL) -> URL {
         var parts = URLComponents(url: url, resolvingAgainstBaseURL: false)!
         parts.scheme = "http"; parts.host = "127.0.0.1"; parts.port = Int(CommandLine.arguments[2])!
@@ -62,10 +85,19 @@ final class MediaRelay: @unchecked Sendable {
     }
 }
 
+@MainActor final class DownloadGate {
+    private var continuation: CheckedContinuation<Void, Never>?
+    var waiting = false
+    func wait() async { await withCheckedContinuation { continuation = $0; waiting = true } }
+    func open() { continuation?.resume(); continuation = nil }
+}
+
 @main @MainActor struct ManagerChecks {
     static func require(_ value: Bool, _ message: String) throws { if !value { throw StreamFailure("CHECK FAILED: " + message) } }
     static func until(_ message: String, _ test: () -> Bool) async throws {
         for _ in 0..<2000 { if test() { return }; try await Task.sleep(for: .milliseconds(10)) }
+        let details = RemoteLog.entries.suffix(15).map { "\($0.0): \($0.1)" }.joined(separator: "\n")
+        try? FileHandle.standardError.write(contentsOf: Data("Scenario: \(DownloadHarness.scenario)\n\(details)\n".utf8))
         throw StreamFailure("Timed out: " + message)
     }
     static func main() async throws {
@@ -113,7 +145,7 @@ final class MediaRelay: @unchecked Sendable {
                 manager!.resume(id)
             }
             if ["expiry", "rotated-key", "relaunch"].contains(scenario) {
-                try await until("initial partial progress") { (manager?.records.first?.filesCompleted ?? 0) >= 3 }
+                try await until("initial committed files") { (manager?.finishedCountForChecks ?? 0) >= 3 }
                 UIApplication.shared.applicationState = .background
                 try await until("parked expired link") { manager?.records.first?.state == .queued }
                 try require(manager!.records[0].filesCompleted > 0 && manager!.records[0].error == nil, "background auth expiry keeps partial progress without failed state")
@@ -175,7 +207,7 @@ final class MediaRelay: @unchecked Sendable {
                 try require(manager!.partialBytesForChecks == 0, "completed resource clears partial state")
             }
             try require(manager!.records[0].progress == 1 && manager!.records[0].audioLanguage == "es", "completion progress and original film audio")
-            try require(peak <= 32, "batch stays bounded")
+            try require(peak <= 32, "foreground batch stays bounded")
             print("PASS: actual DownloadManager \(scenario), resolutions=\(DownloadHarness.generation), peakQueued=\(peak), files=\(manager!.records[0].filesCompleted)")
             manager = nil
         }
@@ -202,6 +234,61 @@ final class MediaRelay: @unchecked Sendable {
             }
             print("PASS: actual DownloadManager \(scenario), safe progressive playback or online fallback")
         }
+        DownloadHarness.root = URL(fileURLWithPath: CommandLine.arguments[1]).appendingPathComponent("prefill")
+        DownloadHarness.scenario = "prefill"; DownloadHarness.generation = 0
+        UIApplication.shared.applicationState = .active
+        let manager = DownloadManager()
+        try await until("prefill restore") { !manager.isRestoring }
+        let id = try manager.enqueue(PlaybackRequest(item: MediaItem(tmdbID: 3, mediaType: .movie, title: "prefill")))
+        try await until("foreground batch") { manager.records[0].state == .downloading }
+        try require(manager.taskCountForChecks <= 32, "foreground starts with ordered 32-task window")
+        let gate = DownloadGate(); manager.holdDeliveryForChecks(gate)
+        try await until("hold delegate delivery") { gate.waiting }
+        UIApplication.shared.applicationState = .inactive
+        UIApplication.shared.grantsBackgroundTime = false
+        NotificationCenter.default.post(name: UIApplication.willResignActiveNotification, object: nil)
+        try require(manager.taskCountForChecks <= 32 && UIApplication.shared.assertions.isEmpty, "denied background time preserves existing tasks")
+        UIApplication.shared.grantsBackgroundTime = true
+        UIApplication.shared.backgroundTimeRemaining = 0
+        NotificationCenter.default.post(name: UIApplication.willResignActiveNotification, object: nil)
+        try require(manager.taskCountForChecks <= 32 && UIApplication.shared.assertions.isEmpty, "exhausted time stops prefill and ends the assertion")
+        UIApplication.shared.backgroundTimeRemaining = 60
+        NotificationCenter.default.post(name: UIApplication.willResignActiveNotification, object: nil)
+        try require(manager.taskCountForChecks == 500, "pre-suspension lifecycle queues 500 tasks before background")
+        try require(UIApplication.shared.assertions.isEmpty && UIApplication.shared.backgroundTasksBegun == UIApplication.shared.backgroundTasksEnded, "background assertions end exactly once")
+        UIApplication.shared.applicationState = .background
+        NotificationCenter.default.post(name: UIApplication.didEnterBackgroundNotification, object: nil)
+        try await until("500 staged completions") { manager.pendingForChecks >= 500 }
+        let before = manager.records[0].bytesReceived
+        var backgroundFinished = 0, filesAtCompletion = 0
+        manager.handleBackgroundEvents(identifier: DownloadManager.sessionIdentifier) {
+            backgroundFinished += 1; filesAtCompletion = manager.finishedCountForChecks
+        }
+        DownloadHarness.progressPublications = 0
+        let logStart = RemoteLog.entries.count
+        UIApplication.shared.applicationState = .inactive
+        NotificationCenter.default.post(name: UIApplication.willEnterForegroundNotification, object: nil)
+        UIApplication.shared.applicationState = .active
+        manager.processQueue()
+        try require(manager.records[0].bytesReceived == before, "held backlog does not publish synthetic per-file progress")
+        manager.finishBackgroundForChecks()
+        gate.open()
+        try await until("foreground batch published") { RemoteLog.entries.dropFirst(logStart).contains { $0.1.contains("returning to foreground:") } }
+        try require(DownloadHarness.progressPublications == 1, "500 delivered completions publish progress once")
+        try require(manager.records[0].filesCompleted >= 500 && manager.records[0].bytesReceived >= manager.committedBytesForChecks, "UI jumps to committed disk total")
+        try require(manager.taskCountForChecks <= 32, "foreground refill returns to ordered 32-task window")
+        try await until("UIKit completion after commits") { backgroundFinished == 1 }
+        try require(filesAtCompletion >= 500 && backgroundFinished == 1, "background completion waits for committed files and fires once")
+        try require(RemoteLog.entries.contains { $0.1.contains("background wake:") && $0.1.contains("500 completions delivered") }, "wake completion count logged")
+        try require(RemoteLog.entries.contains { $0.1.contains("app entering background:") && $0.1.contains("500") }, "queued task count logged")
+        UIApplication.shared.applicationState = .background
+        var secondWakeFinished = false
+        manager.handleBackgroundEvents(identifier: DownloadManager.sessionIdentifier) { secondWakeFinished = true }
+        try require(manager.taskCountForChecks > 32 && manager.taskCountForChecks <= 500, "background wake fills a large batch in one go")
+        manager.cancel(id)
+        manager.finishBackgroundForChecks()
+        try await until("second wake completion") { secondWakeFinished }
+        print("PASS: 500-task foreground prefill, balanced execution assertions, staged backlog, single UI publication, foreground ordering, wake completion and lifecycle logs")
         try require(RemoteLog.entries.contains { $0.0 == "info" && $0.1.contains("via HEAD") }, "size method is logged")
         try require(RemoteLog.entries.contains { $0.0 == "warning" && $0.1.contains("retry 1/3") }, "retry warning is logged")
         try require(RemoteLog.entries.contains { $0.0 == "warning" && $0.1.contains("expired link") }, "expired source refresh is logged")

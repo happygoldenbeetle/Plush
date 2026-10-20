@@ -88,14 +88,28 @@ RemoteLog records partial HLS segment counts/ready minutes or MP4 available byte
 * Downloads use an iOS background URLSession directly against the provider, never the playback
   relay. No player or media warmup is started. KissKH may still need its existing blocked-media
   token WebView while preparing a source.
-* One title at a time, at most 32 queued background file tasks per active title and a four
-  connection limit per host, Wi-Fi only by default. Never enqueue the whole HLS catalog.
+* One title at a time, a 32-task ordered window in the foreground, and up to 500 queued file
+  tasks when leaving the foreground or refilling during a background wake. The four connection
+  limit per host and Wi-Fi default remain unchanged; queued tasks are not simultaneous sockets.
   Transfer bodies go to disk. Offline serving uses one 64 KB chunk per socket write.
   HLS requests interleave renditions from the start, with keys/maps before their segments. The
-  scheduling window remains anchored at the first unfinished resource while retries run.
+  foreground window remains anchored at the first unfinished resource while retries run.
+  Already queued background tasks continue when the app returns; new foreground tasks use 32.
+* DownloadManager observes willResignActive to prepare tasks before background discretionary
+  scheduling applies, and didEnterBackground as a fallback. A short UIKit execution assertion
+  surrounds queue creation, with a two-second deadline and a remaining-time check, then ends
+  exactly once. If time is denied/exhausted, existing tasks remain intact. An assertion does
+  not make transfers created in the background nondiscretionary; iOS still decides their timing.
 * Preparation/resolution requires the app to be running. iOS owns scheduled file transfers and
   can wake the app to commit files/schedule more segments. The app delegate reconnects the
   background session. iOS scheduling and force quitting can delay work until the next launch.
+* The delegate counts pending terminal callbacks before they reach the main actor. File
+  validation/commit remains serial, but backlog progress, ready duration and playback snapshots
+  publish at delivery boundaries rather than per segment. Foreground entry adds a barrier on
+  the delegate queue and the main actor delivery chain. Background event delivery waits for
+  its finish marker, refills a large batch, publishes/persists progress and only then calls
+  UIKit's completion handler. Live foreground progress retains its normal throttling.
+  RemoteLog reports background queue counts, wake completion counts and foreground drain time.
 * Pause suspends scheduled tasks and preserves completed files. HTTP 408/429/5xx and transient
   networking errors receive three retries with 2/8/30 second minimum delays. Retry-After is
   honored up to five minutes; background tasks own the delay via earliestBeginDate.
@@ -187,7 +201,7 @@ python3 Verification/DownloadSizeFixture.py
 The manager fixture runs production recovery/delegate/file logic with small HTTP transfers,
 substituting UIKit state, the storage root, provider resolution and the iOS-only background
 transport. It verifies 503 recovery, 403 while backgrounded, relaunch, preserved segment request
-counts, a 32-task cap, retry exhaustion/manual retry, and safe restart after AES key rotation.
+counts, the 32-task foreground window, retry exhaustion/manual retry, and safe restart after AES key rotation.
 It also verifies early exact HEAD totals, legacy DownloadRecord decoding, persisted estimate
 flags, exact completion sizes, and RemoteLog diagnostics. The HEAD-only size fixture checks
 headers, eight-probe concurrency, timeout/cancellation, unsupported/missing HEAD lengths,
@@ -201,7 +215,12 @@ EVENT checks cover append-only growth, gaps, audio alignment, subtitles, rotatin
 source refresh, completion, pinned file lifetime, MP4 atom ordering and progressive append.
 The manager fixture checks paused partial playback via the unchanged API, EVENT growth through
 completion, default duration decoding, removal/cleanup, and front/tail-moov MP4 playback/fallback.
-It does not emulate iOS background scheduling or earliestBeginDate timing.
+Its 700-segment case holds delivery while HTTP transfers finish, verifies 500 tasks prepared
+before background, denied/exhausted execution time, balanced assertion release, a single progress
+publication for 500 staged completions, restored foreground scheduling, large wake refill, lifecycle
+logs and UIKit completion after file commits. The fixture uses Linux's local temporary filesystem
+so Windows mount metadata latency does not dominate drain timing. It does not emulate Apple's
+background daemon, discretion policies, actual suspension or earliestBeginDate timing.
 
 `DownloadLiveChecks.swift` is an opt-in HTTP-only compatibility check for VixSrc HLS and
 MovieBox MP4. Compile it with StreamSupport, StreamProviders, StreamPlaylist, DownloadPlan
@@ -214,3 +233,5 @@ and transfer, retry an expired link, delete, and play/seek in airplane mode. Ver
 Korean audio and English HLS captions. Do not infer physical device success from a build.
 Also play an active/paused download, reach the saved edge and resume downloading, complete it
 without reopening the player, and verify audio/subtitles, seeking, PiP and relay cleanup.
+For background throughput, leave during a long HLS download, confirm the queued-count log,
+remain away beyond 32 segments, then reopen and check that progress jumps to committed bytes.

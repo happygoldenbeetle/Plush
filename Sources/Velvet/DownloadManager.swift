@@ -91,12 +91,23 @@ struct DownloadRecord: Identifiable, Codable, Sendable {
     @ObservationIgnored private let backgroundEvents = DownloadBackgroundEvents()
     @ObservationIgnored private var refreshWake: Task<Void, Never>?
     private static let batchSize = 32
+    private static let backgroundBatchSize = 500
+    @ObservationIgnored private let lifecycle = DownloadLifecycleObservers()
+    @ObservationIgnored private var backgroundDelivery = false
+    @ObservationIgnored private var backgroundCompletions = 0
+    @ObservationIgnored private var deliveredCompletions = 0
+    @ObservationIgnored private var foregroundCatchUp: (started: Date, baseline: Int, fenceReached: Bool)?
+    @ObservationIgnored private var dirtyProgress = Set<UUID>()
+    @ObservationIgnored private var publishingDeliveryBatch = false
+    @ObservationIgnored private var queueingBackgroundTasks = false
+    @ObservationIgnored private var backgroundAssertion: UIBackgroundTaskIdentifier = .invalid
     @ObservationIgnored private var loadedRecords = true
     @ObservationIgnored private var lastCheckpoint = Date.distantPast
 
     private init() {
         root = FileManager.default.urls(for: .applicationSupportDirectory, in: .userDomainMask)[0].appendingPathComponent("Downloads", isDirectory: true)
-        bridge = DownloadDelegate(incoming: root.appendingPathComponent("Incoming", isDirectory: true))
+        let queue = OperationQueue(); queue.maxConcurrentOperationCount = 1
+        bridge = DownloadDelegate(incoming: root.appendingPathComponent("Incoming", isDirectory: true), queue: queue)
         do {
             try Self.prepareDirectory(root)
             try Self.prepareDirectory(root.appendingPathComponent("Incoming", isDirectory: true))
@@ -111,9 +122,15 @@ struct DownloadRecord: Identifiable, Codable, Sendable {
         config.sessionSendsLaunchEvents = true; config.isDiscretionary = false
         config.httpMaximumConnectionsPerHost = 4; config.httpCookieStorage = nil; config.urlCache = nil
         config.timeoutIntervalForRequest = 60; config.timeoutIntervalForResource = 7 * 24 * 60 * 60
-        let queue = OperationQueue(); queue.maxConcurrentOperationCount = 1
         bridge.owner = self
         session = URLSession(configuration: config, delegate: bridge, delegateQueue: queue)
+        lifecycle.observe(UIApplication.willResignActiveNotification) { [weak self] in self?.prepareForBackground() }
+        lifecycle.observe(UIApplication.didEnterBackgroundNotification) { [weak self] in
+            guard let self else { return }
+            self.prepareForBackground()
+            RemoteLog.info("download", "app entering background: \(self.active.count) download tasks queued")
+        }
+        lifecycle.observe(UIApplication.willEnterForegroundNotification) { [weak self] in self?.beginForegroundCatchUp() }
         restoration = Task { [weak self] in await self?.restore() }
     }
 
@@ -267,8 +284,46 @@ struct DownloadRecord: Identifiable, Codable, Sendable {
 
     func handleBackgroundEvents(identifier: String, completion: @escaping () -> Void) {
         guard identifier == Self.sessionIdentifier else { completion(); return }
-        backgroundEvents.attach(completion)
+        backgroundDelivery = true
+        RemoteLog.info("download", "background wake: delivering download events (\(bridge.pendingCompletions) completions queued)")
+        backgroundEvents.attach { [weak self] in self?.backgroundDelivery = false; completion() }
+        pump(handlingWake: true)
         // Accessing shared recreates the original background session before handling its events.
+    }
+
+    private func prepareForBackground() {
+        guard !isRestoring, records.contains(where: { $0.state == .downloading }), backgroundAssertion == .invalid else { return }
+        // willResignActive runs before background discretionary scheduling applies. The
+        // assertion only provides execution time; it does not change isDiscretionary rules.
+        backgroundAssertion = UIApplication.shared.beginBackgroundTask(withName: "Queue download segments") { [weak self] in
+            Task { @MainActor in self?.endBackgroundAssertion() }
+        }
+        guard backgroundAssertion != .invalid else {
+            RemoteLog.warning("download", "background queue setup: execution time was not granted; \(active.count) tasks remain queued")
+            return
+        }
+        queueingBackgroundTasks = true
+        let before = active.count, deadline = Date.now.addingTimeInterval(2)
+        for record in records where record.state == .downloading {
+            schedule(record.id, limit: Self.backgroundBatchSize, deadline: deadline,
+                     canComplete: !publishingDeliveryBatch && !backgroundDelivery && dirtyProgress.isEmpty)
+        }
+        queueingBackgroundTasks = false
+        RemoteLog.info("download", "preparing background: \(active.count) download tasks queued (\(max(0, active.count - before)) added)")
+        checkpoint(); endBackgroundAssertion()
+    }
+    private func endBackgroundAssertion() {
+        guard backgroundAssertion != .invalid else { return }
+        let identifier = backgroundAssertion; backgroundAssertion = .invalid
+        UIApplication.shared.endBackgroundTask(identifier)
+    }
+    private func beginForegroundCatchUp() {
+        guard foregroundCatchUp == nil else { return }
+        foregroundCatchUp = (.now, deliveredCompletions, false)
+        bridge.fence { owner in
+            owner.foregroundCatchUp?.fenceReached = true
+            await owner.deliveriesDrained()
+        }
     }
 
     private func restore() async {
@@ -315,8 +370,11 @@ struct DownloadRecord: Identifiable, Codable, Sendable {
         isRestoring = false; checkpoint(); processQueue()
     }
 
-    private func pump() {
+    private func pump(deliveringBatch: Bool = false, handlingWake: Bool = false) {
         guard !isRestoring, storageError == nil, preparingID == nil else { return }
+        guard !publishingDeliveryBatch || deliveringBatch else { return }
+        guard !backgroundDelivery || deliveringBatch || handlingWake else { return }
+        guard bridge.pendingCompletions == 0 || queueingBackgroundTasks else { return }
         if let record = records.first(where: { $0.state == .downloading }) { schedule(record.id); return }
         let background = UIApplication.shared.applicationState == .background
         guard let next = records.reversed().first(where: {
@@ -435,19 +493,24 @@ struct DownloadRecord: Identifiable, Codable, Sendable {
         }
     }
 
-    private func schedule(_ id: UUID) {
+    private func schedule(_ id: UUID, limit: Int? = nil, deadline: Date? = nil, canComplete: Bool = true) {
         guard let i = index(id), records[i].state == .downloading, let plan = plans[id] else { return }
         ensureSize(id)
         let record = records[i]
         for (token, task) in active where token.hasPrefix(id.uuidString + "/") && task.state == .suspended { task.resume() }
         let done = finished[id] ?? [:], omitted = skipped[id] ?? []
-        if plan.resources.allSatisfy({ done[$0.name] != nil || omitted.contains($0.name) }) { complete(id); return }
+        if plan.resources.allSatisfy({ done[$0.name] != nil || omitted.contains($0.name) }) {
+            if canComplete { complete(id) }; return
+        }
         let busy = Set(active.keys.compactMap { identify($0) }.filter { $0.0 == id }.map { $0.2 })
-        var slots = Self.batchSize - busy.count
+        let background = foregroundCatchUp == nil && UIApplication.shared.applicationState != .active && (UIApplication.shared.applicationState == .background || backgroundDelivery)
+        let batch = limit ?? (background ? Self.backgroundBatchSize : Self.batchSize)
+        var slots = batch - busy.count
         let ordered = (plan.hls ? events[id]?.orderedResources : nil) ?? plan.resources
         // A retry at the front must not let thousands of later segments race ahead.
-        let window = ordered.drop(while: { done[$0.name] != nil || omitted.contains($0.name) }).prefix(Self.batchSize)
+        let window = ordered.drop(while: { done[$0.name] != nil || omitted.contains($0.name) }).prefix(batch)
         for resource in window where done[resource.name] == nil && !omitted.contains(resource.name) {
+            if let deadline, Date.now >= deadline || UIApplication.shared.backgroundTimeRemaining < 1 { break }
             let token = token(record, resource.name)
             guard !busy.contains(resource.name) else { continue }; guard slots > 0 else { break }
             var request = resource.request(allowsCellular: record.options.allowsCellular)
@@ -531,9 +594,7 @@ struct DownloadRecord: Identifiable, Codable, Sendable {
             } else { active[token] = nil; metrics[token] = nil; fail(id, message: Self.message(error), details: DownloadDiagnostics.error(error)); pump(); return }
         }
         active[token] = nil; metrics[token] = nil
-        events[id]?.advance(finished: Set((finished[id] ?? [:]).keys))
-        if let i = index(id) { records[i].playableSeconds = events[id]?.playableSeconds ?? 0 }
-        await refreshPlayback(id)
+        dirtyProgress.insert(id)
         updateProgress(id, force: true); checkpoint(force: false); pump()
     }
 
@@ -550,6 +611,7 @@ struct DownloadRecord: Identifiable, Codable, Sendable {
     private func handleFailure(token: String, failure: DownloadFailure) {
         guard active[token] != nil, let (id, _, name) = identify(token), let i = index(id) else { return }
         active[token] = nil; metrics[token] = nil
+        dirtyProgress.insert(id)
         guard ![.paused, .cancelled, .failed, .completed].contains(records[i].state) else { return }
         let optional = plans[id]?.resources.first(where: { $0.name == name })?.optional == true
         let background = UIApplication.shared.applicationState == .background
@@ -595,12 +657,48 @@ struct DownloadRecord: Identifiable, Codable, Sendable {
 
     fileprivate func finishedBackgroundEvents() async {
         await restoration?.value
+        await publishDeliveredProgress(boundary: true)
+        RemoteLog.info("download", "background wake: \(backgroundCompletions) completions delivered; \(active.count) download tasks queued")
+        backgroundCompletions = 0
         checkpoint()
         backgroundEvents.didFinish()
     }
 
-    private func updateProgress(_ id: UUID, force: Bool = false) {
+    fileprivate func completionDelivered() {
+        deliveredCompletions += 1
+        if backgroundDelivery || UIApplication.shared.applicationState == .background { backgroundCompletions += 1 }
+    }
+    fileprivate func deliveriesDrained() async {
+        guard bridge.pendingCompletions == 0, !backgroundDelivery else { return }
+        await publishDeliveredProgress()
+    }
+    private func publishDeliveredProgress(boundary: Bool = false) async {
+        let ids = dirtyProgress
+        publishingDeliveryBatch = true
+        for id in ids {
+            events[id]?.advance(finished: Set((finished[id] ?? [:]).keys))
+            if let i = index(id) { records[i].playableSeconds = events[id]?.playableSeconds ?? 0 }
+            await refreshPlayback(id)
+        }
+        publishingDeliveryBatch = false
+        guard boundary || (bridge.pendingCompletions == 0 && (foregroundCatchUp?.fenceReached ?? true)) else { return }
+        // Refill once at a delivery boundary; suppress schedule's own forced updates.
+        publishingDeliveryBatch = true; pump(deliveringBatch: true); publishingDeliveryBatch = false
+        let ready = dirtyProgress; dirtyProgress.removeAll()
+        for id in ready { updateProgress(id, force: true, deliveredBatch: true) }
+        if let catchUp = foregroundCatchUp, catchUp.fenceReached {
+            let seconds = Date.now.timeIntervalSince(catchUp.started)
+            RemoteLog.info("download", "returning to foreground: \(deliveredCompletions - catchUp.baseline) segment completions processed in \(String(format: "%.3f", seconds)) s")
+            foregroundCatchUp = nil
+        }
+        if !ready.isEmpty { checkpoint() }
+    }
+
+    private func updateProgress(_ id: UUID, force: Bool = false, deliveredBatch: Bool = false) {
         guard let i = index(id), ![.completed, .cancelled, .failed].contains(records[i].state) else { return }
+        if !deliveredBatch && (bridge.pendingCompletions > 0 || publishingDeliveryBatch || foregroundCatchUp != nil || backgroundDelivery) {
+            dirtyProgress.insert(id); return
+        }
         if !force, Date.now.timeIntervalSince(lastProgress[id] ?? .distantPast) < 0.25 { return }
         lastProgress[id] = .now
         let done = finished[id] ?? [:], omitted = skipped[id] ?? []
@@ -745,12 +843,26 @@ private final class DownloadDelegate: NSObject, URLSessionDownloadDelegate, @unc
     private var delivery: Task<Void, Never>?
     private var lastProgress: [Int: Date] = [:]
     private var resumedOffsets: [Int: Int64] = [:]
-    init(incoming: URL) { self.incoming = incoming }
-    private func deliver(_ action: @escaping @MainActor @Sendable (DownloadManager) async -> Void) {
+    private let queue: OperationQueue
+    private let completions = DownloadPendingCompletions()
+    var pendingCompletions: Int { completions.count }
+    init(incoming: URL, queue: OperationQueue) { self.incoming = incoming; self.queue = queue }
+    func fence(_ action: @escaping @MainActor @Sendable (DownloadManager) async -> Void) {
+        queue.addBarrierBlock { [self] in deliver(action) }
+    }
+    private func deliver(terminal: Bool = false, _ action: @escaping @MainActor @Sendable (DownloadManager) async -> Void) {
+        if terminal { completions.add() }
         let previous = delivery
         delivery = Task { @MainActor [weak self] in
             await previous?.value
-            if let owner = self?.owner { await action(owner) }
+            guard let self else { return }
+            if let owner = self.owner {
+                await action(owner)
+                if terminal {
+                    owner.completionDelivered()
+                    if self.completions.finish() { await owner.deliveriesDrained() }
+                }
+            } else if terminal { _ = self.completions.finish() }
         }
     }
     func urlSession(_ session: URLSession, downloadTask: URLSessionDownloadTask, didFinishDownloadingTo location: URL) {
@@ -764,13 +876,13 @@ private final class DownloadDelegate: NSObject, URLSessionDownloadDelegate, @unc
             let contentRange = response?.value(forHTTPHeaderField: "Content-Range")
             let requestedRange = downloadTask.originalRequest?.value(forHTTPHeaderField: "Range")
             let resumedOffset = resumedOffsets[downloadTask.taskIdentifier]
-            deliver { await $0.downloaded(token: token, file: stage, status: status, retryAfter: retryAfter, contentRange: contentRange,
+            deliver(terminal: true) { await $0.downloaded(token: token, file: stage, status: status, retryAfter: retryAfter, contentRange: contentRange,
                                           requestedRange: requestedRange, resumedOffset: resumedOffset) }
         } catch {
             var failure = DownloadFailure(error: error)
             failure.detail = "The downloaded file could not be saved. Check available storage."
             let captured = failure
-            deliver { await $0.transferFailed(token: token, failure: captured) }
+            deliver(terminal: true) { await $0.transferFailed(token: token, failure: captured) }
         }
     }
     func urlSession(_ session: URLSession, downloadTask: URLSessionDownloadTask, didWriteData bytesWritten: Int64, totalBytesWritten: Int64, totalBytesExpectedToWrite: Int64) {
@@ -791,11 +903,31 @@ private final class DownloadDelegate: NSObject, URLSessionDownloadDelegate, @unc
         resumedOffsets[task.taskIdentifier] = nil
         guard let error, let token = task.taskDescription else { return }
         let failure = DownloadFailure(error: error)
-        deliver { await $0.transferFailed(token: token, failure: failure) }
+        deliver(terminal: true) { await $0.transferFailed(token: token, failure: failure) }
     }
     func urlSessionDidFinishEvents(forBackgroundURLSession session: URLSession) {
         deliver { await $0.finishedBackgroundEvents() }
     }
+}
+
+/// File callbacks enqueue off the main actor, ahead of potentially slow validation/commits.
+/// This counter lets the UI publish at the end of that delivery batch instead of per file.
+private final class DownloadPendingCompletions: @unchecked Sendable {
+    private let lock = NSLock()
+    private var pending = 0
+    var count: Int { lock.withLock { pending } }
+    func add() { lock.withLock { pending += 1 } }
+    func finish() -> Bool { lock.withLock { pending -= 1; return pending == 0 } }
+}
+
+private final class DownloadLifecycleObservers: @unchecked Sendable {
+    private var tokens: [NSObjectProtocol] = []
+    @MainActor func observe(_ name: Notification.Name, action: @escaping @MainActor @Sendable () -> Void) {
+        tokens.append(NotificationCenter.default.addObserver(forName: name, object: nil, queue: .main) { _ in
+            MainActor.assumeIsolated { action() }
+        })
+    }
+    deinit { for token in tokens { NotificationCenter.default.removeObserver(token) } }
 }
 
 private extension URLSession {

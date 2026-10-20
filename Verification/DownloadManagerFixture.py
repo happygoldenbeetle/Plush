@@ -103,7 +103,7 @@ class Handler(http.server.BaseHTTPRequestHandler):
             elif scenario.startswith('exhausted') and parsed.path == '/seg8.ts' and scenario not in fixed:
                 time.sleep(0.1); status = 503
             else:
-                time.sleep(0.02)
+                time.sleep(0.5 if scenario == 'prefill' and int(parsed.path.removeprefix('/seg').removesuffix('.ts')) >= 480 else 0.02)
         self.send_response(status)
         if status == 206:
             self.send_header('Content-Range', f'bytes {start}-{end}/{range_total}')
@@ -114,7 +114,9 @@ class Handler(http.server.BaseHTTPRequestHandler):
         except (BrokenPipeError, ConnectionResetError):
             pass
 
-with tempfile.TemporaryDirectory(prefix='velvet-recovery-', dir=ROOT / '.build') as temp:
+# Use Linux's local filesystem, not the Windows mount: hundreds of metadata operations
+# over /mnt/d otherwise dominate the test's delegate-drain timing.
+with tempfile.TemporaryDirectory(prefix='velvet-recovery-') as temp:
     folder = pathlib.Path(temp)
     source = (ROOT / 'Sources/Velvet/DownloadManager.swift').read_text()
     substitutions = {
@@ -126,11 +128,23 @@ with tempfile.TemporaryDirectory(prefix='velvet-recovery-', dir=ROOT / '.build')
         'attributes: [.protectionKey: FileProtectionType.completeUntilFirstUserAuthentication]': 'attributes: nil',
         'URLRequest(url: key.url)': 'URLRequest(url: DownloadHarness.route(key.url))',
         'task.earliestBeginDate = recoveries[id]?.retries[resource.name]?.notBefore': '// earliestBeginDate unavailable on Linux; policy tested independently',
+        'queue: .main) { _ in': 'queue: nil) { _ in',  # Test notifications are posted directly on MainActor.
     }
     for old, new in substitutions.items():
         assert old in source, f'Platform seam changed: {old}'
         source = source.replace(old, new)
-    source += '\n@MainActor extension DownloadManager { var taskCountForChecks: Int { active.count }; var partialBytesForChecks: Int64 { partialBytes.values.flatMap { $0.values }.reduce(0, +) } }\n'
+    source = source.replace('lastProgress[id] = .now', 'lastProgress[id] = .now; DownloadHarness.progressPublications += 1')
+    source += '''
+@MainActor extension DownloadManager {
+    var taskCountForChecks: Int { active.count }
+    var finishedCountForChecks: Int { finished.values.map { $0.count }.reduce(0, +) }
+    var committedBytesForChecks: Int64 { finished.values.flatMap { $0.values }.reduce(0, +) }
+    var pendingForChecks: Int { bridge.pendingCompletions }
+    var partialBytesForChecks: Int64 { partialBytes.values.flatMap { $0.values }.reduce(0, +) }
+    func holdDeliveryForChecks(_ gate: DownloadGate) { bridge.fence { _ in await gate.wait() } }
+    func finishBackgroundForChecks() { bridge.fence { await $0.finishedBackgroundEvents() } }
+}
+'''
     adapted = folder / 'DownloadManager.swift'
     adapted.write_text(source)
     plan = (ROOT / 'Sources/Velvet/DownloadPlan.swift').read_text()

@@ -1,6 +1,6 @@
 {
-  "build": 184,
-  "version": "1.0.184",
-  "notes": "Play downloads while they download; shows how much is ready",
+  "build": 185,
+  "version": "1.0.185",
+  "notes": "Queue larger background download batches before suspension and coalesce progress after callback backlogs",
   "ipa": "com.spotify.client.ipa"
 }
