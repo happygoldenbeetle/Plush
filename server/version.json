@@ -1,6 +1,6 @@
 {
-  "build": 140,
-  "version": "1.0.140",
-  "notes": "Details page: Trailer, Play and My List as glass circles like the Home hero.",
+  "build": 141,
+  "version": "1.0.141",
+  "notes": "Episode preview tap plays it, soft haptics, Episodes heading no longer squeezed",
   "ipa": "com.spotify.client.ipa"
 }

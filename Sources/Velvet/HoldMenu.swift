@@ -246,6 +246,126 @@ struct MediaPreview: View {
 
 /// A cast member's card with a hold menu (View Profile, Share) over a preview of them; tapping the
 /// card or the preview opens their page. Same UIKit context menu as `HoldMenuCard`.
+/// An episode row with a hold menu: tapping it or its preview plays the episode, with a soft tap
+/// felt either way.
+struct EpisodeHoldCard<Card: View, Preview: View>: UIViewRepresentable {
+    let title: String
+    let shareURL: URL
+    let play: @MainActor () -> Void
+    @ViewBuilder let card: () -> Card
+    @ViewBuilder let preview: () -> Preview
+
+    func makeCoordinator() -> Coordinator { Coordinator(parent: self) }
+
+    func makeUIView(context: Context) -> UIView {
+        let host = UIHostingController(rootView: AnyView(card()))
+        host.view.backgroundColor = .clear
+        host.sizingOptions = .intrinsicContentSize
+        host.view.tintColor = .white
+        host.view.addInteraction(UIContextMenuInteraction(delegate: context.coordinator))
+        host.view.addGestureRecognizer(UITapGestureRecognizer(target: context.coordinator, action: #selector(Coordinator.tapped)))
+        host.view.isAccessibilityElement = true
+        host.view.accessibilityLabel = title
+        host.view.accessibilityTraits = .button
+        context.coordinator.host = host
+        return host.view
+    }
+
+    func updateUIView(_ view: UIView, context: Context) {
+        context.coordinator.parent = self
+        context.coordinator.host?.rootView = AnyView(card())
+        view.accessibilityLabel = title
+    }
+
+    func sizeThatFits(_ proposal: ProposedViewSize, uiView: UIView, context: Context) -> CGSize? {
+        context.coordinator.host?.sizeThatFits(in: CGSize(
+            width: proposal.width ?? .greatestFiniteMagnitude,
+            height: proposal.height ?? .greatestFiniteMagnitude
+        ))
+    }
+
+    @MainActor
+    final class Coordinator: NSObject, UIContextMenuInteractionDelegate {
+        var parent: EpisodeHoldCard
+        var host: UIHostingController<AnyView>?
+
+        init(parent: EpisodeHoldCard) { self.parent = parent }
+
+        @objc func tapped() {
+            UIImpactFeedbackGenerator(style: .soft).impactOccurred()
+            parent.play()
+        }
+
+        func contextMenuInteraction(
+            _ interaction: UIContextMenuInteraction,
+            configurationForMenuAtLocation location: CGPoint
+        ) -> UIContextMenuConfiguration? {
+            let content = AnyView(parent.preview())
+            return UIContextMenuConfiguration(identifier: nil) {
+                let preview = UIHostingController(rootView: content)
+                preview.view.backgroundColor = .clear
+                preview.preferredContentSize = preview.sizeThatFits(in: CGSize(width: 320, height: CGFloat.greatestFiniteMagnitude))
+                return preview
+            } actionProvider: { [weak self] _ in
+                self?.menu()
+            }
+        }
+
+        /// Tapping the preview plays the episode, as tapping the row does.
+        func contextMenuInteraction(
+            _ interaction: UIContextMenuInteraction,
+            willPerformPreviewActionForMenuWith configuration: UIContextMenuConfiguration,
+            animator: any UIContextMenuInteractionCommitAnimating
+        ) {
+            UIImpactFeedbackGenerator(style: .soft).impactOccurred()
+            animator.preferredCommitStyle = .dismiss
+            animator.addCompletion { [weak self] in self?.parent.play() }
+        }
+
+        func contextMenuInteraction(
+            _ interaction: UIContextMenuInteraction,
+            configuration: UIContextMenuConfiguration,
+            highlightPreviewForItemWithIdentifier identifier: any NSCopying
+        ) -> UITargetedPreview? {
+            targetedPreview(for: interaction)
+        }
+
+        func contextMenuInteraction(
+            _ interaction: UIContextMenuInteraction,
+            configuration: UIContextMenuConfiguration,
+            dismissalPreviewForItemWithIdentifier identifier: any NSCopying
+        ) -> UITargetedPreview? {
+            targetedPreview(for: interaction)
+        }
+
+        private func targetedPreview(for interaction: UIContextMenuInteraction) -> UITargetedPreview? {
+            guard let view = interaction.view else { return nil }
+            let parameters = UIPreviewParameters()
+            parameters.backgroundColor = .clear
+            parameters.visiblePath = UIBezierPath(roundedRect: view.bounds, cornerRadius: 6)
+            return UITargetedPreview(view: view, parameters: parameters)
+        }
+
+        private func menu() -> UIMenu {
+            let play = UIAction(title: "Play Episode", image: UIImage(systemName: "play.fill")) { [weak self] _ in
+                self?.parent.play()
+            }
+            let share = UIAction(title: "Share", image: UIImage(systemName: "square.and.arrow.up")) { [weak self] _ in
+                self?.share()
+            }
+            return UIMenu(children: [play, share])
+        }
+
+        private func share() {
+            guard let source = host?.view, var presenter = source.window?.rootViewController else { return }
+            while let presented = presenter.presentedViewController { presenter = presented }
+            let sheet = UIActivityViewController(activityItems: [parent.shareURL], applicationActivities: nil)
+            sheet.popoverPresentationController?.sourceView = source
+            presenter.present(sheet, animated: true)
+        }
+    }
+}
+
 struct PersonHoldCard<Card: View>: UIViewRepresentable {
     let person: CastMember
     /// Corner radius of the card as it lifts.

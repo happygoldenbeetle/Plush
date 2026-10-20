@@ -307,8 +307,11 @@ struct DetailView: View {
         let season = selectedSeason ?? details.seasons.first!.seasonNumber
         return VStack(alignment: .leading, spacing: 14) {
             HStack {
+                // Never squeezed by a long season name: the dropdown shortens its name instead.
                 Text("Episodes").font(.title3.bold())
-                Spacer()
+                    .lineLimit(1)
+                    .fixedSize()
+                Spacer(minLength: 16)
                 // A single season has nothing to choose between: just say how many episodes.
                 if details.seasons.count == 1, let only = details.seasons.first {
                     Text(only.episodeCount == 1 ? "1 episode" : "\(only.episodeCount.formatted()) episodes")
@@ -331,7 +334,7 @@ struct DetailView: View {
                             .glassEffect(.regular, in: .capsule)
                             .contentShape(.capsule)
                     }
-                    .fixedSize()
+                    .fixedSize(horizontal: false, vertical: true)
                     .sensoryFeedback(.selection, trigger: season)
                 }
             }
@@ -484,7 +487,8 @@ private struct EpisodeRow: View {
 
     var body: some View {
         VStack(alignment: .leading, spacing: 8) {
-            HStack(spacing: 12) {
+            // Tap to play, hold for a bigger look with the rating and synopsis (tapping that plays too).
+            EpisodeHoldCard(title: "Episode \(episode.episodeNumber), \(episode.name)", shareURL: shareURL, play: play) {
                 HStack(spacing: 12) {
                     RemoteImage(url: TMDB.image(episode.stillPath ?? artwork, size: "w300"), fallbackText: "E\(episode.episodeNumber)")
                         .frame(width: 130, height: 73)
@@ -504,21 +508,8 @@ private struct EpisodeRow: View {
                     .frame(maxWidth: .infinity, alignment: .leading)
                 }
                 .contentShape(.rect)
-                .onTapGesture(perform: play)
-                .accessibilityAddTraits(.isButton)
-                .accessibilityAction { play() }
-                // Hold the still or title, like a poster on Home: a bigger look at the episode with
-                // its rating and synopsis, and a couple of actions.
-                .contextMenu {
-                    Button("Play Episode", systemImage: "play.fill", action: play)
-                    ShareLink(item: shareURL) {
-                        Label("Share", systemImage: "square.and.arrow.up")
-                    }
-                } preview: {
-                    preview
-                }
-                // Menu items take the tint; white like the poster hold menus, not the app's red.
-                .tint(.white)
+            } preview: {
+                preview
             }
         }
     }

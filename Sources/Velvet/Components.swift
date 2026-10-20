@@ -421,6 +421,7 @@ struct DropdownLabel: View {
         // Baseline-aligned small symbol: iOS centres it optically on the text, like an inline symbol.
         HStack(alignment: .firstTextBaseline, spacing: 4) {
             Text(title)
+                .lineLimit(1)
             Image(systemName: "chevron.down")
                 .imageScale(.small)
         }
