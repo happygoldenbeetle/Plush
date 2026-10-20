@@ -90,15 +90,22 @@ private struct ReleaseCard: View {
     var body: some View {
         HStack(alignment: .top, spacing: 12) {
             if showDate, let date {
-                VStack(spacing: 0) {
+                // The day as an outlined number, like the Top 10 ranks on Home.
+                VStack(spacing: 2) {
                     Text(date.formatted(.dateTime.month(.abbreviated)).uppercased())
                         .font(.caption.bold())
                         .foregroundStyle(.secondary)
                     Text(date.formatted(.dateTime.day()))
-                        .font(.title.bold())
-                        .foregroundStyle(.white)
+                        .font(.system(size: 44, weight: .black, design: .rounded))
+                        .foregroundStyle(Color.velvetBackground)
+                        .shadow(color: .white.opacity(0.9), radius: 0, x: 1, y: 1)
+                        .shadow(color: .white.opacity(0.9), radius: 0, x: -1, y: -1)
+                        .shadow(color: .white.opacity(0.9), radius: 0, x: 1, y: -1)
+                        .shadow(color: .white.opacity(0.9), radius: 0, x: -1, y: 1)
+                        .minimumScaleFactor(0.8)
+                        .lineLimit(1)
                 }
-                .frame(width: 44)
+                .frame(width: 52)
             }
 
             VStack(alignment: .leading, spacing: 10) {
@@ -119,15 +126,12 @@ private struct ReleaseCard: View {
                             .font(.headline)
                             .frame(width: 36, height: 36)
                             .contentTransition(.symbolEffect(.replace))
+                            .foregroundStyle(.white)
                     }
                     .buttonStyle(.glass)
+                    .tint(.white)
                 }
 
-                if showDate, let date {
-                    Text("Coming \(date.formatted(.dateTime.weekday(.wide).month(.wide).day()))")
-                        .font(.subheadline.weight(.semibold))
-                        .foregroundStyle(Color.velvetRed)
-                }
                 MetadataLine(parts: [item.mediaType.label] + Array(item.genreNames.prefix(2)), rating: IMDb.shared.rating(for: item))
                     .font(.caption)
                     .loadsIMDbRating(for: item)

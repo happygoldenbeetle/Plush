@@ -1,6 +1,6 @@
 {
-  "build": 117,
-  "version": "1.0.117",
-  "notes": "Faster seeking, Try Again keeps your place, Play restarts a finished video.",
+  "build": 118,
+  "version": "1.0.118",
+  "notes": "Coming Soon: outlined dates like Top 10, no red date line, white + button.",
   "ipa": "com.spotify.client.ipa"
 }
