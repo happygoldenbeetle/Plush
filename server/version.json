@@ -1,6 +1,6 @@
 {
-  "build": 161,
-  "version": "1.0.161",
-  "notes": "Downloads: play from episode list, estimated size for chunked downloads, Movies and Shows sections",
+  "build": 162,
+  "version": "1.0.162",
+  "notes": "Steadier size estimate for chunked downloads",
   "ipa": "com.spotify.client.ipa"
 }

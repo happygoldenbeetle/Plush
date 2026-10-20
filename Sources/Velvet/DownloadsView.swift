@@ -362,6 +362,27 @@ private struct SpinningRing: View {
     }
 }
 
+/// Keeps a chunked download's estimated size from jumping about: chunks differ in size, so the
+/// raw estimate shifts a few MB with each one. The shown figure is rounded and only moves when
+/// the estimate has changed by more than 8%.
+@MainActor enum SizeEstimate {
+    private static var shown: [UUID: Int64] = [:]
+
+    static func steady(_ estimate: Int64, for id: UUID) -> Int64 {
+        if let last = shown[id], abs(Double(estimate - last)) < Double(last) * 0.08 { return last }
+        shown[id] = estimate
+        return estimate
+    }
+
+    /// "1.2 GB", or to the nearest 50 MB below a gigabyte.
+    static func text(_ bytes: Int64) -> String {
+        let gb = Double(bytes) / 1_000_000_000
+        if gb >= 1 { return String(format: "%.1f GB", gb) }
+        let mb = max((Double(bytes) / 1_000_000 / 50).rounded() * 50, 50)
+        return "\(Int(mb)) MB"
+    }
+}
+
 extension DownloadRecord {
     var isActive: Bool { [.queued, .preparing, .downloading].contains(state) }
 
@@ -371,7 +392,7 @@ extension DownloadRecord {
     }
 
     /// "1h 52m · 1.2 GB · 720p" once saved, "45% · 540 MB of 1.2 GB" while downloading.
-    var statusText: String {
+    @MainActor var statusText: String {
         switch state {
         case .completed:
             var parts: [String] = []
@@ -391,8 +412,8 @@ extension DownloadRecord {
             // Chunked streams only know how many pieces there are, not their size: estimate the
             // total from what's arrived so far, once there's enough to go on.
             if progress >= 0.03, bytesReceived > 0 {
-                let estimate = Int64(Double(bytesReceived) / progress)
-                return "\(percent) · \(received) of about \(estimate.formatted(.byteCount(style: .file)))"
+                let estimate = SizeEstimate.steady(Int64(Double(bytesReceived) / progress), for: id)
+                return "\(percent) · \(received) of about \(SizeEstimate.text(estimate))"
             }
             return bytesReceived > 0 ? "\(percent) · \(received)" : percent
         case .preparing: return "Getting ready…"
