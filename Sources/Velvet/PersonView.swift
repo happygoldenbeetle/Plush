@@ -378,15 +378,18 @@ struct PersonSilhouette: View {
                     let w = geo.size.width, h = geo.size.height
                     let head = w * 0.38
                     let headY = h * 0.40
-                    let shoulders = CGSize(width: w * 0.82, height: w * 0.8)
+                    let shouldersWidth = w * 0.82
                     let shouldersTop = headY + head / 2 + w * 0.06
+                    // A dome with straight sides, long enough to run off the bottom edge in any
+                    // frame, so there's never a rounded bottom to the body.
+                    let shouldersHeight = h - shouldersTop + shouldersWidth
                     ZStack {
                         Circle()
                             .frame(width: head, height: head)
                             .position(x: w / 2, y: headY)
-                        Ellipse()
-                            .frame(width: shoulders.width, height: shoulders.height)
-                            .position(x: w / 2, y: shouldersTop + shoulders.height / 2)
+                        UnevenRoundedRectangle(topLeadingRadius: shouldersWidth / 2, topTrailingRadius: shouldersWidth / 2)
+                            .frame(width: shouldersWidth, height: shouldersHeight)
+                            .position(x: w / 2, y: shouldersTop + shouldersHeight / 2)
                     }
                 }
                 .foregroundStyle(.white.opacity(0.28))

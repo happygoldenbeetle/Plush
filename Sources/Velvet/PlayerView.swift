@@ -1,5 +1,6 @@
 import SwiftUI
 import AVKit
+import UniformTypeIdentifiers
 
 /// One rung of the stream's quality ladder, e.g. 1080p.
 struct QualityOption: Hashable {
@@ -59,6 +60,15 @@ struct QualityOption: Hashable {
     @ObservationIgnored private var pendingTracks: Choices?
     @ObservationIgnored private var brokeObserver: NSObjectProtocol?
     @ObservationIgnored private var stallTask: Task<Void, Never>?
+    /// The stream as the server sent it, with every quality; Auto plays this.
+    @ObservationIgnored private let originalAsset: AVURLAsset
+    /// The server's master playlist, fetched once the first time a quality is picked.
+    @ObservationIgnored private var masterPlaylist: String?
+    /// Serves the one-quality playlist for a picked quality (the resource loader holds it weakly).
+    @ObservationIgnored private var variantLoader: VariantPlaylistLoader?
+    @ObservationIgnored private var switchTask: Task<Void, Never>?
+    /// A quality carried over by Try Again, locked once the new stream's qualities are known.
+    @ObservationIgnored private var pendingLock: QualityOption?
     /// How long the player may sit buffering before it's treated as a lost connection.
     private static let stallLimit: Duration = .seconds(30)
 
@@ -70,7 +80,9 @@ struct QualityOption: Hashable {
     var atEnd: Bool { duration > 0 && current >= duration - 1 }
 
     init(url: URL, startAt: Double = 0, choices: Choices? = nil, failed: @escaping @MainActor (String) -> Void) {
-        let item = AVPlayerItem(url: url)
+        let asset = AVURLAsset(url: url)
+        let item = AVPlayerItem(asset: asset)
+        originalAsset = asset
         player = AVPlayer(playerItem: item)
         self.failed = failed
         if startAt > 0 {
@@ -83,6 +95,7 @@ struct QualityOption: Hashable {
             if let quality = choices.quality {
                 selectedQuality = quality
                 item.preferredMaximumResolution = Self.cap(for: quality)
+                pendingLock = quality
             }
             if choices.hasTracks { pendingTracks = choices }
         }
@@ -138,7 +151,15 @@ struct QualityOption: Hashable {
             let status = item.status
             let message = item.error?.localizedDescription ?? "This stream couldn't be played. Try again."
             Task { @MainActor in
-                if status == .failed { self?.failed(message) }
+                if status == .failed {
+                    // A locked quality that won't play falls back to the full stream capped at
+                    // that quality, rather than stopping playback.
+                    if let self, item.asset !== self.originalAsset {
+                        self.install(self.originalAsset, cap: self.selectedQuality.map(Self.cap), carrying: self.choices)
+                    } else {
+                        self?.failed(message)
+                    }
+                }
                 if status == .readyToPlay {
                     if let start = self?.startAt {
                         self?.startAt = nil
@@ -182,26 +203,49 @@ struct QualityOption: Hashable {
         if isPlaying { player.rate = value }
     }
 
-    /// Caps the stream at `option`'s resolution; `nil` returns to Auto. Picking a different
-    /// resolution from the one on screen reloads the stream at the same moment, as YouTube does, so
-    /// it shows within a second instead of after the 10–30 seconds already buffered have played.
-    /// Picking the one already playing, or Auto, just sets the cap and keeps the buffer.
+    /// Plays exactly `option`'s quality; `nil` returns to Auto. The player's own size limit is only
+    /// a ceiling (on a slow start it happily stays at 480p under a 1080p limit), so a picked quality
+    /// plays a copy of the stream's playlist that lists only that quality. The stream is reloaded
+    /// at the same moment, as YouTube does, so the change shows within a second.
     func selectQuality(_ option: QualityOption?) {
-        guard option != selectedQuality, let old = player.currentItem else { return }
+        guard option != selectedQuality else { return }
         selectedQuality = option
-        let cap = option.map(Self.cap) ?? .zero
-        guard let option, option.height != playingHeight else {
-            old.preferredMaximumResolution = cap
+        apply(option)
+    }
+
+    private func apply(_ option: QualityOption?) {
+        guard let current = player.currentItem else { return }
+        switchTask?.cancel()
+        // Back to Auto on the full stream: just lift the limit and keep what's buffered.
+        if option == nil, current.asset === originalAsset {
+            current.preferredMaximumResolution = .zero
             return
         }
+        let carried = choices
+        switchTask = Task { [weak self] in
+            var locked: AVURLAsset?
+            if let option { locked = await self?.lockedAsset(for: option) }
+            guard !Task.isCancelled, let self, self.selectedQuality == option else { return }
+            // No playlist to narrow down (or no match): the full stream, limited to that quality.
+            self.install(locked ?? self.originalAsset, cap: locked == nil ? option.map(Self.cap) : nil, carrying: carried)
+        }
+    }
+
+    /// Swaps in a new item for `asset` at the current moment, keeping the audio and subtitles.
+    private func install(_ asset: AVURLAsset, cap: CGSize?, carrying carried: Choices) {
+        guard let old = player.currentItem else { return }
         // Mid-switch, the new item's own time isn't there yet; the moment we're heading to is.
         let seconds = resumeAt ?? old.currentTime().seconds
         let time = CMTime(seconds: seconds.isFinite ? seconds : current, preferredTimescale: 600)
-        let item = AVPlayerItem(asset: old.asset)
-        item.preferredMaximumResolution = cap
-        // Keep the chosen audio and subtitle tracks.
-        for group in [audioGroup, subtitleGroup].compactMap({ $0 }) {
-            item.select(old.currentMediaSelection.selectedMediaOption(in: group), in: group)
+        let item = AVPlayerItem(asset: asset)
+        if let cap { item.preferredMaximumResolution = cap }
+        if asset === old.asset {
+            for group in [audioGroup, subtitleGroup].compactMap({ $0 }) {
+                item.select(old.currentMediaSelection.selectedMediaOption(in: group), in: group)
+            }
+        } else if carried.hasTracks {
+            // A different playlist has its own track objects: matched by name once they load.
+            pendingTracks = carried
         }
         resumeAt = time.seconds
         switchID += 1
@@ -214,6 +258,26 @@ struct QualityOption: Hashable {
                 self.resumeAt = nil
             }
         }
+    }
+
+    /// The stream with only `option`'s quality in its playlist, or nil if that can't be made.
+    private func lockedAsset(for option: QualityOption) async -> AVURLAsset? {
+        let base = originalAsset.url
+        if masterPlaylist == nil { masterPlaylist = await Self.fetchPlaylist(base) }
+        guard let master = masterPlaylist,
+              let single = VariantPlaylist.only(height: option.height, in: master, base: base) else { return nil }
+        let loader = VariantPlaylistLoader(playlist: Data(single.utf8))
+        let asset = AVURLAsset(url: URL(string: "\(VariantPlaylistLoader.scheme)://local/\(option.height)p-\(UUID().uuidString).m3u8")!)
+        asset.resourceLoader.setDelegate(loader, queue: .global(qos: .userInitiated))
+        variantLoader = loader
+        return asset
+    }
+
+    private static func fetchPlaylist(_ url: URL) async -> String? {
+        guard let (data, _) = try? await URLSession.shared.data(from: url),
+              let text = String(data: data, encoding: .utf8),
+              text.contains("#EXT-X-STREAM-INF") else { return nil }
+        return text
     }
 
     /// Largest picture size allowed for `quality` (any width, up to that height).
@@ -244,6 +308,9 @@ struct QualityOption: Hashable {
         itemObservation = nil
         tracksTask?.cancel()
         tracksTask = nil
+        switchTask?.cancel()
+        switchTask = nil
+        variantLoader = nil
         stallTask?.cancel()
         stallTask = nil
         if let brokeObserver { NotificationCenter.default.removeObserver(brokeObserver) }
@@ -290,7 +357,14 @@ struct QualityOption: Hashable {
                 }
             }
             self.refreshSelection()
-            self.qualities = heights.map { QualityOption(height: $0) }.sorted { $0.height > $1.height }
+            // A locked stream lists just its one quality; the menu keeps the full stream's list.
+            if asset === self.originalAsset {
+                self.qualities = heights.map { QualityOption(height: $0) }.sorted { $0.height > $1.height }
+                if let quality = self.pendingLock {
+                    self.pendingLock = nil
+                    self.apply(quality)
+                }
+            }
         }
     }
 
@@ -300,6 +374,85 @@ struct QualityOption: Hashable {
         subtitleOptions = (subtitleGroup?.options ?? []).filter { !$0.hasMediaCharacteristic(.containsOnlyForcedSubtitles) }
         selectedAudio = audioGroup.flatMap { item.currentMediaSelection.selectedMediaOption(in: $0) }
         selectedSubtitle = subtitleGroup.flatMap { item.currentMediaSelection.selectedMediaOption(in: $0) }
+    }
+}
+
+/// Narrows an HLS master playlist down to one quality. Everything else (audio and subtitle
+/// renditions, keys) is kept, and every address is made absolute so the copy works from anywhere.
+enum VariantPlaylist {
+    static func only(height: Int, in master: String, base: URL) -> String? {
+        var out: [String] = []
+        var kept = 0
+        let lines = master.components(separatedBy: .newlines).map { $0.trimmingCharacters(in: .whitespaces) }
+        var index = 0
+        while index < lines.count {
+            let line = lines[index]
+            if line.hasPrefix("#EXT-X-STREAM-INF") {
+                // The variant's address is the next line that isn't blank.
+                var next = index + 1
+                while next < lines.count, lines[next].isEmpty { next += 1 }
+                if next < lines.count, Self.height(of: line) == height {
+                    out.append(Self.absoluteURIs(in: line, base: base))
+                    out.append(Self.absolute(lines[next], base: base))
+                    kept += 1
+                }
+                index = next + 1
+                continue
+            }
+            if line.hasPrefix("#EXT-X-I-FRAME-STREAM-INF") {
+                // Trick-play variants aren't needed (and may be other qualities).
+            } else if line.hasPrefix("#") {
+                out.append(Self.absoluteURIs(in: line, base: base))
+            } else if !line.isEmpty {
+                out.append(Self.absolute(line, base: base))
+            }
+            index += 1
+        }
+        return kept > 0 ? out.joined(separator: "\n") + "\n" : nil
+    }
+
+    /// The height in `RESOLUTION=1920x1080`.
+    private static func height(of tag: String) -> Int? {
+        guard let range = tag.range(of: "RESOLUTION=") else { return nil }
+        let value = tag[range.upperBound...].prefix { $0.isNumber || $0 == "x" }
+        return value.split(separator: "x").last.flatMap { Int($0) }
+    }
+
+    private static func absolute(_ uri: String, base: URL) -> String {
+        URL(string: uri, relativeTo: base)?.absoluteString ?? uri
+    }
+
+    /// Rewrites a tag's `URI="…"` attribute (audio and subtitle renditions, keys) to be absolute.
+    private static func absoluteURIs(in tag: String, base: URL) -> String {
+        guard let start = tag.range(of: "URI=\""),
+              let end = tag[start.upperBound...].firstIndex(of: "\"") else { return tag }
+        let uri = String(tag[start.upperBound..<end])
+        return tag.replacingCharacters(in: start.upperBound..<end, with: absolute(uri, base: base))
+    }
+}
+
+/// Hands AVFoundation the one-quality playlist from memory, under a made-up address scheme. The
+/// video and audio segments it lists still load straight from the server.
+final class VariantPlaylistLoader: NSObject, AVAssetResourceLoaderDelegate, @unchecked Sendable {
+    static let scheme = "velvet-variant"
+    private let playlist: Data
+
+    init(playlist: Data) { self.playlist = playlist }
+
+    func resourceLoader(_ resourceLoader: AVAssetResourceLoader,
+                        shouldWaitForLoadingOfRequestedResource loadingRequest: AVAssetResourceLoadingRequest) -> Bool {
+        guard loadingRequest.request.url?.scheme == Self.scheme else { return false }
+        if let info = loadingRequest.contentInformationRequest {
+            info.contentType = UTType.m3uPlaylist.identifier
+            info.contentLength = Int64(playlist.count)
+            info.isByteRangeAccessSupported = false
+        }
+        if let request = loadingRequest.dataRequest {
+            let start = Int(request.requestedOffset)
+            if start < playlist.count { request.respond(with: playlist.subdata(in: start..<playlist.count)) }
+        }
+        loadingRequest.finishLoading()
+        return true
     }
 }
 

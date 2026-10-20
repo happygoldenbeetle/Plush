@@ -1,6 +1,6 @@
 {
-  "build": 137,
-  "version": "1.0.137",
-  "notes": "Fuller default profile picture with the head above center.",
+  "build": 138,
+  "version": "1.0.138",
+  "notes": "Picking a quality now plays exactly that quality; cleaner default profile picture.",
   "ipa": "com.spotify.client.ipa"
 }
