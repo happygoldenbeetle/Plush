@@ -1,6 +1,6 @@
 {
-  "build": 154,
-  "version": "1.0.154",
-  "notes": "Fix native HLS playback regression affecting Spider-Man: Brand New Day by correcting English audio selection flags.",
+  "build": 155,
+  "version": "1.0.155",
+  "notes": "New Downloads tab with storage overview",
   "ipa": "com.spotify.client.ipa"
 }
