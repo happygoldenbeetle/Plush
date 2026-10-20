@@ -5,9 +5,9 @@
 	<key>CFBundleDisplayName</key>
 	<string>Velvet</string>
 	<key>CFBundleShortVersionString</key>
-	<string>1.0.142</string>
+	<string>1.0.143</string>
 	<key>CFBundleVersion</key>
-	<string>142</string>
+	<string>143</string>
 	<key>HGUpdateServer</key>
 	<string>http://192.168.1.6:8080</string>
 	<key>NSAppTransportSecurity</key>
@@ -17,6 +17,10 @@
 	</dict>
 	<key>NSLocalNetworkUsageDescription</key>
 	<string>Velvet connects to your computer for video playback and app updates.</string>
+	<key>NSMicrophoneUsageDescription</key>
+	<string>Velvet listens when you tap the microphone to search by voice.</string>
+	<key>NSSpeechRecognitionUsageDescription</key>
+	<string>Velvet turns what you say into a search.</string>
 	<key>UISupportedInterfaceOrientations</key>
 	<array>
 		<string>UIInterfaceOrientationPortrait</string>
