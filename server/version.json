@@ -1,6 +1,6 @@
 {
-  "build": 164,
-  "version": "1.0.164",
-  "notes": "Downloaded episodes show their names, grouped by season",
+  "build": 165,
+  "version": "1.0.165",
+  "notes": "More room above downloaded episodes",
   "ipa": "com.spotify.client.ipa"
 }

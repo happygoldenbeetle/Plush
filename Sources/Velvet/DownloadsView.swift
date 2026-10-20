@@ -183,6 +183,8 @@ private struct ShowDownloadsView: View {
                 }
             }
         }
+        // Room under the back button, which a single season (no heading) otherwise sits against.
+        .contentMargins(.top, 14, for: .scrollContent)
         .task(id: Set(seasons)) {
             info = await EpisodeStills.load(for: item, seasons: Set(seasons))
         }
