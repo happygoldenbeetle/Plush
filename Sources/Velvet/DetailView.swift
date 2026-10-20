@@ -218,9 +218,18 @@ struct DetailView: View {
             .accessibilityLabel("Watch trailer")
 
             Button {
-                let season = selectedSeason ?? details?.seasons.first?.seasonNumber ?? 1
-                playback = PlaybackRequest(item: item, season: item.mediaType == .tv ? season : nil,
-                    episode: item.mediaType == .tv ? (episodes[season]?.first?.episodeNumber ?? 1) : nil)
+                // A show carries on where it was left (or with the episode after a finished one);
+                // never started, it begins at the first episode. Films resume on their own.
+                if item.mediaType == .tv {
+                    if let left = WatchProgress.shared.entry(for: item), let season = left.season, let episode = left.episode {
+                        playback = PlaybackRequest(item: item, season: season, episode: episode)
+                    } else {
+                        let season = details?.seasons.first?.seasonNumber ?? 1
+                        playback = PlaybackRequest(item: item, season: season, episode: episodes[season]?.first?.episodeNumber ?? 1)
+                    }
+                } else {
+                    playback = PlaybackRequest(item: item)
+                }
             } label: {
                 Image(systemName: "play.fill")
                     .font(.title.bold())

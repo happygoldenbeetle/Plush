@@ -1,6 +1,6 @@
 {
-  "build": 149,
-  "version": "1.0.149",
-  "notes": "Continue Watching row on All, playback resumes where you left off",
+  "build": 150,
+  "version": "1.0.150",
+  "notes": "Finished titles go to Watched, next episode queued, Play resumes where you left off",
   "ipa": "com.spotify.client.ipa"
 }

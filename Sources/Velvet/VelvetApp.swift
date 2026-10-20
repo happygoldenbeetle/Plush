@@ -5,7 +5,7 @@ import SwiftDraw
 struct VelvetApp: App {
     @UIApplicationDelegateAdaptor(AppDelegate.self) private var appDelegate
     @State private var updates = UpdateService()
-    @State private var myList = MyList()
+    @State private var myList = MyList.shared
     @State private var homeFeeds = HomeFeeds()
     @Environment(\.scenePhase) private var scenePhase
 

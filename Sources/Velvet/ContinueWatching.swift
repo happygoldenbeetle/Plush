@@ -15,6 +15,8 @@ final class WatchProgress {
         let position: Double
         let duration: Double
         let updated: Date
+        /// The episode after one that was finished, not started yet.
+        var upNext: Bool?
 
         var id: String { item.id }
         var fraction: Double { duration > 0 ? min(max(position / duration, 0), 1) : 0 }
@@ -25,6 +27,7 @@ final class WatchProgress {
             let minutes = max(Int((duration - position) / 60), 1)
             let left = minutes >= 60 ? "\(minutes / 60)h \(minutes % 60)m left" : "\(minutes)m left"
             guard let season, let episode else { return left }
+            if upNext == true { return "S\(season) E\(episode) · Up next" }
             return "S\(season) E\(episode) · \(left)"
         }
     }
@@ -38,21 +41,70 @@ final class WatchProgress {
     }
 
     /// Notes how far `request` has got. Under half a minute in doesn't count as started. Near the
-    /// end it counts as watched and leaves the list, but only when the player closes (`final`), so
-    /// the row isn't changed under a player that's still open over the credits.
+    /// end it counts as watched, but only once the player closes (`final`), so the row isn't
+    /// changed under a player that's still open over the credits.
     func record(_ request: PlaybackRequest, position: Double, duration: Double, final: Bool) {
         guard duration > 0, position.isFinite, duration.isFinite else { return }
         let finished = duration - position < max(duration * 0.05, 45)
         if finished {
-            if final { remove(request.item.id) }
+            if final { finish(request) }
             return
         }
         guard position >= 30 else { return }
-        entries.removeAll { $0.id == request.item.id }
-        entries.insert(Entry(item: request.item, season: request.season, episode: request.episode,
-                             position: position, duration: duration, updated: .now), at: 0)
+        place(Entry(item: request.item, season: request.season, episode: request.episode,
+                    position: position, duration: duration, updated: .now))
+    }
+
+    /// A finished film goes to Watched. A finished episode queues the next one (which Play and the
+    /// row then start); after the last episode out, the show goes to Watched.
+    private func finish(_ request: PlaybackRequest) {
+        let item = request.item
+        guard let season = request.season, let episode = request.episode else {
+            remove(item.id)
+            MyList.shared.markWatched(item)
+            return
+        }
+        Task {
+            let next: (season: Int, episode: Int)?
+            do { next = try await Self.episode(after: episode, in: season, of: item) } catch {
+                // Offline: leave things as they are rather than wrongly calling the show finished.
+                return
+            }
+            if let next {
+                place(Entry(item: item, season: next.season, episode: next.episode,
+                            position: 0, duration: 0, updated: .now, upNext: true))
+            } else {
+                remove(item.id)
+                MyList.shared.markWatched(item)
+            }
+        }
+    }
+
+    /// The next episode that has aired: later in this season, else the first of the next season.
+    /// Nil when there's none yet.
+    nonisolated private static func episode(after episode: Int, in season: Int, of item: MediaItem) async throws -> (season: Int, episode: Int)? {
+        let today = TMDB.todayISO
+        func aired(_ list: [Episode]) -> [Episode] { list.filter { ($0.airDate ?? "9999") <= today } }
+        if let next = aired(try await TMDB.season(showID: item.tmdbID, number: season)).first(where: { $0.episodeNumber > episode }) {
+            return (season, next.episodeNumber)
+        }
+        let details = try await TMDB.details(item)
+        guard let following = details.seasons.first(where: { $0.seasonNumber > season }),
+              let first = aired(try await TMDB.season(showID: item.tmdbID, number: following.seasonNumber)).first
+        else { return nil }
+        return (following.seasonNumber, first.episodeNumber)
+    }
+
+    private func place(_ entry: Entry) {
+        entries.removeAll { $0.id == entry.id }
+        entries.insert(entry, at: 0)
         if entries.count > Self.limit { entries.removeLast(entries.count - Self.limit) }
         save()
+    }
+
+    /// Where a title was left: its film, or for a show the episode to carry on with.
+    func entry(for item: MediaItem) -> Entry? {
+        entries.first { $0.id == item.id }
     }
 
     /// Where to start `request` from: a few seconds before where it was left, if it's the same

@@ -6,6 +6,7 @@ import UIKit
 @MainActor
 @Observable
 final class MyList {
+    static let shared = MyList()
     private(set) var items: [MediaItem] = []
     private(set) var watched: [MediaItem] = []
     private static let key = "VelvetMyList"
@@ -30,6 +31,11 @@ final class MyList {
 
     func isWatched(_ item: MediaItem) -> Bool {
         watched.contains { $0.id == item.id }
+    }
+
+    /// Puts a title on Watched (and off the saved list) if it isn't there yet.
+    func markWatched(_ item: MediaItem) {
+        if !isWatched(item) { toggleWatched(item) }
     }
 
     /// Watched moves the title from the saved list to Watched; unwatched just takes it off Watched.
