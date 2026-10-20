@@ -61,23 +61,25 @@ struct MyListView: View {
     @ViewBuilder
     private var empty: some View {
         switch tab {
-        case .watchlist:
-            ContentUnavailableView {
-                Label {
-                    Text("Nothing to watch yet")
-                } icon: {
-                    // The same bookmark as the My List tab in the tab bar.
-                    Image(uiImage: TabIcon.myList)
-                        .renderingMode(.template)
-                        .resizable()
-                        .scaledToFit()
-                        .frame(width: 44, height: 44)
-                }
+        // The same bookmark as the My List tab in the tab bar.
+        case .watchlist: emptyState("Nothing to watch yet", Image(uiImage: TabIcon.myList).renderingMode(.template))
+        case .watched: emptyState("Nothing watched yet", Image(systemName: "checkmark.circle"))
+        case .upcoming: emptyState("Nothing upcoming", Image(systemName: "calendar"))
+        }
+    }
+
+    /// Every tab's icon gets the same box, so the title under it doesn't shift between tabs.
+    private func emptyState(_ title: String, _ icon: Image) -> some View {
+        ContentUnavailableView {
+            Label {
+                Text(title)
+            } icon: {
+                icon
+                    .resizable()
+                    .scaledToFit()
+                    .fontWeight(.medium)
+                    .frame(width: 48, height: 48)
             }
-        case .watched:
-            ContentUnavailableView("Nothing watched yet", systemImage: "checkmark.circle")
-        case .upcoming:
-            ContentUnavailableView("Nothing upcoming", systemImage: "calendar")
         }
     }
 }
