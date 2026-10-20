@@ -1,6 +1,6 @@
 {
-  "build": 160,
-  "version": "1.0.160",
-  "notes": "Downloads UI: download buttons, progress rings, Downloads page, quality and cellular settings",
+  "build": 161,
+  "version": "1.0.161",
+  "notes": "Downloads: play from episode list, estimated size for chunked downloads, Movies and Shows sections",
   "ipa": "com.spotify.client.ipa"
 }

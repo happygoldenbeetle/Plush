@@ -38,22 +38,36 @@ struct DownloadsView: View {
                     }
                     .frame(maxWidth: .infinity, maxHeight: .infinity)
                 } else {
+                    let movies = groups.filter { $0.item.mediaType != .tv }
+                    let shows = groups.filter { $0.item.mediaType == .tv }
                     List {
-                        ForEach(groups) { group in
-                            if group.item.mediaType == .tv {
-                                NavigationLink(value: group.item) { ShowDownloadRow(group: group) }
-                                    .swipeActions {
-                                        Button("Delete", systemImage: "trash", role: .destructive) {
-                                            withAnimation { group.records.forEach { downloads.remove($0.id) } }
-                                        }
+                        if !movies.isEmpty {
+                            Section {
+                                ForEach(movies) { group in
+                                    if let record = group.records.first {
+                                        DownloadRecordRow(record: record, title: record.item.title)
                                     }
-                            } else if let record = group.records.first {
-                                DownloadRecordRow(record: record, title: record.item.title)
+                                }
+                                .downloadRowStyle()
+                            } header: {
+                                DownloadSectionHeader(title: "Movies")
                             }
                         }
-                        .listRowBackground(Color.clear)
-                        .listRowSeparator(.hidden)
-                        .listRowInsets(EdgeInsets(top: 6, leading: 16, bottom: 6, trailing: 12))
+                        if !shows.isEmpty {
+                            Section {
+                                ForEach(shows) { group in
+                                    NavigationLink(value: group.item) { ShowDownloadRow(group: group) }
+                                        .swipeActions {
+                                            Button("Delete", systemImage: "trash", role: .destructive) {
+                                                withAnimation { group.records.forEach { downloads.remove($0.id) } }
+                                            }
+                                        }
+                                }
+                                .downloadRowStyle()
+                            } header: {
+                                DownloadSectionHeader(title: "Shows")
+                            }
+                        }
                     }
                     .listStyle(.plain)
                     .scrollContentBackground(.hidden)
@@ -62,9 +76,31 @@ struct DownloadsView: View {
             .background(Color.velvetBackground)
             .pageTitle("Downloads")
             .navigationDestination(for: MediaItem.self) { ShowDownloadsView(item: $0) }
-            .environment(\.playTitle) { playback = $0 }
         }
+        // On the stack itself, so a show's episode list (a pushed screen) can play too.
+        .environment(\.playTitle) { playback = $0 }
         .fullScreenCover(item: $playback) { PlaybackScreen(request: $0) }
+    }
+}
+
+private struct DownloadSectionHeader: View {
+    let title: String
+
+    var body: some View {
+        Text(title)
+            .font(.title3.bold())
+            .foregroundStyle(.white)
+            .textCase(nil)
+            .padding(.top, 8)
+    }
+}
+
+extension View {
+    /// Rows sit straight on the page background, without separators.
+    fileprivate func downloadRowStyle() -> some View {
+        listRowBackground(Color.clear)
+            .listRowSeparator(.hidden)
+            .listRowInsets(EdgeInsets(top: 6, leading: 16, bottom: 6, trailing: 12))
     }
 }
 
@@ -134,9 +170,7 @@ private struct ShowDownloadsView: View {
             ForEach(records) { record in
                 DownloadRecordRow(record: record, title: record.episodeLabel)
             }
-            .listRowBackground(Color.clear)
-            .listRowSeparator(.hidden)
-            .listRowInsets(EdgeInsets(top: 6, leading: 16, bottom: 6, trailing: 12))
+            .downloadRowStyle()
         }
         .listStyle(.plain)
         .scrollContentBackground(.hidden)
@@ -350,10 +384,17 @@ extension DownloadRecord {
             return parts.isEmpty ? "Downloaded" : parts.joined(separator: " · ")
         case .downloading:
             let percent = "\(Int(progress * 100))%"
+            let received = bytesReceived.formatted(.byteCount(style: .file))
             if let expected = bytesExpected, expected > 0 {
-                return "\(percent) · \(bytesReceived.formatted(.byteCount(style: .file))) of \(expected.formatted(.byteCount(style: .file)))"
+                return "\(percent) · \(received) of \(expected.formatted(.byteCount(style: .file)))"
             }
-            return percent
+            // Chunked streams only know how many pieces there are, not their size: estimate the
+            // total from what's arrived so far, once there's enough to go on.
+            if progress >= 0.03, bytesReceived > 0 {
+                let estimate = Int64(Double(bytesReceived) / progress)
+                return "\(percent) · \(received) of about \(estimate.formatted(.byteCount(style: .file)))"
+            }
+            return bytesReceived > 0 ? "\(percent) · \(received)" : percent
         case .preparing: return "Getting ready…"
         case .queued: return "Waiting"
         case .paused: return "Paused · \(Int(progress * 100))%"
