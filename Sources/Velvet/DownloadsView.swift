@@ -41,6 +41,16 @@ struct DownloadsView: View {
                     let movies = groups.filter { $0.item.mediaType != .tv }
                     let shows = groups.filter { $0.item.mediaType == .tv }
                     List {
+                        if !shows.isEmpty {
+                            Section {
+                                ForEach(shows) { group in
+                                    ShowDownloadLink(group: group)
+                                }
+                                .downloadRowStyle()
+                            } header: {
+                                DownloadSectionHeader(title: "Shows", top: 0)
+                            }
+                        }
                         if !movies.isEmpty {
                             Section {
                                 ForEach(movies) { group in
@@ -50,17 +60,7 @@ struct DownloadsView: View {
                                 }
                                 .downloadRowStyle()
                             } header: {
-                                DownloadSectionHeader(title: "Movies")
-                            }
-                        }
-                        if !shows.isEmpty {
-                            Section {
-                                ForEach(shows) { group in
-                                    ShowDownloadLink(group: group)
-                                }
-                                .downloadRowStyle()
-                            } header: {
-                                DownloadSectionHeader(title: "Shows", top: movies.isEmpty ? 0 : 14)
+                                DownloadSectionHeader(title: "Movies", top: shows.isEmpty ? 0 : 14)
                             }
                         }
                     }

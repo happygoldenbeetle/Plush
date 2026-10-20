@@ -1,6 +1,6 @@
 {
-  "build": 171,
-  "version": "1.0.171",
-  "notes": "Download from hold menus and details page; red swipe delete; trailer moved to top bar",
+  "build": 172,
+  "version": "1.0.172",
+  "notes": "Shows above Movies in Downloads",
   "ipa": "com.spotify.client.ipa"
 }
