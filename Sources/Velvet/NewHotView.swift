@@ -50,7 +50,7 @@ struct NewHotView: View {
             .scrollEdgeEffectStyle(.soft, for: .all)
             .pageTitle("New & Hot")
             .navigationDestination(for: MediaItem.self) { DetailView(item: $0) }
-            .task { if comingSoon.isEmpty { await load() } }
+            .task { if comingSoon.isEmpty || trending.isEmpty { await load() } }
         }
     }
 
@@ -65,13 +65,16 @@ struct NewHotView: View {
         ], type: .tv)
         async let hot = TMDB.list("/trending/all/week")
 
+        // Each section fills in on its own, so one failing doesn't blank the other.
+        var failure: Error?
         do {
             let upcoming = try await (movies + shows).filter { $0.backdropPath != nil && $0.releaseDate != nil }
             comingSoon = upcoming.sorted { ($0.releaseDate ?? "") < ($1.releaseDate ?? "") }
+        } catch { failure = error }
+        do {
             trending = try await hot.filter { $0.backdropPath != nil }
-        } catch {
-            self.error = "Couldn't load releases. \(error.localizedDescription)"
-        }
+        } catch { failure = error }
+        if let failure { self.error = "Couldn't load releases. \(failure.localizedDescription)" }
     }
 }
 

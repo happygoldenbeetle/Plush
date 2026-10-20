@@ -1,6 +1,6 @@
 {
-  "build": 108,
-  "version": "1.0.108",
-  "notes": "Back to the build 105 app: playback removed.",
+  "build": 109,
+  "version": "1.0.109",
+  "notes": "Episodes and New & Hot recover from a failed load instead of staying empty.",
   "ipa": "com.spotify.client.ipa"
 }

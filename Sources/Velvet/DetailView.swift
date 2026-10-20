@@ -9,6 +9,8 @@ struct DetailView: View {
     @State private var loadError: String?
     @State private var selectedSeason: Int?
     @State private var episodes: [Int: [Episode]] = [:]
+    /// Seasons whose episodes failed to load; not cached, so the next visit tries again.
+    @State private var failedSeasons: Set<Int> = []
     @State private var expandedOverview = false
     @State private var listTaps = 0
     /// The banner artwork and logo, downloaded together so they appear at the same moment (as in
@@ -301,6 +303,17 @@ struct DetailView: View {
                     }
                 }
                 .padding(.horizontal)
+            } else if failedSeasons.contains(season) {
+                HStack {
+                    Text("Couldn't load episodes.")
+                        .font(.subheadline)
+                        .foregroundStyle(.secondary)
+                    Spacer()
+                    Button("Try Again") { Task { await loadSeason(season) } }
+                        .font(.subheadline.weight(.semibold))
+                        .tint(.white)
+                }
+                .padding(.horizontal)
             } else {
                 VStack(alignment: .leading, spacing: 18) {
                     ForEach(0..<3, id: \.self) { _ in
@@ -403,10 +416,12 @@ struct DetailView: View {
 
     private func loadSeason(_ number: Int) async {
         guard episodes[number] == nil else { return }
-        if let list = try? await TMDB.season(showID: item.tmdbID, number: number) {
-            episodes[number] = list
-        } else {
-            episodes[number] = []
+        failedSeasons.remove(number)
+        do {
+            episodes[number] = try await TMDB.season(showID: item.tmdbID, number: number)
+        } catch {
+            // A cancelled load (the season was switched away) isn't a failure.
+            if !Task.isCancelled { failedSeasons.insert(number) }
         }
     }
 }
