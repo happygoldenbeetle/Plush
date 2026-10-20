@@ -1,6 +1,6 @@
 {
-  "build": 121,
-  "version": "1.0.121",
-  "notes": "Coming Soon: cover sits lower so the date shows, OCT \u00b7 Tuesday on one line.",
+  "build": 122,
+  "version": "1.0.122",
+  "notes": "Coming Soon: month and weekday sit right on top of the cover.",
   "ipa": "com.spotify.client.ipa"
 }

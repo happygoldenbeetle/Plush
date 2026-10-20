@@ -143,7 +143,7 @@ private struct ReleaseCard: View {
     /// A huge outlined day, like the Top 10 ranks on Home, with "OCT · Tuesday" beside it.
     /// Its lower part tucks behind the cover.
     private func dateHeader(_ date: Date) -> some View {
-        HStack(alignment: .top, spacing: 8) {
+        HStack(alignment: .bottom, spacing: 8) {
             Text(date.formatted(.dateTime.day()))
                 .font(.system(size: 84, weight: .black, design: .rounded))
                 .foregroundStyle(Color.velvetBackground)
@@ -159,8 +159,8 @@ private struct ReleaseCard: View {
                 .font(.subheadline)
                 .foregroundStyle(.secondary))
                 .lineLimit(1)
-            // Level with the top of the digits rather than the top of the text's line box.
-            .padding(.top, 23)
+            // Resting just above the cover's top edge, which overlaps this row by 26 pt.
+            .padding(.bottom, 32)
         }
         .accessibilityElement(children: .ignore)
         .accessibilityLabel("Coming \(date.formatted(date: .long, time: .omitted))")
