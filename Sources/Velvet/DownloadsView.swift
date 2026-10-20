@@ -136,8 +136,10 @@ private struct ShowDownloadLink: View {
         NavigationLink(value: group.item) { ShowDownloadRow(group: group) }
             // Hold for the title's preview, as on Home.
             .contextMenu {
-                Button(group.records.count == 1 ? "Delete Download" : "Delete Downloads", systemImage: "trash", role: .destructive) {
+                Button(role: .destructive) {
                     confirming = true
+                } label: {
+                    RedLabel(group.records.count == 1 ? "Delete Download" : "Delete Downloads", systemImage: "trash")
                 }
             } preview: {
                 MediaPreview(item: group.item).frame(width: 320)
@@ -424,6 +426,28 @@ private struct DownloadCover: View {
     }
 }
 
+/// A destructive menu item's label with its icon red as well as its text, under a white tint.
+private struct RedLabel: View {
+    let title: String
+    let systemImage: String
+
+    init(_ title: String, systemImage: String) {
+        self.title = title
+        self.systemImage = systemImage
+    }
+
+    var body: some View {
+        Label {
+            Text(title)
+        } icon: {
+            // Drawn in its own colour, so the menu's tint can't turn it white.
+            if let image = UIImage(systemName: systemImage)?.withTintColor(.systemRed, renderingMode: .alwaysOriginal) {
+                Image(uiImage: image)
+            }
+        }
+    }
+}
+
 /// The actions that fit a download's state, for its menus.
 struct DownloadActions: View {
     let record: DownloadRecord
@@ -438,18 +462,18 @@ struct DownloadActions: View {
             if let playTitle {
                 Button("Play", systemImage: "play.fill") { playTitle(record.request) }
             }
-            Button("Delete Download", systemImage: "trash", role: .destructive) { remove() }
+            Button(role: .destructive, action: remove) { RedLabel("Delete Download", systemImage: "trash") }
         case .queued, .preparing, .downloading:
             if record.state != .queued {
                 Button("Pause", systemImage: "pause.fill") { downloads.pause(record.id) }
             }
-            Button("Cancel Download", systemImage: "xmark", role: .destructive) { remove() }
+            Button(role: .destructive, action: remove) { RedLabel("Cancel Download", systemImage: "xmark") }
         case .paused:
             Button("Resume", systemImage: "arrow.down") { downloads.resume(record.id) }
-            Button("Cancel Download", systemImage: "xmark", role: .destructive) { remove() }
+            Button(role: .destructive, action: remove) { RedLabel("Cancel Download", systemImage: "xmark") }
         case .failed:
             Button("Try Again", systemImage: "arrow.clockwise") { downloads.retry(record.id) }
-            Button("Delete Download", systemImage: "trash", role: .destructive) { remove() }
+            Button(role: .destructive, action: remove) { RedLabel("Delete Download", systemImage: "trash") }
         case .cancelled:
             EmptyView()
         }
@@ -578,7 +602,7 @@ private struct DownloadTick: View {
             .resizable()
             .scaledToFit()
             .fontWeight(.bold)
-            .frame(width: 20, height: 20)
+            .frame(width: 15, height: 15)
     }
 }
 

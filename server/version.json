@@ -1,6 +1,6 @@
 {
-  "build": 173,
-  "version": "1.0.173",
-  "notes": "Season download menu, Downloads previews, tidier Settings, video source toggle",
+  "build": 174,
+  "version": "1.0.174",
+  "notes": "Smaller saved tick, red delete icons, no Upcoming in My List",
   "ipa": "com.spotify.client.ipa"
 }

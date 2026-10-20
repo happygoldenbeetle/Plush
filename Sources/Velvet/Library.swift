@@ -17,17 +17,6 @@ final class MyList {
         watched = Self.read(Self.watchedKey)
     }
 
-    /// Saved titles that are already out (the Watchlist tab).
-    var released: [MediaItem] { items.filter { !Self.isUpcoming($0) } }
-    /// Saved titles that haven't come out yet (the Upcoming tab), soonest first.
-    var upcoming: [MediaItem] {
-        items.filter(Self.isUpcoming).sorted { ($0.releaseDate ?? "") < ($1.releaseDate ?? "") }
-    }
-
-    static func isUpcoming(_ item: MediaItem) -> Bool {
-        guard let date = item.releaseDate else { return false }
-        return date > TMDB.todayISO
-    }
 
     func isWatched(_ item: MediaItem) -> Bool {
         watched.contains { $0.id == item.id }

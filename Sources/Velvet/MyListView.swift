@@ -1,12 +1,11 @@
 import SwiftUI
 
-/// Saved titles in three tabs, like New & Hot: what's out to watch, what's been watched, and what
-/// hasn't come out yet. Hold a poster for its preview and actions.
+/// Saved titles in two tabs: what's to watch and what's been watched. Hold a poster for its preview
+/// and actions.
 struct MyListView: View {
     enum Tab: String, CaseIterable, Identifiable {
         case watchlist = "Watchlist"
         case watched = "Watched"
-        case upcoming = "Upcoming"
         var id: String { rawValue }
     }
 
@@ -18,9 +17,8 @@ struct MyListView: View {
 
     private var items: [MediaItem] {
         switch tab {
-        case .watchlist: myList.released
+        case .watchlist: myList.items
         case .watched: myList.watched
-        case .upcoming: myList.upcoming
         }
     }
 
@@ -64,7 +62,6 @@ struct MyListView: View {
         // The same bookmark as the My List tab in the tab bar.
         case .watchlist: emptyState("Nothing to watch yet", Image(uiImage: TabIcon.myList).renderingMode(.template))
         case .watched: emptyState("Nothing watched yet", Image(systemName: "checkmark.circle"))
-        case .upcoming: emptyState("Nothing upcoming", Image(systemName: "calendar"))
         }
     }
 
