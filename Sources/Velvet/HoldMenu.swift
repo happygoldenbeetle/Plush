@@ -125,13 +125,21 @@ struct HoldMenuCard<Card: View>: UIViewRepresentable {
                 guard let self else { return }
                 withAnimation { self.parent.myList.toggle(self.item) }
             }
+            let seen = parent.myList.isWatched(item)
+            let watched = UIAction(
+                title: seen ? "Mark as Unwatched" : "Mark as Watched",
+                image: UIImage(systemName: seen ? "eye.slash" : "eye")
+            ) { [weak self] _ in
+                guard let self else { return }
+                withAnimation { self.parent.myList.toggleWatched(self.item) }
+            }
             let trailer = UIAction(title: "Play Trailer", image: UIImage(systemName: "play.rectangle")) { [weak self] _ in
                 self?.playTrailer()
             }
             let share = UIAction(title: "Share", image: UIImage(systemName: "square.and.arrow.up")) { [weak self] _ in
                 self?.share()
             }
-            return UIMenu(children: [toggle, trailer, share])
+            return UIMenu(children: [toggle, watched, trailer, share])
         }
 
         /// Details are fetched on demand to find the trailer; buzzes if there isn't one.

@@ -1,17 +1,58 @@
 import SwiftUI
 import UIKit
 
-/// The user's saved titles ("My List"), persisted on the phone.
+/// The user's saved titles ("My List") and the ones they've watched, persisted on the phone.
+/// Marking a title watched moves it out of the saved list, so each title is in one place.
 @MainActor
 @Observable
 final class MyList {
     private(set) var items: [MediaItem] = []
+    private(set) var watched: [MediaItem] = []
     private static let key = "VelvetMyList"
+    private static let watchedKey = "VelvetWatched"
 
     init() {
-        if let data = UserDefaults.standard.data(forKey: Self.key),
-           let saved = try? JSONDecoder().decode([MediaItem].self, from: data) {
-            items = saved
+        items = Self.read(Self.key)
+        watched = Self.read(Self.watchedKey)
+    }
+
+    /// Saved titles that are already out (the Watchlist tab).
+    var released: [MediaItem] { items.filter { !Self.isUpcoming($0) } }
+    /// Saved titles that haven't come out yet (the Upcoming tab), soonest first.
+    var upcoming: [MediaItem] {
+        items.filter(Self.isUpcoming).sorted { ($0.releaseDate ?? "") < ($1.releaseDate ?? "") }
+    }
+
+    static func isUpcoming(_ item: MediaItem) -> Bool {
+        guard let date = item.releaseDate else { return false }
+        return date > TMDB.todayISO
+    }
+
+    func isWatched(_ item: MediaItem) -> Bool {
+        watched.contains { $0.id == item.id }
+    }
+
+    /// Watched moves the title from the saved list to Watched; unwatched just takes it off Watched.
+    func toggleWatched(_ item: MediaItem) {
+        if let index = watched.firstIndex(where: { $0.id == item.id }) {
+            watched.remove(at: index)
+        } else {
+            watched.insert(item, at: 0)
+            items.removeAll { $0.id == item.id }
+            save()
+        }
+        Self.write(watched, Self.watchedKey)
+    }
+
+    private static func read(_ key: String) -> [MediaItem] {
+        guard let data = UserDefaults.standard.data(forKey: key),
+              let saved = try? JSONDecoder().decode([MediaItem].self, from: data) else { return [] }
+        return saved
+    }
+
+    private static func write(_ list: [MediaItem], _ key: String) {
+        if let data = try? JSONEncoder().encode(list) {
+            UserDefaults.standard.set(data, forKey: key)
         }
     }
 
@@ -24,14 +65,14 @@ final class MyList {
             items.remove(at: index)
         } else {
             items.insert(item, at: 0)
+            // Saving a watched title again (to rewatch) takes it off Watched.
+            if isWatched(item) { toggleWatched(item) }
         }
         save()
     }
 
     private func save() {
-        if let data = try? JSONEncoder().encode(items) {
-            UserDefaults.standard.set(data, forKey: Self.key)
-        }
+        Self.write(items, Self.key)
     }
 }
 

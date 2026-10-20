@@ -264,23 +264,6 @@ struct TitleLogo<Fallback: View>: View {
     }
 }
 
-struct RatingBadge: View {
-    let rating: String
-
-    var body: some View {
-        HStack(spacing: 3) {
-            Image(systemName: "star.fill")
-                .foregroundStyle(Color.ratingYellow)
-            Text(rating)
-                .foregroundStyle(.white)
-        }
-        .font(.caption2.bold())
-        .padding(.horizontal, 6)
-        .padding(.vertical, 3)
-        .background(.black.opacity(0.65), in: .capsule)
-    }
-}
-
 /// Clean portrait poster for the Home rows (no rating badge; the details page shows it).
 struct PosterCard: View {
     let item: MediaItem
@@ -303,34 +286,17 @@ struct PosterCard: View {
     }
 }
 
-/// Poster that fills its grid cell (My List, search, "More Like This").
+/// Clean poster that fills its grid cell (My List, search, "More Like This"); ratings are on the
+/// details page and in previews, not on covers.
 struct GridPoster: View {
     let item: MediaItem
-    /// The star rating in the corner (off under More Like This).
-    var showsRating = true
 
     var body: some View {
         Color.clear
             .aspectRatio(2 / 3, contentMode: .fit)
             .overlay { RemoteImage(url: item.posterURL, fallbackText: item.title) }
             .clipShape(.rect(cornerRadius: 8))
-            .overlay(alignment: .bottomLeading) {
-                if showsRating, let rating = IMDb.shared.rating(for: item) {
-                    RatingBadge(rating: rating).padding(5)
-                }
-            }
             .contentShape(.rect)
-            .modifier(IMDbLoader(item: item, enabled: showsRating))
-    }
-}
-
-/// Fetches the IMDb rating only where it's shown.
-private struct IMDbLoader: ViewModifier {
-    let item: MediaItem
-    let enabled: Bool
-
-    func body(content: Content) -> some View {
-        if enabled { content.loadsIMDbRating(for: item) } else { content }
     }
 }
 

@@ -1,6 +1,6 @@
 {
-  "build": 127,
-  "version": "1.0.127",
-  "notes": "Player: lost connections show Try Again, rotations never dropped, Try Again keeps your settings.",
+  "build": 128,
+  "version": "1.0.128",
+  "notes": "My List: Watchlist, Watched and Upcoming tabs; no star ratings on covers.",
   "ipa": "com.spotify.client.ipa"
 }

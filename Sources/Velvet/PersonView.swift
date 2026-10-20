@@ -98,7 +98,7 @@ struct PersonView: View {
             SectionHeader(title: "Known For")
             LazyVGrid(columns: Array(repeating: GridItem(.flexible(), spacing: 8), count: 3), spacing: 8) {
                 ForEach(credits.prefix(30)) { item in
-                    HoldMenuCard(item: item) { GridPoster(item: item, showsRating: false) }
+                    HoldMenuCard(item: item) { GridPoster(item: item) }
                 }
             }
             .padding(.horizontal)

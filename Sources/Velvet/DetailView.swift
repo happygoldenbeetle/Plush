@@ -404,7 +404,7 @@ struct DetailView: View {
             LazyVGrid(columns: Array(repeating: GridItem(.flexible(), spacing: 8), count: 3), spacing: 8) {
                 ForEach(similar.prefix(12)) { other in
                     // Hold for the same preview menu as on Home; tap (card or preview) to open.
-                    HoldMenuCard(item: other) { GridPoster(item: other, showsRating: false) }
+                    HoldMenuCard(item: other) { GridPoster(item: other) }
                 }
             }
             .padding(.horizontal)
