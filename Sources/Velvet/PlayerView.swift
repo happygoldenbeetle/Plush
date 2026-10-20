@@ -470,6 +470,15 @@ struct PlayerView: View {
     @State private var menuOpen = false
     @State private var locked = false
     @State private var showUnlock = false
+    @State private var width: CGFloat = 0
+    /// The "10 seconds" badge after a double tap; repeated double taps add up, as on YouTube.
+    @State private var skipBadge: SkipBadge?
+    @State private var badgeTask: Task<Void, Never>?
+
+    private struct SkipBadge: Equatable {
+        let forward: Bool
+        var seconds: Int
+    }
 
     private static let speeds: [Float] = [0.5, 0.75, 1, 1.25, 1.5, 2]
 
@@ -481,15 +490,28 @@ struct PlayerView: View {
             Color.clear
                 .contentShape(.rect)
                 .ignoresSafeArea()
-                .onTapGesture {
-                    if locked { flashUnlock() } else { visible ? hide() : poke() }
-                }
+                .onGeometryChange(for: CGFloat.self) { $0.size.width } action: { width = $0 }
+                // Double tap the left or right third to go back or ahead 10 seconds.
+                .gesture(
+                    SpatialTapGesture(count: 2)
+                        .onEnded { doubleTap(at: $0.location.x) }
+                        .exclusively(before: TapGesture().onEnded {
+                            if locked { flashUnlock() } else { visible ? hide() : poke() }
+                        })
+                )
                 .gesture(DragGesture(minimumDistance: 30).onEnded { drag in
                     // A clear, mostly vertical pull downwards closes the player.
                     let moved = drag.translation
                     if !locked, moved.height > 120, moved.height > abs(moved.width) * 2 { close() }
                 })
-                .simultaneousGesture(MagnifyGesture().onEnded { if !locked { fill = $0.magnification > 1 } })
+                // Pinch to fill the screen (or back), allowed while locked too.
+                .simultaneousGesture(MagnifyGesture().onEnded { fill = $0.magnification > 1 })
+            if let skipBadge {
+                skipBadgeView(skipBadge)
+                    .id(skipBadge.forward)
+                    .transition(.opacity)
+                    .allowsHitTesting(false)
+            }
             if locked {
                 if model.isBuffering { ProgressView().controlSize(.large).tint(.white) }
                 if showUnlock { unlockButton.transition(.opacity) }
@@ -502,6 +524,8 @@ struct PlayerView: View {
         .animation(.easeInOut(duration: 0.25), value: visible)
         .animation(.easeInOut(duration: 0.25), value: showUnlock)
         .animation(.easeInOut(duration: 0.25), value: fill)
+        .animation(.easeInOut(duration: 0.2), value: skipBadge)
+        .sensoryFeedback(.impact(flexibility: .soft), trigger: skipBadge?.seconds) { _, new in new != nil }
         .onAppear(perform: scheduleHide)
         .onChange(of: landscape) {
             guard !locked else { return }
@@ -516,6 +540,55 @@ struct PlayerView: View {
             // Paused video keeps its controls up, like the system player (unless the screen is locked).
             if playing { scheduleHide() } else if !locked { hideTask?.cancel(); visible = true }
         }
+    }
+
+    private func doubleTap(at x: CGFloat) {
+        guard !locked else { flashUnlock(); return }
+        let forward: Bool
+        if x < width / 3 { forward = false } else if x > width * 2 / 3 { forward = true } else {
+            // The middle has no skip: treat it as a single tap.
+            visible ? hide() : poke()
+            return
+        }
+        model.skip(forward ? 10 : -10)
+        if let badge = skipBadge, badge.forward == forward {
+            skipBadge?.seconds += 10
+        } else {
+            skipBadge = SkipBadge(forward: forward, seconds: 10)
+        }
+        badgeTask?.cancel()
+        badgeTask = Task {
+            try? await Task.sleep(for: .milliseconds(800))
+            guard !Task.isCancelled else { return }
+            skipBadge = nil
+        }
+    }
+
+    /// A soft glow on the tapped side with the seconds skipped.
+    private func skipBadgeView(_ badge: SkipBadge) -> some View {
+        HStack {
+            if badge.forward { Spacer() }
+            VStack(spacing: 6) {
+                Image(systemName: badge.forward ? "goforward" : "gobackward")
+                    .font(.title2.weight(.semibold))
+                Text("\(badge.seconds) seconds")
+                    .font(.caption.weight(.semibold))
+                    .contentTransition(.numericText())
+            }
+            .foregroundStyle(.white)
+            .frame(width: width / 3)
+            .frame(maxHeight: .infinity)
+            .background {
+                Ellipse()
+                    .fill(.white.opacity(0.12))
+                    .frame(width: width / 2)
+                    .offset(x: badge.forward ? width / 12 : -width / 12)
+            }
+            .clipped()
+            if !badge.forward { Spacer() }
+        }
+        .ignoresSafeArea()
+        .animation(.snappy, value: badge.seconds)
     }
 
     /// While locked, a tap only reveals this; everything else ignores touches.

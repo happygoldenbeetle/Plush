@@ -1,6 +1,6 @@
 {
-  "build": 143,
-  "version": "1.0.143",
-  "notes": "New search bar with voice search, recent searches, scrolling hides the keyboard",
+  "build": 144,
+  "version": "1.0.144",
+  "notes": "Player: double tap sides to skip 10 seconds, pinch to zoom while locked",
   "ipa": "com.spotify.client.ipa"
 }
