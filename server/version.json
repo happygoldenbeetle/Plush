@@ -1,6 +1,6 @@
 {
-  "build": 148,
-  "version": "1.0.148",
-  "notes": "Subtitles menu like the system player (tracks, Audio, Style), native press glow on player buttons",
+  "build": 149,
+  "version": "1.0.149",
+  "notes": "Continue Watching row on All, playback resumes where you left off",
   "ipa": "com.spotify.client.ipa"
 }

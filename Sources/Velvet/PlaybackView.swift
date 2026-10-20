@@ -184,6 +184,14 @@ struct PlaybackScreen: View {
         .statusBarHidden()
         .persistentSystemOverlays(.hidden)
         .task(id: attempt) { await load() }
+        // Note how far it's got every few seconds, so a crash or a killed app loses little.
+        .task(id: model.map(ObjectIdentifier.init)) {
+            while !Task.isCancelled {
+                try? await Task.sleep(for: .seconds(10))
+                guard !Task.isCancelled else { return }
+                saveProgress(final: false)
+            }
+        }
         // The real window shape is the source of truth for the icon and the remembered choice.
         .onGeometryChange(for: Bool.self) { $0.size.width > $0.size.height } action: { isWide in
             if !closing { landscape = isWide }
@@ -205,6 +213,7 @@ struct PlaybackScreen: View {
             PlayerOrientation.allow(.allButUpsideDown)
         }
         .onDisappear {
+            saveProgress(final: true)
             model?.stop()
             model = nil
             UIDevice.current.endGeneratingDeviceOrientationNotifications()
@@ -213,6 +222,11 @@ struct PlaybackScreen: View {
             if PlayerOrientation.mask != .portrait { PlayerOrientation.allow(.portrait) }
         }
     }
+    private func saveProgress(final: Bool) {
+        guard let model, model.duration > 0 else { return }
+        WatchProgress.shared.record(request, position: model.current, duration: model.duration, final: final)
+    }
+
     private func rotate() {
         PlayerOrientation.force(landscape ? .portrait : .landscape)
     }
@@ -233,6 +247,10 @@ struct PlaybackScreen: View {
         }
     }
     private func load() async {
+        // Opening a film or episode that was left part way through starts where it stopped.
+        if model == nil, attempt == 0, resumeFrom == 0 {
+            resumeFrom = WatchProgress.shared.resumePoint(for: request) ?? 0
+        }
         // Try Again picks up where playback stopped rather than from the start.
         if let model {
             resumeFrom = model.current

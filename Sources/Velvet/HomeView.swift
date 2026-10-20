@@ -39,7 +39,9 @@ struct HomeView: View {
                     } else if feed.rows.isEmpty {
                         SkeletonRows()
                     } else {
-                        ForEach(feed.rows) { row in
+                        ForEach(Array(feed.rows.enumerated()), id: \.element.id) { index, row in
+                            // Continue Watching is the third row on All.
+                            if category == .all, index == 2 { ContinueWatchingRow() }
                             MediaRow(title: row.title, items: row.items, ranked: row.ranked)
                         }
                     }
