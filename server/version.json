@@ -1,6 +1,6 @@
 {
-  "build": 175,
-  "version": "1.0.175",
-  "notes": "Downloads previews open the title, no Ask Siri item",
+  "build": 176,
+  "version": "1.0.176",
+  "notes": "Hold previews close without being cut off; soft top blur in Downloads",
   "ipa": "com.spotify.client.ipa"
 }

@@ -426,14 +426,20 @@ struct DownloadHoldCard<Card: View, Preview: View>: UIViewRepresentable {
             configuration: UIContextMenuConfiguration,
             dismissalPreviewForItemWithIdentifier identifier: any NSCopying
         ) -> UITargetedPreview? {
-            targetedPreview(for: interaction)
+            targetedPreview(for: interaction, aboveList: true)
         }
 
-        private func targetedPreview(for interaction: UIContextMenuInteraction) -> UITargetedPreview? {
+        /// Closing, the preview shrinks back over the window rather than inside its list row,
+        /// where the row below would cut off its lower part.
+        private func targetedPreview(for interaction: UIContextMenuInteraction, aboveList: Bool = false) -> UITargetedPreview? {
             guard let view = interaction.view else { return nil }
             let parameters = UIPreviewParameters()
             parameters.backgroundColor = .clear
             parameters.visiblePath = UIBezierPath(roundedRect: view.bounds, cornerRadius: 6)
+            if aboveList, let window = view.window {
+                let center = view.convert(CGPoint(x: view.bounds.midX, y: view.bounds.midY), to: window)
+                return UITargetedPreview(view: view, parameters: parameters, target: UIPreviewTarget(container: window, center: center))
+            }
             return UITargetedPreview(view: view, parameters: parameters)
         }
     }
@@ -532,14 +538,20 @@ struct EpisodeHoldCard<Card: View, Preview: View>: UIViewRepresentable {
             configuration: UIContextMenuConfiguration,
             dismissalPreviewForItemWithIdentifier identifier: any NSCopying
         ) -> UITargetedPreview? {
-            targetedPreview(for: interaction)
+            targetedPreview(for: interaction, aboveList: true)
         }
 
-        private func targetedPreview(for interaction: UIContextMenuInteraction) -> UITargetedPreview? {
+        /// Closing, the preview shrinks back over the window rather than inside its list row,
+        /// where the row below would cut off its lower part.
+        private func targetedPreview(for interaction: UIContextMenuInteraction, aboveList: Bool = false) -> UITargetedPreview? {
             guard let view = interaction.view else { return nil }
             let parameters = UIPreviewParameters()
             parameters.backgroundColor = .clear
             parameters.visiblePath = UIBezierPath(roundedRect: view.bounds, cornerRadius: 6)
+            if aboveList, let window = view.window {
+                let center = view.convert(CGPoint(x: view.bounds.midX, y: view.bounds.midY), to: window)
+                return UITargetedPreview(view: view, parameters: parameters, target: UIPreviewTarget(container: window, center: center))
+            }
             return UITargetedPreview(view: view, parameters: parameters)
         }
 

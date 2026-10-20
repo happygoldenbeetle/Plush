@@ -67,6 +67,8 @@ struct DownloadsView: View {
                     }
                     .listStyle(.plain)
                     .scrollContentBackground(.hidden)
+                    // Soft blur under the title, as on the other pages.
+                    .scrollEdgeEffectStyle(.soft, for: .all)
                     // The first heading sits just under the page title, as My List's content does.
                     .environment(\.defaultMinListHeaderHeight, 0)
                     .contentMargins(.top, 0, for: .scrollContent)
@@ -238,6 +240,7 @@ private struct ShowDownloadsView: View {
         }
         .listStyle(.plain)
         .scrollContentBackground(.hidden)
+        .scrollEdgeEffectStyle(.soft, for: .all)
         .background(Color.velvetBackground)
         .navigationTitle(item.title)
         .navigationBarTitleDisplayMode(.inline)
