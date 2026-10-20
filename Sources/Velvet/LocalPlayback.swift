@@ -1,0 +1,67 @@
+import Foundation
+
+struct LocalPlayback: Sendable {
+    let url: URL
+    let provider: String
+    let qualityURLs: [Int: URL]
+    let relay: MediaRelay
+    func stop() { relay.stop() }
+
+    @MainActor static func resolve(_ request: PlaybackRequest) async throws -> LocalPlayback {
+        let item = request.item
+        var media = StreamMedia(type: item.mediaType.rawValue, id: item.tmdbID, title: item.title, aliases: [item.title],
+                                year: Int(item.year ?? "") ?? 0, language: "", countries: [], anime: false,
+                                season: request.season ?? 1, episode: request.episode ?? 1)
+        struct Metadata: Decodable, Sendable {
+            var title: String?, name: String?, originalTitle: String?, originalName: String?, originalLanguage: String?
+            var originCountry: [String]?, productionCountries: [Country]?, genres: [Genre]?, alternativeTitles: Alternatives?
+            struct Country: Decodable, Sendable { var iso31661: String }
+            struct Genre: Decodable, Sendable { var id: Int }
+            struct Alternatives: Decodable, Sendable { var titles: [Title]?, results: [Title]? }
+            struct Title: Decodable, Sendable { var title: String }
+        }
+        // Reuse the existing TMDB client and its cache; there is no second API key or server.
+        let path = "/\(media.type)/\(media.id)"
+        if let metadata = try? await withThrowingTaskGroup(of: Metadata.self, returning: Metadata.self, body: { group in
+            group.addTask { try await TMDB.get(path, ["append_to_response": "alternative_titles"]) }
+            group.addTask { try await Task.sleep(for: .seconds(10)); throw StreamFailure() }
+            defer { group.cancelAll() }
+            guard let value = try await group.next() else { throw StreamFailure() }; return value
+        }) {
+            media.language = metadata.originalLanguage ?? ""
+            media.countries = metadata.originCountry ?? metadata.productionCountries?.map(\.iso31661) ?? []
+            media.anime = media.language == "ja" && (metadata.genres ?? []).contains { $0.id == 16 }
+            var seen = Set<String>()
+            media.aliases = [item.title, metadata.title, metadata.name, metadata.originalTitle, metadata.originalName].compactMap { $0 }
+                + (metadata.alternativeTitles?.titles ?? metadata.alternativeTitles?.results ?? []).map(\.title)
+            media.aliases = media.aliases.filter { !$0.isEmpty && seen.insert($0).inserted }
+        }
+        try Task.checkCancellation()
+        let target = media
+        let source = try await withThrowingTaskGroup(of: StreamSource.self) { group in
+            group.addTask {
+                for provider in target.providers {
+                    do {
+                        try Task.checkCancellation()
+                        switch provider {
+                        case "MovieBox": return try await MovieBoxStreamProvider().resolve(target)
+                        case "KissKH": return try await KissStreamProvider.resolve(target)
+                        default: return try await VixStreamProvider.resolve(target)
+                        }
+                    } catch { try Task.checkCancellation() }
+                }
+                throw StreamFailure()
+            }
+            group.addTask { try await Task.sleep(for: .seconds(45)); throw StreamFailure("The video sources took too long to respond. Try again.") }
+            defer { group.cancelAll() }
+            guard let result = try await group.next() else { throw StreamFailure() }; return result
+        }
+        try Task.checkCancellation()
+        let relay = try MediaRelay(source: source)
+        do {
+            let started = try await relay.start()
+            try Task.checkCancellation()
+            return LocalPlayback(url: started.url, provider: source.provider, qualityURLs: started.qualityURLs, relay: relay)
+        } catch { relay.stop(); throw error }
+    }
+}

@@ -25,64 +25,6 @@ struct PlaybackRequest: Identifiable {
     }
 }
 
-enum PlaybackBackend {
-    static let storageKey = "VelvetPlaybackServer"
-    static var serverURL: URL? {
-        if let custom = UserDefaults.standard.string(forKey: storageKey), !custom.isEmpty {
-            return parseAddress(custom)
-        }
-        let update = UserDefaults.standard.string(forKey: "HGServerOverride")
-            ?? Bundle.main.object(forInfoDictionaryKey: "HGUpdateServer") as? String
-        guard let update, var parts = URLComponents(string: update) else { return nil }
-        parts.port = 3000
-        parts.path = ""
-        parts.query = nil
-        parts.fragment = nil
-        return parts.url
-    }
-    static func parseAddress(_ text: String) -> URL? {
-        var value = text.trimmingCharacters(in: .whitespacesAndNewlines)
-        guard !value.isEmpty else { return nil }
-        if !value.contains("://") { value = "http://" + value }
-        guard var parts = URLComponents(string: value),
-              ["http", "https"].contains(parts.scheme ?? ""),
-              let host = parts.host, !host.isEmpty, parts.user == nil, parts.password == nil else { return nil }
-        if parts.port == nil, parts.scheme == "http" { parts.port = 3000 }
-        parts.path = ""
-        parts.query = nil
-        parts.fragment = nil
-        return parts.url
-    }
-    static func resolve(_ request: PlaybackRequest) async throws -> URL {
-        guard let server = serverURL else {
-            throw PlaybackError(message: "Set your playback server address in Settings first.")
-        }
-        let path = request.item.mediaType == .movie
-            ? "playback/movie/\(request.item.tmdbID)"
-            : "playback/tv/\(request.item.tmdbID)/\(request.season ?? 1)/\(request.episode ?? 1)"
-        let (data, response) = try await URLSession.shared.data(for: URLRequest(
-            url: server.appending(path: path), cachePolicy: .reloadIgnoringLocalCacheData, timeoutInterval: 50
-        ))
-        struct Result: Decodable { let url: String }
-        struct Failure: Decodable { let message: String }
-        guard let http = response as? HTTPURLResponse, http.statusCode == 200 else {
-            throw PlaybackError(message: (try? JSONDecoder().decode(Failure.self, from: data))?.message
-                ?? "The playback server couldn't open this title.")
-        }
-        let result = try JSONDecoder().decode(Result.self, from: data)
-        guard result.url.hasPrefix("/playback/session/"),
-              let url = URL(string: result.url, relativeTo: server)?.absoluteURL else {
-            throw PlaybackError(message: "The playback server returned an invalid stream.")
-        }
-        return url
-    }
-}
-
-private struct PlaybackError: LocalizedError {
-    let message: String
-    var errorDescription: String? { message }
-}
-
 /// The app is portrait-only; the player widens this while it's open. The app delegate reads `mask`.
 @MainActor enum PlayerOrientation {
     static let landscapeKey = "VelvetPlayerLandscape"
@@ -155,9 +97,10 @@ struct PlaybackScreen: View {
     /// Quality, speed and tracks to keep across Try Again.
     @State private var choices: PlayerModel.Choices?
     @State private var model: PlayerModel?
+    @State private var playback: LocalPlayback?
     @State private var failure: String?
     @State private var attempt = 0
-    /// Where the last player got to, kept across Try Again even if reaching the server fails.
+    /// Where the last player got to, kept across Try Again even if resolution fails.
     @State private var resumeFrom: Double = 0
     /// The video's length when already known (resuming, Try Again), shown before the stream loads.
     @State private var knownLength: Double = 0
@@ -230,6 +173,8 @@ struct PlaybackScreen: View {
             saveProgress(final: true)
             model?.stop()
             model = nil
+            playback?.stop()
+            playback = nil
             UIDevice.current.endGeneratingDeviceOrientationNotifications()
             try? AVAudioSession.sharedInstance().setActive(false, options: .notifyOthersOnDeactivation)
             PlayerOrientation.cancelPendingLandscape()
@@ -274,19 +219,24 @@ struct PlaybackScreen: View {
         }
         model?.stop()
         model = nil
+        playback?.stop()
+        playback = nil
         failure = nil
         do {
-            let url = try await PlaybackBackend.resolve(request)
-            try Task.checkCancellation()
+            let resolved = try await LocalPlayback.resolve(request)
+            guard !Task.isCancelled, !closing else { resolved.stop(); return }
+            playback = resolved
             try AVAudioSession.sharedInstance().setCategory(.playback, mode: .moviePlayback)
             try AVAudioSession.sharedInstance().setActive(true)
-            let next = PlayerModel(url: url, startAt: resumeFrom, knownLength: knownLength, choices: choices) { failure = $0 }
+            let next = PlayerModel(url: resolved.url, qualityURLs: resolved.qualityURLs, startAt: resumeFrom, knownLength: knownLength, choices: choices) { failure = $0 }
             model = next
             next.player.play()
         } catch {
+            playback?.stop()
+            playback = nil
             guard !Task.isCancelled else { return }
             if let error = error as? URLError, [.cannotConnectToHost, .timedOut, .notConnectedToInternet, .cannotFindHost].contains(error.code) {
-                failure = "Can't reach the playback server. Keep the backend running on your lappy, connect both devices to the same WiFi, and check the address in Settings."
+                failure = "The video source could not be reached. Check your internet connection and try again."
             } else { failure = error.localizedDescription }
         }
     }

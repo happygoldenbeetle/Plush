@@ -1,0 +1,284 @@
+import Foundation
+import Network
+
+/// A playback-scoped HTTP relay bound exclusively to the phone's loopback interface.
+/// The serial queue owns every mutable property. Video bodies are streamed with backpressure.
+final class MediaRelay: @unchecked Sendable {
+    struct Started: Sendable { let url: URL; let qualityURLs: [Int: URL] }
+    struct Resource {
+        var url: URL
+        var kind: StreamResourceKind
+        var headers: [String: String]
+        var cached: Data? = nil
+    }
+    fileprivate let queue = DispatchQueue(label: "Velvet.MediaRelay", qos: .userInitiated)
+    private let listener: NWListener
+    private let source: StreamSource
+    private let prefix = "/" + UUID().uuidString + "/"
+    private var resources: [String: Resource] = [:]
+    private var paths: [String: String] = [:]
+    private var connections: [UUID: RelayConnection] = [:]
+    private var ready: CheckedContinuation<Started, any Error>?
+    private var stopped = false
+    private var root = ""
+    private var startupTimeout: DispatchWorkItem?
+
+    init(source: StreamSource) throws {
+        self.source = source
+        let parameters = NWParameters.tcp
+        parameters.requiredLocalEndpoint = .hostPort(host: .ipv4(.loopback), port: .any)
+        listener = try NWListener(using: parameters)
+    }
+    deinit {
+        listener.cancel()
+        let remaining = Array(connections.values)
+        queue.async { for client in remaining { client.close() } }
+    }
+    func start() async throws -> Started {
+        try await withTaskCancellationHandler {
+            try Task.checkCancellation()
+            return try await withCheckedThrowingContinuation { continuation in
+                queue.async { [self] in
+                    guard !stopped else { continuation.resume(throwing: CancellationError()); return }
+                    ready = continuation
+                    listener.stateUpdateHandler = { [weak self] state in self?.stateChanged(state) }
+                    listener.newConnectionHandler = { [weak self] connection in self?.accept(connection) }
+                    let timeout = DispatchWorkItem { [weak self] in self?.shutdown(StreamFailure("The local player could not start.")) }
+                    startupTimeout = timeout; queue.asyncAfter(deadline: .now() + 5, execute: timeout)
+                    listener.start(queue: queue)
+                }
+            }
+        } onCancel: { self.stop() }
+    }
+    func stop() { queue.async { [self] in shutdown(CancellationError()) } }
+    private func stateChanged(_ state: NWListener.State) {
+        guard !stopped else { return }
+        switch state {
+        case .ready:
+            do {
+                guard let port = listener.port else { throw StreamFailure() }
+                let base = URL(string: "http://127.0.0.1:\(port.rawValue)")!
+                root = try prepare()
+                var qualityURLs: [Int: URL] = [:]
+                for quality in source.qualities {
+                    let path = try register(quality.url, kind: .video, headers: quality.headers)
+                    qualityURLs[quality.height] = URL(string: path, relativeTo: base)!.absoluteURL
+                }
+                let continuation = ready; ready = nil
+                startupTimeout?.cancel(); startupTimeout = nil
+                continuation?.resume(returning: Started(url: URL(string: root, relativeTo: base)!.absoluteURL, qualityURLs: qualityURLs))
+            } catch { shutdown(error) }
+        case .failed(let error): shutdown(error)
+        default: break
+        }
+    }
+    private func register(_ url: URL, kind: StreamResourceKind, headers: [String: String]? = nil) throws -> String {
+        _ = try StreamTools.mediaURL(url.absoluteString)
+        let key = kind.rawValue + ":" + url.absoluteString
+        if let path = paths[key] { return path }
+        guard resources.count < 20000 else { throw StreamFailure("This stream has too many resources.") }
+        let extensionName = url.pathExtension.lowercased()
+        let suffix = kind == .playlist ? "m3u8" : kind == .subtitle ? "vtt" : kind == .key ? "bin"
+            : kind == .video ? "mp4" : ["mp4", "m4s", "cmfv", "cmfa"].contains(extensionName) ? extensionName : "ts"
+        let path = prefix + UUID().uuidString + "." + suffix
+        paths[key] = path; resources[path] = Resource(url: url, kind: kind, headers: headers ?? source.headers)
+        return path
+    }
+    private func prepare() throws -> String {
+        guard source.hls else { return try register(source.url, kind: .video) }
+        guard let original = source.master else { throw StreamFailure() }
+        var master = try rewrite(original, base: source.url)
+        let mediaPath = try register(source.url, kind: .playlist)
+        resources[mediaPath]?.cached = Data(master.utf8)
+        if !source.subtitles.isEmpty, source.duration > 0 {
+            var tracks: [String] = []
+            for (i, sub) in source.subtitles.prefix(3).enumerated() {
+                let path = try register(sub.url, kind: .subtitle, headers: sub.headers)
+                let virtual = URL(string: "https://velvet.invalid/\(prefix)sub-\(i).m3u8")!
+                let playlist = try register(virtual, kind: .playlist)
+                let duration = source.duration
+                resources[playlist]?.cached = Data("#EXTM3U\n#EXT-X-VERSION:3\n#EXT-X-TARGETDURATION:\(Int(ceil(duration)))\n#EXT-X-MEDIA-SEQUENCE:0\n#EXT-X-PLAYLIST-TYPE:VOD\n#EXTINF:\(duration),\n\(path)\n#EXT-X-ENDLIST\n".utf8)
+                let label = sub.label.replacingOccurrences(of: #"["\r\n]"#, with: "", options: .regularExpression)
+                tracks.append("#EXT-X-MEDIA:TYPE=SUBTITLES,GROUP-ID=\"velvet-subs\",NAME=\"\(label)\",LANGUAGE=\"\(sub.language)\",DEFAULT=NO,AUTOSELECT=YES,URI=\"\(playlist)\"")
+            }
+            if !master.contains("#EXT-X-STREAM-INF:") { master = "#EXTM3U\n#EXT-X-VERSION:3\n#EXT-X-STREAM-INF:BANDWIDTH=3000000\n\(mediaPath)\n" }
+            master = master.components(separatedBy: "\n").map {
+                $0.hasPrefix("#EXT-X-STREAM-INF:") ? $0.replacingOccurrences(of: #",?SUBTITLES="[^"]*""#, with: "", options: .regularExpression) + ",SUBTITLES=\"velvet-subs\"" : $0
+            }.joined(separator: "\n")
+            master = master.replacingOccurrences(of: "#EXTM3U", with: "#EXTM3U\n" + tracks.joined(separator: "\n"))
+            let root = try register(URL(string: "https://velvet.invalid/\(prefix)master.m3u8")!, kind: .playlist)
+            resources[root]?.cached = Data(master.utf8); return root
+        }
+        return mediaPath
+    }
+    private func rewrite(_ text: String, base: URL) throws -> String {
+        try StreamPlaylist.rewrite(text, base: base) { try self.register($0, kind: $1) }
+    }
+    private func accept(_ connection: NWConnection) {
+        guard !stopped, connections.count < 24 else { connection.cancel(); return }
+        let client = RelayConnection(connection: connection, relay: self)
+        connections[client.id] = client
+        client.start()
+    }
+    fileprivate func remove(_ id: UUID) { connections.removeValue(forKey: id) }
+    private func shutdown(_ error: any Error) {
+        guard !stopped else { return }; stopped = true
+        startupTimeout?.cancel(); startupTimeout = nil
+        let continuation = ready; ready = nil; continuation?.resume(throwing: error)
+        listener.stateUpdateHandler = nil; listener.newConnectionHandler = nil; listener.cancel()
+        for client in Array(connections.values) { client.close() }
+        connections.removeAll(); resources.removeAll(); paths.removeAll()
+    }
+    fileprivate func serve(_ path: String, client: RelayConnection, method: String, range: String?) {
+        guard !stopped, let resource = resources[path] else { client.reply(404); return }
+        if resource.kind == .playlist || resource.kind == .subtitle {
+            let mime = resource.kind == .playlist ? "application/vnd.apple.mpegurl" : "text/vtt; charset=utf-8"
+            if let data = resource.cached { client.reply(200, type: mime, data: data, head: method == "HEAD"); return }
+            client.work = Task { [weak self, weak client] in
+                do {
+                    let raw = try await StreamTools.text(resource.url, headers: resource.headers)
+                    try Task.checkCancellation()
+                    self?.queue.async { [weak self, weak client] in
+                        guard let self, let client, !client.closed, !self.stopped else { return }
+                        do {
+                            let text = try resource.kind == .subtitle ? StreamPlaylist.webVTT(raw) : self.rewrite(raw, base: resource.url)
+                            if resource.kind == .playlist && !raw.trimmingCharacters(in: .whitespacesAndNewlines).hasPrefix("#EXTM3U") { throw StreamFailure() }
+                            let data = Data(text.utf8)
+                            if resource.kind == .subtitle || raw.contains("#EXT-X-ENDLIST") || raw.contains("#EXT-X-STREAM-INF:") { self.resources[path]?.cached = data }
+                            client.reply(200, type: mime, data: data, head: method == "HEAD")
+                        } catch { client.reply(502) }
+                    }
+                } catch { self?.queue.async { [weak client] in client?.reply(502) } }
+            }
+        } else {
+            client.stream(resource, method: method, range: range)
+        }
+    }
+}
+
+/// Each HTTP request has one upstream task. Suspends between writes to prevent read-ahead.
+private final class RelayConnection: NSObject, URLSessionDataDelegate, @unchecked Sendable {
+    let id = UUID()
+    private let connection: NWConnection
+    private weak var relay: MediaRelay?
+    private let queue: DispatchQueue
+    fileprivate var closed = false
+    fileprivate var work: Task<Void, Never>?
+    private var input = Data()
+    private var session: URLSession?
+    private var upstream: URLSessionDataTask?
+    private var method = "GET"
+    private var mime = "application/octet-stream"
+    private var sentHeaders = false
+    private var pendingWrites = 0
+    private var pendingBytes = 0
+    private var upstreamDone = false
+    private var timer: DispatchWorkItem?
+    init(connection: NWConnection, relay: MediaRelay) { self.connection = connection; self.relay = relay; queue = relay.queue }
+    fileprivate func start() {
+        connection.stateUpdateHandler = { [weak self] state in
+            if case .failed = state { self?.close() }; if case .cancelled = state { self?.close() }
+        }
+        connection.start(queue: queue)
+        let timer = DispatchWorkItem { [weak self] in self?.close() }; self.timer = timer
+        queue.asyncAfter(deadline: .now() + 10, execute: timer)
+        receive()
+    }
+    private func receive() {
+        connection.receive(minimumIncompleteLength: 1, maximumLength: 16384) { [weak self] data, _, complete, error in
+            guard let self, !self.closed else { return }
+            if let data { self.input.append(data) }
+            guard self.input.count <= 16384 else { self.reply(431); return }
+            if let end = self.input.range(of: Data("\r\n\r\n".utf8)) {
+                self.timer?.cancel(); self.timer = nil
+                let text = String(decoding: self.input[..<end.lowerBound], as: UTF8.self)
+                self.input.removeAll(keepingCapacity: false)
+                self.handle(text)
+                self.monitorDisconnect()
+            } else if complete || error != nil { self.close() } else { self.receive() }
+        }
+    }
+    private func monitorDisconnect() {
+        guard !closed else { return }
+        connection.receive(minimumIncompleteLength: 1, maximumLength: 1) { [weak self] _, _, _, _ in self?.close() }
+    }
+    private func handle(_ text: String) {
+        let lines = text.components(separatedBy: "\r\n")
+        let first = (lines.first ?? "").split(separator: " ")
+        guard first.count == 3, ["GET", "HEAD"].contains(String(first[0])) else { reply(405); return }
+        method = String(first[0])
+        let path = String(first[1])
+        guard path.hasPrefix("/"), !path.contains("?"), !path.contains("..") else { reply(404); return }
+        var range: String?
+        for line in lines.dropFirst() where line.lowercased().hasPrefix("range:") {
+            guard range == nil else { reply(416); return }
+            range = line.dropFirst(6).trimmingCharacters(in: .whitespaces)
+        }
+        if let range, range.range(of: #"^bytes=(?:\d+-\d*|-\d+)$"#, options: .regularExpression) == nil { reply(416); return }
+        relay?.serve(path, client: self, method: method, range: range)
+    }
+    fileprivate func reply(_ code: Int, type: String = "text/plain", data: Data = Data(), head: Bool = false) {
+        guard !closed, !sentHeaders else { close(); return }
+        sentHeaders = true
+        let header = "HTTP/1.1 \(code) \(Self.reason(code))\r\nContent-Type: \(type)\r\nContent-Length: \(data.count)\r\nCache-Control: no-store\r\nConnection: close\r\n\r\n"
+        connection.send(content: Data(header.utf8) + (head ? Data() : data), completion: .contentProcessed { [weak self] _ in self?.close() })
+    }
+    fileprivate func stream(_ resource: MediaRelay.Resource, method: String, range: String?) {
+        var request = URLRequest(url: resource.url)
+        request.httpMethod = method; request.allHTTPHeaderFields = resource.headers
+        request.setValue(StreamTools.userAgent, forHTTPHeaderField: "User-Agent")
+        request.setValue("identity", forHTTPHeaderField: "Accept-Encoding")
+        if let range { request.setValue(range, forHTTPHeaderField: "Range") }
+        request.timeoutInterval = 30
+        let config = URLSessionConfiguration.ephemeral
+        config.urlCache = nil; config.httpCookieStorage = nil; config.timeoutIntervalForResource = 6 * 60 * 60
+        let delegates = OperationQueue(); delegates.maxConcurrentOperationCount = 1; delegates.underlyingQueue = queue
+        let session = URLSession(configuration: config, delegate: self, delegateQueue: delegates)
+        self.session = session
+        mime = resource.kind == .key ? "application/octet-stream" : resource.kind == .video || ["mp4", "m4s", "cmfv", "cmfa"].contains(resource.url.pathExtension.lowercased()) ? "video/mp4" : "video/mp2t"
+        let task = session.dataTask(with: request); upstream = task; task.resume()
+    }
+    func urlSession(_ session: URLSession, dataTask: URLSessionDataTask, didReceive response: URLResponse, completionHandler: @escaping @Sendable (URLSession.ResponseDisposition) -> Void) {
+        guard !closed, let response = response as? HTTPURLResponse, [200, 206, 416].contains(response.statusCode) else { completionHandler(.cancel); reply(502); return }
+        var header = "HTTP/1.1 \(response.statusCode) \(Self.reason(response.statusCode))\r\nContent-Type: \(mime)\r\nCache-Control: no-store\r\nConnection: close\r\n"
+        for name in ["Content-Length", "Content-Range", "Accept-Ranges"] {
+            if let value = response.value(forHTTPHeaderField: name), !value.contains("\r"), !value.contains("\n") { header += "\(name): \(value)\r\n" }
+        }
+        header += "\r\n"; sentHeaders = true
+        send(Data(header.utf8))
+        if method == "HEAD" || response.statusCode == 416 { upstreamDone = true; completionHandler(.cancel) }
+        else { completionHandler(.allow) }
+    }
+    func urlSession(_ session: URLSession, dataTask: URLSessionDataTask, didReceive data: Data) {
+        guard !closed else { return }
+        // The delegate can have a few callbacks already queued when suspension takes effect.
+        guard pendingBytes + data.count <= 1024 * 1024 else { close(); return }
+        dataTask.suspend(); send(data, resume: dataTask)
+    }
+    private func send(_ data: Data, resume task: URLSessionDataTask? = nil) {
+        pendingWrites += 1; pendingBytes += data.count
+        connection.send(content: data, completion: .contentProcessed { [weak self] error in
+            guard let self, !self.closed else { return }
+            self.pendingWrites -= 1; self.pendingBytes -= data.count
+            if error != nil { self.close(); return }
+            task?.resume()
+            if self.upstreamDone && self.pendingWrites == 0 { self.close() }
+        })
+    }
+    func urlSession(_ session: URLSession, task: URLSessionTask, didCompleteWithError error: (any Error)?) {
+        upstreamDone = true
+        if !sentHeaders, !closed { reply(502); return }
+        if pendingWrites == 0 { close() }
+    }
+    fileprivate func close() {
+        guard !closed else { return }; closed = true
+        timer?.cancel(); timer = nil; work?.cancel(); work = nil
+        upstream?.cancel(); upstream = nil
+        session?.invalidateAndCancel(); session = nil
+        connection.stateUpdateHandler = nil; connection.cancel()
+        relay?.remove(id)
+    }
+    private static func reason(_ code: Int) -> String {
+        switch code { case 200: "OK"; case 206: "Partial Content"; case 404: "Not Found"; case 405: "Method Not Allowed"; case 416: "Range Not Satisfiable"; case 431: "Request Header Fields Too Large"; default: "Bad Gateway" }
+    }
+}

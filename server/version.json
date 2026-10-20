@@ -1,6 +1,6 @@
 {
-  "build": 152,
-  "version": "1.0.152",
-  "notes": "Fix rotation crash in player, tap toggles the unlock button",
+  "build": 153,
+  "version": "1.0.153",
+  "notes": "Standalone iPhone playback with local MovieBox, VixSrc and KissKH resolution; no embedded playback warmup or laptop playback server required.",
   "ipa": "com.spotify.client.ipa"
 }

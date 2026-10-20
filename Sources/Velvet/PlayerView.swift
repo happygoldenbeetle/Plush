@@ -67,6 +67,7 @@ struct QualityOption: Hashable {
     @ObservationIgnored private var stallTask: Task<Void, Never>?
     /// The stream as the server sent it, with every quality; Auto plays this.
     @ObservationIgnored private let originalAsset: AVURLAsset
+    @ObservationIgnored private let qualityURLs: [Int: URL]
     /// The server's master playlist, fetched once the first time a quality is picked.
     @ObservationIgnored private var masterPlaylist: String?
     /// Serves the one-quality playlist for a picked quality (the resource loader holds it weakly).
@@ -83,13 +84,15 @@ struct QualityOption: Hashable {
 
     /// The playhead is at (or within a second of) the end.
     var atEnd: Bool { duration > 0 && current >= duration - 1 }
+    var hasAdaptiveQuality: Bool { originalAsset.url.pathExtension.lowercased() == "m3u8" }
 
     /// `knownLength` is the video's length when it's known ahead (resuming), so the time and the
     /// bar show from the first moment instead of "--:--".
-    init(url: URL, startAt: Double = 0, knownLength: Double = 0, choices: Choices? = nil, failed: @escaping @MainActor (String) -> Void) {
+    init(url: URL, qualityURLs: [Int: URL] = [:], startAt: Double = 0, knownLength: Double = 0, choices: Choices? = nil, failed: @escaping @MainActor (String) -> Void) {
         let asset = AVURLAsset(url: url)
         let item = AVPlayerItem(asset: asset)
         originalAsset = asset
+        self.qualityURLs = qualityURLs
         player = AVPlayer(playerItem: item)
         self.failed = failed
         if startAt > 0 {
@@ -135,7 +138,7 @@ struct QualityOption: Hashable {
         stallTask = Task { [weak self] in
             try? await Task.sleep(for: Self.stallLimit)
             guard !Task.isCancelled, let self, self.isBuffering else { return }
-            self.streamBroke("The stream stopped loading. Check that your lappy is awake and on the same Wi-Fi.")
+            self.streamBroke("The stream stopped loading. Check your internet connection and try again.")
         }
     }
 
@@ -278,7 +281,9 @@ struct QualityOption: Hashable {
 
     /// The stream with only `option`'s quality in its playlist, or nil if that can't be made.
     private func lockedAsset(for option: QualityOption) async -> AVURLAsset? {
+        if let url = qualityURLs[option.height] { return AVURLAsset(url: url) }
         let base = originalAsset.url
+        guard base.pathExtension.lowercased() == "m3u8" else { return nil }
         if masterPlaylist == nil { masterPlaylist = await Self.fetchPlaylist(base) }
         guard let master = masterPlaylist,
               let single = VariantPlaylist.only(height: option.height, in: master, base: base) else { return nil }
@@ -377,7 +382,7 @@ struct QualityOption: Hashable {
             self.refreshSelection()
             // A locked stream lists just its one quality; the menu keeps the full stream's list.
             if asset === self.originalAsset {
-                self.qualities = heights.map { QualityOption(height: $0) }.sorted { $0.height > $1.height }
+                self.qualities = heights.union(self.qualityURLs.keys).map { QualityOption(height: $0) }.sorted { $0.height > $1.height }
                 if let quality = self.pendingLock {
                     self.pendingLock = nil
                     self.apply(quality)
@@ -765,7 +770,8 @@ struct PlayerView: View {
     }
 
     private var qualityMenu: some View {
-        let auto = model.playingHeight > 0 ? "Auto (\(model.playingHeight)p)" : "Auto"
+        let defaultName = model.hasAdaptiveQuality ? "Auto" : "Default"
+        let auto = model.playingHeight > 0 ? "\(defaultName) (\(model.playingHeight)p)" : defaultName
         // A single rung would just repeat Auto, so it's only listed when there's a real choice.
         return menu("gearshape", title: "Quality",
                     [PlayerMenuChoice(title: auto, selected: model.selectedQuality == nil) { model.selectQuality(nil) }]

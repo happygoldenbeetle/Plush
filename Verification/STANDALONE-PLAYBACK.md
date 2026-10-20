@@ -1,0 +1,48 @@
+# Standalone playback
+
+Velvet resolves sources on the iPhone using Swift HTTP requests. It no longer calls the
+Consumet playback server or derives a playback address from the update server. JIT and
+an embedded Node runtime are not required. App installation updates still use the existing
+update server.
+
+Provider order matches the backend: Korean titles use KissKH, MovieBox, then VixSrc;
+anime and Indian languages use MovieBox then VixSrc; other titles use VixSrc then MovieBox.
+Exact title, media type, release year and anime/language checks protect against incorrect
+MovieBox matches. TV season and episode numbers remain separate.
+
+KissKH uses a temporary, nonpersistent WKWebView for its signed JSON response. WebKit
+content rules block media resources, media URL requests and unrelated hosts before loading.
+Document-start JavaScript also disables embedded play, MediaSource and media fetches.
+The view closes after resolution, cancellation, a process failure or an 18 second timeout.
+There is no embedded video fallback. Failed providers fall through to the next source.
+
+AVPlayer receives a URL on 127.0.0.1. The relay binds only to loopback, exposes opaque
+registered resources, forwards provider headers and byte ranges, and rewrites all HLS URI
+forms. It streams binary responses with backpressure and bounded pending writes rather
+than buffering a movie. Closing or retrying playback cancels its listener, clients and
+upstream tasks. MovieBox MP4 quality URLs use the existing quality menu; Default means
+the initially selected rendition, not adaptive streaming. KissKH English captions are
+packaged into its HLS playlist. MovieBox external captions are not yet displayed by the
+existing AVPlayer subtitle menu.
+
+Run portable checks from WSL:
+
+```sh
+/opt/swift/usr/bin/swiftc -swift-version 6 \
+  Sources/Velvet/StreamSupport.swift Sources/Velvet/StreamProviders.swift \
+  Sources/Velvet/StreamPlaylist.swift Verification/StandalonePlaybackChecks.swift \
+  -o /tmp/velvet-standalone-checks
+/tmp/velvet-standalone-checks
+python3 Verification/HTTPFixture.py /tmp/velvet-standalone-checks
+node Verification/TokenPageChecks.cjs
+```
+
+Add `--live` to the checks executable for real Dangal, Solo Leveling and Inception
+resolution and bounded media probes. This never starts an audio or video player.
+
+Build the iOS application with `xtool dev build` using the configured Swift toolchain.
+Actual iPhone validation is still required: repeat those titles and Queen of Tears with
+the laptop playback server unavailable; seek, switch qualities, retry, cancel while
+resolving and close/reopen several times. Verify KissKH WebKit token resolution and
+English subtitles on device, and check memory returns after closing. Desktop browser
+checks do not establish iOS WebKit compatibility or background playback behavior.

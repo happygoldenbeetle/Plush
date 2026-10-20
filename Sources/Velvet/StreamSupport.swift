@@ -1,0 +1,207 @@
+import Foundation
+#if canImport(FoundationNetworking)
+import FoundationNetworking
+#endif
+
+struct StreamFailure: LocalizedError, Sendable {
+    let message: String
+    var errorDescription: String? { message }
+    init(_ message: String = "No working video was found for this title or episode. Try again or choose another title.") { self.message = message }
+}
+
+/// Provider JSON has string and numeric IDs. Preserve integer IDs without rounding through Double.
+enum StreamJSON: Sendable {
+    case object([String: StreamJSON]), array([StreamJSON]), string(String), number(String), bool(Bool), null
+    init(_ value: Any) {
+        if let v = value as? String { self = .string(v) }
+        else if let v = value as? [String: Any] { self = .object(v.mapValues(Self.init)) }
+        else if let v = value as? [Any] { self = .array(v.map(Self.init)) }
+        else if let v = value as? NSNumber { self = .number(v.stringValue) }
+        else { self = .null }
+    }
+    init(data: Data) throws { self.init(try JSONSerialization.jsonObject(with: data)) }
+    subscript(_ key: String) -> Self { if case .object(let values) = self { return values[key] ?? .null }; return .null }
+    var string: String { switch self { case .string(let s), .number(let s): s; default: "" } }
+    var array: [Self] { if case .array(let values) = self { return values }; return [] }
+    var int: Int { Int(string) ?? 0 }
+    var double: Double { Double(string) ?? 0 }
+    var bool: Bool { if case .bool(let v) = self { return v }; return string == "1" || string == "true" }
+}
+
+struct StreamMedia: Sendable {
+    var type: String
+    var id: Int
+    var title: String
+    var aliases: [String]
+    var year: Int
+    var language: String
+    var countries: [String]
+    var anime: Bool
+    var season: Int
+    var episode: Int
+    var providers: [String] {
+        if language == "ko" || countries.contains("KR") { return ["KissKH", "MovieBox", "VixSrc"] }
+        if anime || ["hi", "ur", "ta", "te", "ml", "kn", "bn", "mr", "pa"].contains(language) { return ["MovieBox", "VixSrc"] }
+        return ["VixSrc", "MovieBox"]
+    }
+}
+
+struct StreamSubtitle: Sendable {
+    var language: String
+    var label: String
+    var url: URL
+    var headers: [String: String] = [:]
+}
+struct StreamQuality: Sendable {
+    var height: Int
+    var url: URL
+    var headers: [String: String]
+}
+struct StreamSource: Sendable {
+    var provider: String
+    var url: URL
+    var hls: Bool
+    var headers: [String: String]
+    var master: String? = nil
+    var duration: Double = 0
+    var subtitles: [StreamSubtitle] = []
+    var qualities: [StreamQuality] = []
+}
+
+enum StreamTools {
+    static let userAgent = "Mozilla/5.0 (iPhone; CPU iPhone OS 26_0 like Mac OS X) AppleWebKit/605.1.15 (KHTML, like Gecko) Version/26.0 Mobile/15E148 Safari/604.1"
+    static func normalized(_ text: String) -> String {
+        text.folding(options: [.diacriticInsensitive, .caseInsensitive], locale: Locale(identifier: "en_US_POSIX"))
+            .replacingOccurrences(of: #"\[[^\]]*\]|\(\d{4}\)"#, with: "", options: .regularExpression)
+            .replacingOccurrences(of: #"\s+(?:season\s*|s)\d+(?:\s*-\s*s?\d+)?\s*$"#, with: "", options: .regularExpression)
+            .replacingOccurrences(of: #"[^\p{L}\p{N}]"#, with: "", options: .regularExpression)
+    }
+    static func capture(_ pattern: String, in text: String, group: Int = 1) -> String? {
+        guard let regex = try? NSRegularExpression(pattern: pattern, options: [.caseInsensitive]),
+              let match = regex.firstMatch(in: text, range: NSRange(text.startIndex..., in: text)),
+              let range = Range(match.range(at: group), in: text) else { return nil }
+        return String(text[range])
+    }
+    static func mediaURL(_ value: String, relativeTo base: URL? = nil) throws -> URL {
+        guard let url = URL(string: value, relativeTo: base)?.absoluteURL, url.scheme == "https",
+              let host = url.host?.lowercased(), !host.isEmpty, url.user == nil, url.password == nil,
+              url.port == nil || url.port == 443,
+              host.range(of: #"^(localhost$|127\.|0\.|10\.|192\.168\.|169\.254\.|172\.(1[6-9]|2\d|3[01])\.|\[|::)"#, options: .regularExpression) == nil else { throw StreamFailure("The provider returned an invalid media address.") }
+        return url
+    }
+    static func url(_ base: String, _ params: [String: String] = [:]) throws -> URL {
+        guard var parts = URLComponents(string: base) else { throw StreamFailure() }
+        parts.queryItems = (parts.queryItems ?? []).filter { params[$0.name] == nil }
+            + params.sorted { $0.key < $1.key }.map { URLQueryItem(name: $0.key, value: $0.value) }
+        guard let url = parts.url else { throw StreamFailure() }; return url
+    }
+    static func json(_ url: URL, headers: [String: String] = [:], body: [String: Any]? = nil) async throws -> StreamJSON {
+        var request = URLRequest(url: url)
+        if let body { request.httpMethod = "POST"; request.httpBody = try JSONSerialization.data(withJSONObject: body); request.setValue("application/json", forHTTPHeaderField: "Content-Type") }
+        for (key, value) in headers { request.setValue(value, forHTTPHeaderField: key) }
+        return try StreamJSON(data: await StreamHTTP.load(request).0)
+    }
+    static func text(_ url: URL, headers: [String: String] = [:]) async throws -> String {
+        var request = URLRequest(url: url); request.allHTTPHeaderFields = headers
+        let (data, _) = try await StreamHTTP.load(request)
+        guard let text = String(data: data, encoding: .utf8) else { throw StreamFailure() }; return text
+    }
+    static func sample(_ url: URL, headers: [String: String]) async throws -> Data {
+        var request = URLRequest(url: url); request.allHTTPHeaderFields = headers
+        request.setValue("bytes=0-1023", forHTTPHeaderField: "Range")
+        return try await StreamHTTP.load(request, limit: 1024, sample: true).0
+    }
+    static func verifyHLS(_ input: StreamSource) async throws -> StreamSource {
+        var source = input
+        let master = try await text(source.url, headers: source.headers)
+        guard master.trimmingCharacters(in: .whitespacesAndNewlines).hasPrefix("#EXTM3U") else { throw StreamFailure() }
+        source.master = master
+        var playlist = master, base = source.url
+        if master.contains("#EXT-X-STREAM-INF:") {
+            let lines = master.replacingOccurrences(of: "\r\n", with: "\n").components(separatedBy: "\n")
+            var variants: [(Int, URL)] = []
+            for (i, line) in lines.enumerated() where line.hasPrefix("#EXT-X-STREAM-INF:") && i + 1 < lines.count {
+                let next = lines[i + 1].trimmingCharacters(in: .whitespaces)
+                if !next.isEmpty && !next.hasPrefix("#"), let url = try? mediaURL(next, relativeTo: base) {
+                    variants.append((Int(capture(#"RESOLUTION=\d+x(\d+)"#, in: line) ?? "") ?? 0, url))
+                }
+            }
+            variants.sort { $0.0 < $1.0 }
+            guard let chosen = variants.last(where: { $0.0 <= 720 }) ?? variants.first else { throw StreamFailure() }
+            base = chosen.1; playlist = try await text(base, headers: source.headers)
+        }
+        guard playlist.trimmingCharacters(in: .whitespacesAndNewlines).hasPrefix("#EXTM3U") else { throw StreamFailure() }
+        let lines = playlist.replacingOccurrences(of: "\r\n", with: "\n").components(separatedBy: "\n")
+        source.duration = lines.filter { $0.hasPrefix("#EXTINF:") }.reduce(0) { $0 + (Double($1.dropFirst(8).split(separator: ",").first ?? "") ?? 0) }
+        guard let segment = lines.first(where: { !$0.isEmpty && !$0.hasPrefix("#") }) else { throw StreamFailure() }
+        let bytes = try await sample(mediaURL(segment, relativeTo: base), headers: source.headers)
+        guard !bytes.isEmpty, !String(decoding: bytes.prefix(64), as: UTF8.self).lowercased().contains("<html") else { throw StreamFailure() }
+        return source
+    }
+}
+
+/// Bounded HTTP reads also stop an upstream that ignores Range. No full movie enters RAM.
+final class StreamHTTP: NSObject, URLSessionDataDelegate, @unchecked Sendable {
+    private let lock = NSLock()
+    private let limit: Int
+    private let sample: Bool
+    private var buffer = Data()
+    private var response: HTTPURLResponse?
+    private var continuation: CheckedContinuation<(Data, HTTPURLResponse), any Error>?
+    private var session: URLSession?
+    private var task: URLSessionDataTask?
+    private var finished = false
+    init(limit: Int, sample: Bool) { self.limit = limit; self.sample = sample }
+    static func load(_ input: URLRequest, limit: Int = 2 * 1024 * 1024, sample: Bool = false) async throws -> (Data, HTTPURLResponse) {
+        let loader = StreamHTTP(limit: limit, sample: sample)
+        var request = input; request.timeoutInterval = 12
+        request.cachePolicy = .reloadIgnoringLocalCacheData
+        request.setValue(StreamTools.userAgent, forHTTPHeaderField: "User-Agent")
+        return try await withTaskCancellationHandler {
+            try Task.checkCancellation()
+            return try await withCheckedThrowingContinuation { continuation in loader.start(request, continuation) }
+        } onCancel: { loader.finish(.failure(CancellationError())) }
+    }
+    private func start(_ request: URLRequest, _ continuation: CheckedContinuation<(Data, HTTPURLResponse), any Error>) {
+        lock.lock()
+        guard !finished else { lock.unlock(); continuation.resume(throwing: CancellationError()); return }
+        self.continuation = continuation
+        let config = URLSessionConfiguration.ephemeral
+        config.urlCache = nil; config.httpCookieStorage = nil; config.timeoutIntervalForResource = 16
+        let session = URLSession(configuration: config, delegate: self, delegateQueue: nil)
+        self.session = session; let task = session.dataTask(with: request); self.task = task
+        lock.unlock(); task.resume()
+    }
+    private func finish(_ result: Result<(Data, HTTPURLResponse), any Error>) {
+        lock.lock()
+        guard !finished else { lock.unlock(); return }
+        finished = true
+        let continuation = continuation, session = session
+        self.continuation = nil; self.session = nil; self.task = nil
+        buffer.removeAll(keepingCapacity: false)
+        lock.unlock()
+        session?.invalidateAndCancel(); continuation?.resume(with: result)
+    }
+    func urlSession(_ session: URLSession, dataTask: URLSessionDataTask, didReceive response: URLResponse, completionHandler: @escaping @Sendable (URLSession.ResponseDisposition) -> Void) {
+        guard let http = response as? HTTPURLResponse, (200...299).contains(http.statusCode), response.url?.scheme == "https" || response.url?.host == "127.0.0.1" else {
+            completionHandler(.cancel); finish(.failure(StreamFailure("The video source could not be reached."))); return
+        }
+        lock.withLock { self.response = http }
+        completionHandler(.allow)
+    }
+    func urlSession(_ session: URLSession, dataTask: URLSessionDataTask, didReceive data: Data) {
+        lock.lock()
+        guard !finished else { lock.unlock(); return }
+        let remaining = limit - buffer.count
+        if !sample && data.count > remaining { lock.unlock(); finish(.failure(StreamFailure("The provider returned too much data."))); return }
+        buffer.append(data.prefix(remaining))
+        let result = sample && buffer.count >= limit ? response.map { (buffer, $0) } : nil
+        lock.unlock()
+        if let result { finish(.success(result)) }
+    }
+    func urlSession(_ session: URLSession, task: URLSessionTask, didCompleteWithError error: (any Error)?) {
+        if let error { finish(.failure(error)); return }
+        let result = lock.withLock { response.map { (buffer, $0) } }
+        if let result { finish(.success(result)) } else { finish(.failure(StreamFailure())) }
+    }
+}

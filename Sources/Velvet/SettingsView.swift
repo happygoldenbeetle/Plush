@@ -9,9 +9,6 @@ struct SettingsView: View {
     @AppStorage(MemoryUsage.showMeterKey) private var showMemoryMeter = false
     @State private var serverText = ""
     @State private var serverTextInvalid = false
-    @AppStorage(PlaybackBackend.storageKey) private var playbackServer = ""
-    @State private var playbackServerText = ""
-    @State private var playbackServerInvalid = false
     @FocusState private var serverFieldFocused: Bool
 
     private var pickedColor: Binding<Color> {
@@ -35,25 +32,9 @@ struct SettingsView: View {
                 }
 
                 Section {
-                    TextField("http://192.168.1.6:3000", text: $playbackServerText)
-                        .keyboardType(.URL)
-                        .textInputAutocapitalization(.never)
-                        .autocorrectionDisabled()
-                        .submitLabel(.done)
-                        .onSubmit(savePlaybackServer)
-                        .onChange(of: playbackServerText) { playbackServerInvalid = false }
-                    Button("Save playback address", action: savePlaybackServer)
-                    if !playbackServer.isEmpty {
-                        Button("Use the same lappy as app updates") {
-                            playbackServer = ""
-                            playbackServerText = PlaybackBackend.serverURL?.absoluteString ?? ""
-                        }
-                    }
-                } header: {
-                    Text("Playback server")
+                    LabeledContent("Playback", value: "On this iPhone")
                 } footer: {
-                    Text(playbackServerInvalid ? "Enter a valid server address." : "Keep the backend running on your lappy and connect both devices to the same WiFi.")
-                        .foregroundStyle(playbackServerInvalid ? Color.red : Color.secondary)
+                    Text("Stream directly using your internet connection.")
                 }
 
                 Section {
@@ -132,7 +113,6 @@ struct SettingsView: View {
                 }
             }
             .onAppear(perform: syncServerText)
-            .onAppear { playbackServerText = PlaybackBackend.serverURL?.absoluteString ?? "" }
         }
     }
 
@@ -167,13 +147,4 @@ struct SettingsView: View {
         }
     }
 
-    private func savePlaybackServer() {
-        guard let url = PlaybackBackend.parseAddress(playbackServerText) else {
-            playbackServerInvalid = true
-            return
-        }
-        playbackServer = url.absoluteString
-        playbackServerText = url.absoluteString
-        serverFieldFocused = false
-    }
 }
