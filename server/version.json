@@ -1,6 +1,6 @@
 {
-  "build": 134,
-  "version": "1.0.134",
-  "notes": "Episodes without their own picture show the show artwork instead of a grey box.",
+  "build": 135,
+  "version": "1.0.135",
+  "notes": "Cast without a photo get a default profile silhouette instead of an initial.",
   "ipa": "com.spotify.client.ipa"
 }

@@ -56,7 +56,7 @@ struct PersonView: View {
 
     private var header: some View {
         HStack(alignment: .top, spacing: 16) {
-            RemoteImage(url: TMDB.image(person.profilePath, size: "h632"), fallbackText: String(person.name.prefix(1)))
+            PersonPhoto(path: person.profilePath, size: "h632")
                 .frame(width: 120, height: 180)
                 .clipShape(.rect(cornerRadius: 10))
             VStack(alignment: .leading, spacing: 6) {
@@ -165,7 +165,7 @@ struct PersonPreview: View {
 
     var body: some View {
         VStack(alignment: .leading, spacing: 0) {
-            RemoteImage(url: TMDB.image(person.profilePath, size: "h632"), fallbackText: String(person.name.prefix(1)))
+            PersonPhoto(path: person.profilePath, size: "h632")
                 .frame(width: 260, height: 300)
                 .overlay {
                     LinearGradient(colors: [.clear, .black.opacity(0.6)], startPoint: .center, endPoint: .bottom)
@@ -229,12 +229,18 @@ struct PersonCard: View {
 
     var body: some View {
         VStack(spacing: 6) {
-            // Portrait photo, top-aligned in the square so the face shows rather than the chest.
-            RemoteImage(url: member.photoURL, fallbackText: String(member.name.prefix(1)))
-                .frame(width: 76, height: 114)
-                .offset(y: -6)
-                .frame(width: 76, height: 76, alignment: .top)
-                .clipShape(.rect(cornerRadius: 16, style: .continuous))
+            Group {
+                if member.profilePath == nil {
+                    PersonSilhouette()
+                } else {
+                    // Portrait photo, top-aligned in the square so the face shows rather than the chest.
+                    RemoteImage(url: member.photoURL)
+                        .frame(width: 76, height: 114)
+                        .offset(y: -6)
+                }
+            }
+            .frame(width: 76, height: 76, alignment: .top)
+            .clipShape(.rect(cornerRadius: 16, style: .continuous))
             Text(member.name)
                 .font(.caption.weight(.semibold))
                 .lineLimit(2)
@@ -301,12 +307,16 @@ struct PersonTile: View {
         Color.clear
             .aspectRatio(1, contentMode: .fit)
             .overlay(alignment: .top) {
-                // Photos are 2:3 portraits; show their upper part, where the face is, rather than
-                // the middle (which cut off heads).
-                GeometryReader { geo in
-                    RemoteImage(url: TMDB.image(member.profilePath, size: "w185"), fallbackText: String(member.name.prefix(1)))
-                        .frame(width: geo.size.width, height: geo.size.width * 1.5)
-                        .offset(y: -geo.size.width * 0.08)
+                if member.profilePath == nil {
+                    PersonSilhouette()
+                } else {
+                    // Photos are 2:3 portraits; show their upper part, where the face is, rather
+                    // than the middle (which cut off heads).
+                    GeometryReader { geo in
+                        RemoteImage(url: TMDB.image(member.profilePath, size: "w185"))
+                            .frame(width: geo.size.width, height: geo.size.width * 1.5)
+                            .offset(y: -geo.size.width * 0.08)
+                    }
                 }
             }
             .overlay {
@@ -330,5 +340,41 @@ struct PersonTile: View {
             }
             .clipShape(.rect(cornerRadius: Self.cornerRadius, style: .continuous))
             .contentShape(.rect(cornerRadius: Self.cornerRadius, style: .continuous))
+    }
+}
+
+/// A person's photo, or a default head-and-shoulders silhouette when TMDB has none.
+struct PersonPhoto: View {
+    let path: String?
+    let size: String
+
+    var body: some View {
+        if path == nil {
+            PersonSilhouette()
+        } else {
+            RemoteImage(url: TMDB.image(path, size: size))
+        }
+    }
+}
+
+/// Default profile picture: a grey head and shoulders rising from the bottom edge, filling
+/// whatever frame it's given.
+struct PersonSilhouette: View {
+    var body: some View {
+        Color.velvetFill
+            .overlay {
+                GeometryReader { geo in
+                    let side = min(geo.size.width, geo.size.height) * 0.72
+                    Image(systemName: "person.fill")
+                        .resizable()
+                        .scaledToFit()
+                        .frame(width: side, height: side)
+                        // Shoulders run off the bottom edge, like a cropped portrait.
+                        .position(x: geo.size.width / 2, y: geo.size.height - side * 0.42)
+                }
+                .foregroundStyle(.white.opacity(0.3))
+            }
+            .clipped()
+            .accessibilityHidden(true)
     }
 }
