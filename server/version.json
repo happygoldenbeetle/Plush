@@ -1,6 +1,6 @@
 {
-  "build": 180,
-  "version": "1.0.180",
-  "notes": "HLS download size totals from byte ranges and bounded HEAD probes, estimate refinement, and download diagnostics",
+  "build": 181,
+  "version": "1.0.181",
+  "notes": "Downloads show the real size; logs note players closed before starting",
   "ipa": "com.spotify.client.ipa"
 }

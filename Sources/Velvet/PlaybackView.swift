@@ -226,7 +226,11 @@ struct PlaybackScreen: View {
         RemoteLog.info("playback", "Opening \(request.title)")
         do {
             let resolved = try await LocalPlayback.resolve(request)
-            guard !Task.isCancelled, !closing else { resolved.stop(); return }
+            guard !Task.isCancelled, !closing else {
+                resolved.stop()
+                RemoteLog.info("playback", "\(request.title): closed before it started")
+                return
+            }
             let wait = (ContinuousClock.now - started).formatted(.units(allowed: [.seconds], fractionalPart: .show(length: 1)))
             RemoteLog.info("playback", "\(request.title): playing from \(resolved.provider) after \(wait)")
             playback = resolved
@@ -241,7 +245,10 @@ struct PlaybackScreen: View {
         } catch {
             playback?.stop()
             playback = nil
-            guard !Task.isCancelled else { return }
+            guard !Task.isCancelled else {
+                RemoteLog.info("playback", "\(request.title): closed before it started")
+                return
+            }
             RemoteLog.error("playback", "\(request.title): couldn't start", details: String(describing: error))
             if let error = error as? URLError, [.cannotConnectToHost, .timedOut, .notConnectedToInternet, .cannotFindHost].contains(error.code) {
                 failure = "The video source could not be reached. Check your internet connection and try again."

@@ -732,15 +732,8 @@ private struct SpinningRing: View {
 /// Keeps a chunked download's estimated size from jumping about: chunks differ in size, so the
 /// raw estimate shifts a few MB with each one. The shown figure is rounded and only moves when
 /// the estimate has changed by more than 8%.
-@MainActor enum SizeEstimate {
-    private static var shown: [UUID: Int64] = [:]
-
-    static func steady(_ estimate: Int64, for id: UUID) -> Int64 {
-        if let last = shown[id], abs(Double(estimate - last)) < Double(last) * 0.08 { return last }
-        shown[id] = estimate
-        return estimate
-    }
-
+/// A rough size, for totals worked out from the stream's bitrate rather than measured.
+enum SizeEstimate {
     /// "1.2 GB", or to the nearest 50 MB below a gigabyte.
     static func text(_ bytes: Int64) -> String {
         let gb = Double(bytes) / 1_000_000_000
@@ -758,6 +751,17 @@ extension DownloadRecord {
         return "Season \(season) · Episode \(episode)"
     }
 
+    /// "45% · 540 MB of 1.2 GB": the total as the download worked it out, "of about 1.2 GB" when
+    /// it only had the stream's bitrate to go on.
+    private var amount: String {
+        let percent = "\(Int(progress * 100))%"
+        guard bytesReceived > 0 else { return percent }
+        let received = bytesReceived.formatted(.byteCount(style: .file))
+        guard let expected = bytesExpected, expected > 0 else { return "\(percent) · \(received)" }
+        let total = bytesExpectedIsEstimate ? "about " + SizeEstimate.text(expected) : expected.formatted(.byteCount(style: .file))
+        return "\(percent) · \(received) of \(total)"
+    }
+
     /// "1h 52m · 1.2 GB · 720p" once saved, "45% · 540 MB of 1.2 GB" while downloading.
     @MainActor var statusText: String {
         switch state {
@@ -771,21 +775,10 @@ extension DownloadRecord {
             if let height { parts.append("\(height)p") }
             return parts.isEmpty ? "Downloaded" : parts.joined(separator: " · ")
         case .downloading:
-            let percent = "\(Int(progress * 100))%"
-            let received = bytesReceived.formatted(.byteCount(style: .file))
-            if let expected = bytesExpected, expected > 0 {
-                return "\(percent) · \(received) of \(expected.formatted(.byteCount(style: .file)))"
-            }
-            // Chunked streams only know how many pieces there are, not their size: estimate the
-            // total from what's arrived so far, once there's enough to go on.
-            if progress >= 0.03, bytesReceived > 0 {
-                let estimate = SizeEstimate.steady(Int64(Double(bytesReceived) / progress), for: id)
-                return "\(percent) · \(received) of about \(SizeEstimate.text(estimate))"
-            }
-            return bytesReceived > 0 ? "\(percent) · \(received)" : percent
+            return amount
         case .preparing: return "Getting ready…"
         case .queued: return "Waiting"
-        case .paused: return "Paused · \(Int(progress * 100))%"
+        case .paused: return "Paused · " + amount
         case .failed: return error ?? "Download failed"
         case .cancelled: return "Cancelled"
         }
