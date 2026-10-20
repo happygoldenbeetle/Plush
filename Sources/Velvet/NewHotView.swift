@@ -82,6 +82,8 @@ private struct ReleaseCard: View {
     @Environment(MyList.self) private var myList
     let item: MediaItem
     let showDate: Bool
+    /// Bumped only when the + is tapped, for its vibration.
+    @State private var listTaps = 0
 
     private var date: Date? {
         item.releaseDate.flatMap { try? Date($0, strategy: .iso8601.year().month().day()) }
@@ -90,12 +92,15 @@ private struct ReleaseCard: View {
     var body: some View {
         VStack(alignment: .leading, spacing: 10) {
             // The cover is drawn after the date, so it sits over the date's lower part.
-            VStack(alignment: .leading, spacing: -44) {
+            // About a quarter of the digits hides; the cover's soft upward shadow fades them into it
+            // instead of a hard cut.
+            VStack(alignment: .leading, spacing: -34) {
                 if showDate, let date { dateHeader(date) }
                 Color.clear
                     .aspectRatio(16 / 9, contentMode: .fit)
                     .overlay { RemoteImage(url: TMDB.image(item.backdropPath, size: "w780"), fallbackText: item.title) }
                     .clipShape(.rect(cornerRadius: 10))
+                    .shadow(color: .black.opacity(showDate ? 0.8 : 0), radius: 10, y: -8)
             }
 
             HStack(alignment: .center) {
@@ -106,6 +111,7 @@ private struct ReleaseCard: View {
                 // Sized to the title's line, so it doesn't push the genres down.
                 Button {
                     myList.toggle(item)
+                    listTaps += 1
                 } label: {
                     Image(systemName: myList.contains(item) ? "checkmark" : "plus")
                         .font(.subheadline.weight(.bold))
@@ -117,6 +123,7 @@ private struct ReleaseCard: View {
                 .buttonStyle(.plain)
                 .glassEffect(.regular.interactive(), in: .circle)
                 .accessibilityLabel(myList.contains(item) ? "Remove from My List" : "Add to My List")
+                .sensoryFeedback(.success, trigger: listTaps)
             }
 
             MetadataLine(parts: [item.mediaType.label] + Array(item.genreNames.prefix(2)), rating: IMDb.shared.rating(for: item))
@@ -138,7 +145,7 @@ private struct ReleaseCard: View {
     private func dateHeader(_ date: Date) -> some View {
         HStack(alignment: .top, spacing: 8) {
             Text(date.formatted(.dateTime.day()))
-                .font(.system(size: 96, weight: .black, design: .rounded))
+                .font(.system(size: 84, weight: .black, design: .rounded))
                 .foregroundStyle(Color.velvetBackground)
                 .shadow(color: .white.opacity(0.9), radius: 0, x: 1.5, y: 1.5)
                 .shadow(color: .white.opacity(0.9), radius: 0, x: -1.5, y: -1.5)
@@ -153,7 +160,7 @@ private struct ReleaseCard: View {
                     .foregroundStyle(.secondary)
             }
             // Level with the top of the digits rather than the top of the text's line box.
-            .padding(.top, 26)
+            .padding(.top, 23)
         }
         .accessibilityElement(children: .ignore)
         .accessibilityLabel("Coming \(date.formatted(date: .long, time: .omitted))")

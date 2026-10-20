@@ -1,6 +1,6 @@
 {
-  "build": 119,
-  "version": "1.0.119",
-  "notes": "Coming Soon: huge date tucked behind the cover, slimmer + button.",
+  "build": 120,
+  "version": "1.0.120",
+  "notes": "Coming Soon: date fades softly behind the cover, + vibrates.",
   "ipa": "com.spotify.client.ipa"
 }
