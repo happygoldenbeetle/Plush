@@ -1,6 +1,6 @@
 {
-  "build": 186,
-  "version": "1.0.186",
-  "notes": "Double-tap to skip while locked; native info icon in Continue Watching menu",
+  "build": 187,
+  "version": "1.0.187",
+  "notes": "Books icon in the tab bar",
   "ipa": "com.spotify.client.ipa"
 }
