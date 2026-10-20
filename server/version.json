@@ -1,6 +1,6 @@
 {
-  "build": 123,
-  "version": "1.0.123",
-  "notes": "New & Hot: logo on each cover, loaded together; the date no longer shows through while loading.",
+  "build": 124,
+  "version": "1.0.124",
+  "notes": "New & Hot: title text gone (logo on the cover says it), genres sit beside +.",
   "ipa": "com.spotify.client.ipa"
 }

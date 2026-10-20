@@ -100,12 +100,14 @@ private struct ReleaseCard: View {
                     .shadow(color: .black.opacity(showDate ? 0.8 : 0), radius: 10, y: -8)
             }
 
+            // The name is on the cover (logo, or text when there's none), so this row is just the
+            // genres with My List beside them.
             HStack(alignment: .center) {
-                Text(item.title)
-                    .font(.title3.bold())
-                    .foregroundStyle(.white)
+                MetadataLine(parts: [item.mediaType.label] + Array(item.genreNames.prefix(2)), rating: IMDb.shared.rating(for: item))
+                    .font(.caption)
+                    .loadsIMDbRating(for: item)
+                    .lineLimit(1)
                 Spacer()
-                // Sized to the title's line, so it doesn't push the genres down.
                 Button {
                     myList.toggle(item)
                     listTaps += 1
@@ -122,10 +124,6 @@ private struct ReleaseCard: View {
                 .accessibilityLabel(myList.contains(item) ? "Remove from My List" : "Add to My List")
                 .sensoryFeedback(.success, trigger: listTaps)
             }
-
-            MetadataLine(parts: [item.mediaType.label] + Array(item.genreNames.prefix(2)), rating: IMDb.shared.rating(for: item))
-                .font(.caption)
-                .loadsIMDbRating(for: item)
             if !item.overview.isEmpty {
                 Text(item.overview)
                     .font(.subheadline)
@@ -188,7 +186,12 @@ private struct ReleaseCover: View {
                         LinearGradient(colors: [.clear, .black.opacity(0.5)], startPoint: .center, endPoint: .bottom)
                     }
                     .overlay(alignment: .bottomLeading) {
-                        LogoImage(logo: art.logo, maxWidth: 160, height: 52, alignment: .bottomLeading) { EmptyView() }
+                        LogoImage(logo: art.logo, maxWidth: 160, height: 52, alignment: .bottomLeading) {
+                            Text(item.title)
+                                .font(.title3.weight(.bold))
+                                .foregroundStyle(.white)
+                                .lineLimit(2)
+                        }
                             .shadow(color: .black.opacity(0.4), radius: 8)
                             .padding(14)
                     }
@@ -214,11 +217,10 @@ private struct SkeletonReleaseCard: View {
                 .aspectRatio(16 / 9, contentMode: .fit)
                 .overlay { SkeletonBlock(radius: 10) }
             HStack {
-                SkeletonBlock(width: 180, height: 22)
+                SkeletonBlock(width: 140, height: 12, radius: 6)
                 Spacer()
                 SkeletonBlock(shape: Circle(), width: 30, height: 30)
             }
-            SkeletonBlock(width: 140, height: 12, radius: 6)
             SkeletonLines(count: 2)
         }
         .padding(.horizontal)
