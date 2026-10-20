@@ -91,7 +91,7 @@ struct SearchView: View {
                     withAnimation(.smooth) { recents.clear() }
                 }
                 .font(.subheadline.weight(.semibold))
-                .foregroundStyle(Color.velvetRed)
+                .foregroundStyle(.white)
                 .padding(.horizontal)
             }
             LazyVStack(spacing: 6) {

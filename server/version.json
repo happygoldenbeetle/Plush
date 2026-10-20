@@ -1,6 +1,6 @@
 {
-  "build": 146,
-  "version": "1.0.146",
-  "notes": "Double-tap skip looks like the system player: the 10-second button spins",
+  "build": 147,
+  "version": "1.0.147",
+  "notes": "Recent Searches Clear button is white",
   "ipa": "com.spotify.client.ipa"
 }
