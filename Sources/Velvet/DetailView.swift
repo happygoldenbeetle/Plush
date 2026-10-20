@@ -489,24 +489,9 @@ private struct EpisodeRow: View {
                 // Menu items take the tint; white like the poster hold menus, not the app's red.
                 .tint(.white)
 
-                if hasInfo {
-                    // The hero's Info button, smaller; it stays the same whether open or not.
-                    Button {
-                        withAnimation(.easeOut(duration: 0.2)) { expanded.toggle() }
-                    } label: {
-                        InfoGlyph(scale: 0.8)
-                            .foregroundStyle(.white)
-                            .frame(width: 36, height: 36)
-                            .contentShape(.circle)
-                    }
-                    .buttonStyle(.plain)
-                    .glassEffect(.regular.interactive(), in: .circle)
-                    .accessibilityLabel(expanded ? "Hide episode info" : "Show episode info")
-                    .sensoryFeedback(.selection, trigger: expanded)
-                }
             }
-            // Hidden until asked for: the synopsis can give away what happens, and a row of
-            // ratings down the list was distracting.
+            // Hidden until Show Synopsis in the hold menu: the synopsis can give away what
+            // happens, and a row of ratings down the list was distracting.
             if expanded {
                 VStack(alignment: .leading, spacing: 6) {
                     if let rating {
@@ -527,8 +512,6 @@ private struct EpisodeRow: View {
             }
         }
     }
-
-    private var hasInfo: Bool { !episode.overview.isEmpty || rating != nil }
 
     private var runtimeText: String? {
         episode.runtime.flatMap { $0 > 0 ? "\($0)m" : nil }
