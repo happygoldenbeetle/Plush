@@ -228,7 +228,7 @@ struct PlaybackScreen: View {
             playback = resolved
             try AVAudioSession.sharedInstance().setCategory(.playback, mode: .moviePlayback)
             try AVAudioSession.sharedInstance().setActive(true)
-            let next = PlayerModel(url: resolved.url, qualityURLs: resolved.qualityURLs, startAt: resumeFrom, knownLength: knownLength, choices: choices) { failure = $0 }
+            let next = PlayerModel(url: resolved.url, qualityURLs: resolved.qualityURLs, preferredAudioLanguage: resolved.preferredAudioLanguage, startAt: resumeFrom, knownLength: knownLength, choices: choices) { failure = $0 }
             model = next
             next.player.play()
         } catch {

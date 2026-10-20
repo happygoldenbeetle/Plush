@@ -88,7 +88,7 @@ struct RootView: View {
             Tab(value: .home) { HomeView(showSettings: $showSettings, reselected: homeReselected) } label: { tabLabel("Home", image: Image(uiImage: TabIcon.home)) }
             Tab(value: .newHot) { NewHotView() } label: { tabLabel("New & Hot", image: Image(uiImage: TabIcon.newHot)) }
             Tab(value: .myList) { MyListView() } label: { tabLabel("My List", image: Image(uiImage: TabIcon.myList)) }
-            Tab(value: .downloads) { DownloadsView() } label: { tabLabel("Downloads", image: Image(uiImage: TabIcon.downloads)) }
+            Tab(value: .downloads) { DownloadsView() } label: { tabLabel("Downloads", image: Image(systemName: "arrow.down")) }
             // A regular tab (not role: .search) so the search field sits at the top of the page.
             Tab(value: .search) { SearchView(reselected: searchReselected) } label: { tabLabel("Search", image: Image(uiImage: TabIcon.search)) }
         }
@@ -154,9 +154,6 @@ enum TabIcon {
 
     /// Phosphor's filled fire-simple (MIT licence).
     static let newHot = make(#"<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 256 256"><path fill="black" d="M143.38,17.85a8,8,0,0,0-12.63,3.41l-22,60.41L84.59,58.26a8,8,0,0,0-11.93.89C51,87.53,40,116.08,40,144a88,88,0,0,0,176,0C216,84.55,165.21,36,143.38,17.85Z"/></svg>"#)
-
-    /// Phosphor's filled arrow-down (MIT licence).
-    static let downloads = make(#"<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 256 256"><path fill="black" d="M205.66,149.66l-72,72a8,8,0,0,1-11.32,0l-72-72A8,8,0,0,1,56,136h64V40a8,8,0,0,1,16,0v96h64a8,8,0,0,1,5.66,13.66Z"/></svg>"#)
 
     /// Phosphor's bold magnifying-glass (MIT licence); the filled one has a solid lens.
     static let search = make(#"<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 256 256"><path fill="black" d="M232.49,215.51,185,168a92.12,92.12,0,1,0-17,17l47.53,47.54a12,12,0,0,0,17-17ZM44,112a68,68,0,1,1,68,68A68.07,68.07,0,0,1,44,112Z"/></svg>"#)

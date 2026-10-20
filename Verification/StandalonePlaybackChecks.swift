@@ -6,6 +6,10 @@ import FoundationNetworking
 /// Compile with StreamSupport.swift, StreamProviders.swift and StreamPlaylist.swift.
 /// --live makes real provider requests but never starts a player or downloads a full video.
 @main struct StandalonePlaybackChecks {
+    actor Attempts {
+        var providers: [String] = []
+        func append(_ provider: String) { providers.append(provider) }
+    }
     static func expect(_ condition: @autoclosure () throws -> Bool, _ message: String) throws {
         let passed = try condition()
         if !passed { throw StreamFailure("CHECK FAILED: " + message) }
@@ -22,7 +26,47 @@ import FoundationNetworking
         ] { try expect(MovieBoxStreamProvider.score(try StreamJSON(data: Data(json.utf8)), media: anime) < 0, "reject incorrect language, type or title") }
         try expect(anime.providers == ["MovieBox", "VixSrc"], "anime routing")
         anime.language = "ko"
-        try expect(anime.providers.first == "KissKH", "Korean routing")
+        try expect(anime.providers == ["VixSrc", "KissKH", "MovieBox"], "Korean routing")
+        let korean = anime
+        let englishTrack = "#EXTM3U\n#EXT-X-MEDIA:TYPE=SUBTITLES,NAME=\"English\",LANGUAGE=\"eng\",FORCED=NO,URI=\"en.m3u8\"\n"
+        let italianTrack = "#EXTM3U\n#EXT-X-MEDIA:TYPE=SUBTITLES,NAME=\"Italian\",LANGUAGE=\"ita\",URI=\"it.m3u8\"\n"
+        let direct = StreamSource(provider: "VixSrc", url: URL(string: "https://cdn.example/master.m3u8")!, hls: true, headers: [:], master: englishTrack)
+        let withoutEnglish = StreamSource(provider: "VixSrc", url: direct.url, hls: true, headers: [:], master: italianTrack)
+        let kiss = StreamSource(provider: "KissKH", url: direct.url, hls: true, headers: [:],
+                                subtitles: [StreamSubtitle(language: "en", label: "English", url: URL(string: "https://cdn.example/en.srt")!)])
+        let fastCalls = Attempts()
+        let fast = try await StreamSelection.resolve(korean) { provider in
+            await fastCalls.append(provider)
+            guard provider == "VixSrc" else { throw StreamFailure() }; return direct
+        }
+        let fastProviders = await fastCalls.providers
+        try expect(fast.provider == "VixSrc" && fastProviders == ["VixSrc"], "working VixSrc must not start the KissKH worker")
+        let failedCalls = Attempts()
+        let fallback = try await StreamSelection.resolve(korean) { provider in
+            await failedCalls.append(provider)
+            guard provider == "KissKH" else { throw StreamFailure() }; return kiss
+        }
+        let failedProviders = await failedCalls.providers
+        try expect(fallback.provider == "KissKH" && failedProviders == ["VixSrc", "KissKH"], "missing VixSrc video falls back to KissKH")
+        let captionCalls = Attempts()
+        let captionFallback = try await StreamSelection.resolve(korean) { provider in
+            await captionCalls.append(provider)
+            return provider == "VixSrc" ? withoutEnglish : kiss
+        }
+        let captionProviders = await captionCalls.providers
+        try expect(captionFallback.provider == "KissKH" && captionProviders == ["VixSrc", "KissKH"], "missing English subtitles falls back to KissKH")
+        let retained = try await StreamSelection.resolve(korean) { provider in
+            guard provider == "VixSrc" else { throw StreamFailure() }; return withoutEnglish
+        }
+        try expect(retained.provider == "VixSrc", "retain working video when all English subtitle fallbacks fail")
+        var forced = direct
+        forced.master = englishTrack.replacingOccurrences(of: "FORCED=NO", with: "FORCED=YES")
+        try expect(!forced.hasNativeEnglishSubtitles, "forced-only captions must not count as full dialogue")
+        forced.master = englishTrack.replacingOccurrences(of: "LANGUAGE=\"eng\"", with: "LANGUAGE=\"eng-forced\"")
+        try expect(!forced.hasNativeEnglishSubtitles, "forced language suffix must not count as full dialogue")
+        var mp4 = kiss; mp4.hls = false
+        try expect(!mp4.hasNativeEnglishSubtitles, "MP4 external subtitles are not native HLS subtitles")
+        print("PASS: VixSrc first for Korean titles, KissKH fallback for video/subtitles, no unnecessary browser, usable-video preservation")
         try expect(StreamTools.normalized("Frieren: Beyond Journey’s End [Japanese]") == StreamTools.normalized("Frieren Beyond Journeys End"), "title normalization")
         let largeID = try StreamJSON(data: Data(#"{"id":1234567890123456789}"#.utf8))
         try expect(largeID["id"].string == "1234567890123456789", "IDs must not lose integer precision")

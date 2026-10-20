@@ -4,6 +4,7 @@ struct LocalPlayback: Sendable {
     let url: URL
     let provider: String
     let qualityURLs: [Int: URL]
+    let preferredAudioLanguage: String
     let relay: MediaRelay
     func stop() { relay.stop() }
 
@@ -40,15 +41,12 @@ struct LocalPlayback: Sendable {
         let target = media
         let source = try await withThrowingTaskGroup(of: StreamSource.self) { group in
             group.addTask {
-                for provider in target.providers {
-                    do {
-                        try Task.checkCancellation()
-                        switch provider {
-                        case "MovieBox": return try await MovieBoxStreamProvider().resolve(target)
-                        case "KissKH": return try await KissStreamProvider.resolve(target)
-                        default: return try await VixStreamProvider.resolve(target)
-                        }
-                    } catch { try Task.checkCancellation() }
+                return try await StreamSelection.resolve(target) { provider in
+                    switch provider {
+                    case "MovieBox": return try await MovieBoxStreamProvider().resolve(target)
+                    case "KissKH": return try await KissStreamProvider.resolve(target)
+                    default: return try await VixStreamProvider.resolve(target)
+                    }
                 }
                 throw StreamFailure()
             }
@@ -61,7 +59,8 @@ struct LocalPlayback: Sendable {
         do {
             let started = try await relay.start()
             try Task.checkCancellation()
-            return LocalPlayback(url: started.url, provider: source.provider, qualityURLs: started.qualityURLs, relay: relay)
+            return LocalPlayback(url: started.url, provider: source.provider, qualityURLs: started.qualityURLs,
+                                 preferredAudioLanguage: target.isKorean ? (target.language.isEmpty ? "ko" : target.language) : "en", relay: relay)
         } catch { relay.stop(); throw error }
     }
 }

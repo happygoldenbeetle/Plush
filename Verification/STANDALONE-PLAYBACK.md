@@ -5,8 +5,12 @@ Consumet playback server or derives a playback address from the update server. J
 an embedded Node runtime are not required. App installation updates still use the existing
 update server.
 
-Provider order matches the backend: Korean titles use KissKH, MovieBox, then VixSrc;
+Korean titles use VixSrc first, KissKH second, then MovieBox as a last option;
 anime and Indian languages use MovieBox then VixSrc; other titles use VixSrc then MovieBox.
+For Korean titles, usable native English subtitles are preferred: if VixSrc only has
+non-English or forced-only tracks, try KissKH. If no provider has native English
+subtitles, retain the first working video rather than rejecting an available episode.
+Korean titles prefer their original audio language instead of an available Italian dub.
 Exact title, media type, release year and anime/language checks protect against incorrect
 MovieBox matches. TV season and episode numbers remain separate.
 

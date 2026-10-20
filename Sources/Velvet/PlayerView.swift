@@ -88,7 +88,7 @@ struct QualityOption: Hashable {
 
     /// `knownLength` is the video's length when it's known ahead (resuming), so the time and the
     /// bar show from the first moment instead of "--:--".
-    init(url: URL, qualityURLs: [Int: URL] = [:], startAt: Double = 0, knownLength: Double = 0, choices: Choices? = nil, failed: @escaping @MainActor (String) -> Void) {
+    init(url: URL, qualityURLs: [Int: URL] = [:], preferredAudioLanguage: String = "en", startAt: Double = 0, knownLength: Double = 0, choices: Choices? = nil, failed: @escaping @MainActor (String) -> Void) {
         let asset = AVURLAsset(url: url)
         let item = AVPlayerItem(asset: asset)
         originalAsset = asset
@@ -111,7 +111,7 @@ struct QualityOption: Hashable {
             if choices.hasTracks { pendingTracks = choices }
         }
         player.setMediaSelectionCriteria(
-            AVPlayerMediaSelectionCriteria(preferredLanguages: ["en"], preferredMediaCharacteristics: nil),
+            AVPlayerMediaSelectionCriteria(preferredLanguages: [preferredAudioLanguage], preferredMediaCharacteristics: nil),
             forMediaCharacteristic: .audible
         )
         timeObserver = player.addPeriodicTimeObserver(forInterval: CMTime(seconds: 0.5, preferredTimescale: 600), queue: .main) { [weak self] time in

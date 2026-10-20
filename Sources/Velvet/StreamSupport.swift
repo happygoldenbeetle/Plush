@@ -39,8 +39,9 @@ struct StreamMedia: Sendable {
     var anime: Bool
     var season: Int
     var episode: Int
+    var isKorean: Bool { language == "ko" || countries.contains("KR") }
     var providers: [String] {
-        if language == "ko" || countries.contains("KR") { return ["KissKH", "MovieBox", "VixSrc"] }
+        if isKorean { return ["VixSrc", "KissKH", "MovieBox"] }
         if anime || ["hi", "ur", "ta", "te", "ml", "kn", "bn", "mr", "pa"].contains(language) { return ["MovieBox", "VixSrc"] }
         return ["VixSrc", "MovieBox"]
     }
@@ -66,6 +67,43 @@ struct StreamSource: Sendable {
     var duration: Double = 0
     var subtitles: [StreamSubtitle] = []
     var qualities: [StreamQuality] = []
+
+    /// MP4 sidecars are not discovered by the native player, and forced-only tracks
+    /// do not provide dialogue subtitles for a complete Korean episode.
+    var hasNativeEnglishSubtitles: Bool {
+        guard hls else { return false }
+        if subtitles.contains(where: {
+            ["en", "eng"].contains($0.language.lowercased()) && !$0.label.localizedCaseInsensitiveContains("forced")
+        }) { return true }
+        return (master ?? "").components(separatedBy: .newlines).contains { line in
+            line.hasPrefix("#EXT-X-MEDIA:") && line.contains("TYPE=SUBTITLES") && line.contains("URI=\"")
+                && !line.contains("FORCED=YES")
+                && StreamTools.capture(#"NAME="([^"]*)""#, in: line)?.localizedCaseInsensitiveContains("forced") != true
+                && line.range(of: #"LANGUAGE="(?:eng|en(?:-[a-z]{2})?)""#, options: [.regularExpression, .caseInsensitive]) != nil
+        }
+    }
+}
+
+enum StreamSelection {
+    static func resolve(_ media: StreamMedia,
+                        using resolver: @Sendable (String) async throws -> StreamSource) async throws -> StreamSource {
+        var videoWithoutEnglish: StreamSource?
+        for provider in media.providers {
+            try Task.checkCancellation()
+            do {
+                let source = try await resolver(provider)
+                try Task.checkCancellation()
+                if media.isKorean && !source.hasNativeEnglishSubtitles {
+                    // Prefer a fallback with English, but retain usable video if none has it.
+                    if videoWithoutEnglish == nil { videoWithoutEnglish = source }
+                    continue
+                }
+                return source
+            } catch { try Task.checkCancellation() }
+        }
+        if let videoWithoutEnglish { return videoWithoutEnglish }
+        throw StreamFailure()
+    }
 }
 
 enum StreamTools {
