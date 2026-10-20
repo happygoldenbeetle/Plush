@@ -10,6 +10,7 @@ import http.server
 import pathlib
 import re
 import subprocess
+import struct
 import tempfile
 import threading
 import time
@@ -43,7 +44,23 @@ class Handler(http.server.BaseHTTPRequestHandler):
             count = counts[scenario, parsed.path, gen]
         status = 200
         range_total = 440
-        if parsed.path == '/seg8.ts' and (scenario.startswith('partial') or scenario == 'complete206'):
+        if parsed.path == '/progressive.mp4':
+            def box(kind, data):
+                return struct.pack('>I', len(data) + 8) + kind + data
+            ftyp = box(b'ftyp', b'isom')
+            moov = box(b'moov', b'metadata')
+            mdat = box(b'mdat', bytes(range(256)) * 4)
+            payload = ftyp + moov + mdat if scenario == 'mp4-front' else ftyp + mdat + moov
+            range_total = len(payload)
+            status = 206
+            header = self.headers.get('Range', '')
+            if not header:
+                start, end = 0, 163 if scenario == 'mp4-front' else 147
+            else:
+                start, end = int(header.removeprefix('bytes=').split('-')[0]), len(payload) - 1
+                time.sleep(0.4)
+            payload = payload[start:end + 1]
+        elif parsed.path == '/seg8.ts' and (scenario.startswith('partial') or scenario == 'complete206'):
             payload = bytes(i % 256 for i in range(752))
             header = self.headers.get('Range', '')
             ranges[scenario].append(header)
@@ -127,6 +144,7 @@ with tempfile.TemporaryDirectory(prefix='velvet-recovery-', dir=ROOT / '.build')
                     str(adapted_plan), str(ROOT / 'Sources/Velvet/DownloadSize.swift'),
                     str(ROOT / 'Sources/Velvet/DownloadDiagnostics.swift'),
                     str(ROOT / 'Sources/Velvet/DownloadTransfer.swift'),
+                    str(ROOT / 'Sources/Velvet/DownloadEvent.swift'), str(ROOT / 'Sources/Velvet/DownloadPlayback.swift'),
                     str(ROOT / 'Sources/Velvet/DownloadRecovery.swift'), str(adapted),
                     str(ROOT / 'Verification/DownloadManagerFixture.swift'), '-o', str(executable)], check=True)
     server = http.server.ThreadingHTTPServer(('127.0.0.1', 0), Handler)

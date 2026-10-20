@@ -16,6 +16,7 @@ final class MediaRelay: @unchecked Sendable {
     private let source: StreamSource
     private var offlineDirectory: URL?
     private var offlineEntry: String?
+    private var download: DownloadPlayback?
     private let prefix = "/" + UUID().uuidString + "/"
     private var resources: [String: Resource] = [:]
     private var paths: [String: String] = [:]
@@ -37,6 +38,10 @@ final class MediaRelay: @unchecked Sendable {
         try self.init(source: StreamSource(provider: "Downloaded", url: file, hls: true, headers: [:]))
         self.offlineDirectory = offlineDirectory
         offlineEntry = entry
+    }
+    convenience init(download: DownloadPlayback) throws {
+        try self.init(source: StreamSource(provider: "Downloaded", url: URL(fileURLWithPath: "/" + download.entry), hls: download.hls, headers: [:]))
+        self.download = download; offlineEntry = download.entry
     }
     deinit {
         listener.cancel()
@@ -136,9 +141,20 @@ final class MediaRelay: @unchecked Sendable {
         let continuation = ready; ready = nil; continuation?.resume(throwing: error)
         listener.stateUpdateHandler = nil; listener.newConnectionHandler = nil; listener.cancel()
         for client in Array(connections.values) { client.close() }
+        download?.close(); download = nil
         connections.removeAll(); resources.removeAll(); paths.removeAll()
     }
     fileprivate func serve(_ path: String, client: RelayConnection, method: String, range: String?) {
+        if let download {
+            guard !stopped, path.hasPrefix(prefix) else { client.reply(404); return }
+            let name = String(path.dropFirst(prefix.count))
+            if let data = download.document(name) {
+                client.reply(200, type: "application/vnd.apple.mpegurl", data: data, head: method == "HEAD")
+            } else if let file = download.file(name) {
+                client.streamFile(file.url, method: method, range: range, growing: download.hls ? nil : download)
+            } else { client.reply(404) }
+            return
+        }
         if let offlineDirectory {
             guard !stopped, path.hasPrefix(prefix), let file = try? DownloadFiles.file(String(path.dropFirst(prefix.count)), in: offlineDirectory),
                   file.lastPathComponent != "plan.json", FileManager.default.fileExists(atPath: file.path) else { client.reply(404); return }
@@ -190,6 +206,8 @@ private final class RelayConnection: NSObject, URLSessionDataDelegate, @unchecke
     private var timer: DispatchWorkItem?
     private var file: FileHandle?
     private var fileRemaining: Int64 = 0
+    private var growing: DownloadPlayback?
+    private var fileOffset: Int64 = 0
     init(connection: NWConnection, relay: MediaRelay) { self.connection = connection; self.relay = relay; queue = relay.queue }
     fileprivate func start() {
         connection.stateUpdateHandler = { [weak self] state in
@@ -255,8 +273,9 @@ private final class RelayConnection: NSObject, URLSessionDataDelegate, @unchecke
         let task = session.dataTask(with: request); upstream = task; task.resume()
     }
     /// One 64 KB chunk per completed socket write; seeking uses ordinary HTTP byte ranges.
-    fileprivate func streamFile(_ url: URL, method: String, range: String?) {
-        let length = DownloadFiles.size(url)
+    fileprivate func streamFile(_ url: URL, method: String, range: String?, growing: DownloadPlayback? = nil) {
+        self.growing = growing
+        let length = growing?.file(url.lastPathComponent)?.total ?? DownloadFiles.size(url)
         guard let selected = DownloadFiles.range(range, length: length) else {
             let header = "HTTP/1.1 416 Range Not Satisfiable\r\nContent-Range: bytes */\(length)\r\nContent-Length: 0\r\nConnection: close\r\n\r\n"
             sentHeaders = true
@@ -265,6 +284,7 @@ private final class RelayConnection: NSObject, URLSessionDataDelegate, @unchecke
         do {
             let handle = try FileHandle(forReadingFrom: url); file = handle
             try handle.seek(toOffset: UInt64(selected.start)); fileRemaining = selected.count
+            fileOffset = selected.start
             let ext = url.pathExtension.lowercased()
             let type = ext == "m3u8" ? "application/vnd.apple.mpegurl" : ext == "vtt" ? "text/vtt; charset=utf-8"
                 : ext == "key" ? "application/octet-stream" : ext == "aac" ? "audio/aac" : ["mp4", "m4s", "cmfa", "cmfv"].contains(ext) ? "video/mp4" : "video/mp2t"
@@ -281,9 +301,16 @@ private final class RelayConnection: NSObject, URLSessionDataDelegate, @unchecke
     private func sendFileChunk() {
         guard !closed, fileRemaining > 0, let file else { close(); return }
         do {
-            let data = try file.read(upToCount: Int(min(64 * 1024, fileRemaining))) ?? Data()
+            let available = growing?.file(growing?.entry ?? "")?.available ?? (fileOffset + fileRemaining)
+            if growing != nil && fileOffset >= available {
+                let timer = DispatchWorkItem { [weak self] in self?.sendFileChunk() }
+                self.timer = timer; queue.asyncAfter(deadline: .now() + 0.25, execute: timer)
+                return
+            }
+            let data = try file.read(upToCount: Int(min(64 * 1024, fileRemaining, available - fileOffset))) ?? Data()
             guard !data.isEmpty else { close(); return }
             fileRemaining -= Int64(data.count)
+            fileOffset += Int64(data.count)
             connection.send(content: data, completion: .contentProcessed { [weak self] error in
                 guard let self, !self.closed else { return }
                 if error != nil { self.close() } else { self.sendFileChunk() }
@@ -328,6 +355,7 @@ private final class RelayConnection: NSObject, URLSessionDataDelegate, @unchecke
         upstream?.cancel(); upstream = nil
         session?.invalidateAndCancel(); session = nil
         try? file?.close(); file = nil
+        growing = nil
         connection.stateUpdateHandler = nil; connection.cancel()
         relay?.remove(id)
     }

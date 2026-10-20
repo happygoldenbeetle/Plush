@@ -28,6 +28,9 @@ Observe `downloads.records` for the list. Each DownloadRecord has:
 * `progress` in 0...1, `bytesReceived`, optional `bytesExpected`, `bytesExpectedIsEstimate`, `filesCompleted`, `filesExpected`.
   The estimate flag defaults to false when reading older records.
 * `provider`, actual selected `height`, preferred `audioLanguage`, `duration`, `options`.
+* Read-only `playableSeconds`: the contiguous saved HLS duration supported by video, selected
+  audio, keys/maps and an initial selected subtitle segment. Missing values decode as zero.
+  For a partial MP4 the exact ready duration is unknown (zero); completion uses its duration.
 * Optional `error` and nonfatal `warnings`.
 * `request`, ready to pass to the existing PlaybackScreen.
 
@@ -36,14 +39,39 @@ active, paused, or completed enqueue requests return the existing ID. Failed/can
 records can be retried with their original ID. Episode identities are independent.
 `storageError` reports a metadata persistence problem; `isRestoring` describes startup recovery.
 
-Opening PlaybackScreen with the same request automatically checks for a completed download
-before any TMDB or provider request. MP4 plays from a file URL. Saved HLS plays through the
+Opening PlaybackScreen with the same request automatically checks for a completed download,
+then a playable downloading/paused record, before any TMDB or provider request. Completed
+MP4 plays from a file URL. Saved HLS plays through the
 existing loopback server with disk reads only, including HTTP ranges and seek support.
 `localURL(for:)` exposes the saved entry file, but an HLS file URL should not be given directly
 to AVPlayer; use PlaybackScreen or `offlinePlayback(for:)`, and stop the returned lease when done.
 `subtitleURLs(for:)` exposes saved sidecars for a custom subtitle renderer. MP4 sidecars are
 saved but the existing native MP4 subtitle menu still does not display external captions.
 HLS subtitle renditions are included in the saved playlists.
+
+For partial HLS, `offlinePlayback(for:)` returns a playback-scoped MediaRelay serving EVENT
+playlists with only contiguous finished segments from the start. Missing segments, keys or
+initialization files stop the prefix; out-of-order files are never advertised. Audio is
+interleaved by presentation time and readiness uses the common audio/video duration. Selected
+English captions remain in the local master. An initial empty selected rendition defers local
+playback until it is usable. Media sequence, target duration, IVs, map ranges and discontinuities
+are retained; EXT-X-START requests the beginning. Playlists only append, remain without ENDLIST
+while downloading/paused, and receive ENDLIST at completion. Repeated reloads use no-store and
+the same URL, allowing AVPlayer to buffer at the saved edge and resume when new files arrive.
+Pausing does not resume the download automatically.
+
+Each partial playback lease hard-links immutable saved resources into a temporary directory
+(copies only if linking is unavailable), so compatible signed-URL refreshes, removal or
+cancellation cannot invalidate already advertised media. The existing retry/key checks remain.
+An incompatible encode/key freezes the old lease instead of splicing formats or rewriting its
+EVENT; reopen playback to use the new encode. Closing the relay releases its temporary files.
+
+Partial MP4 requires an accessible saved prefix, a fully saved moov atom before mdat, and initial
+media bytes. The relay advertises the known total, serves saved bytes, and waits for more bytes
+at the edge, including future range requests. New bytes append on the same playback file inode;
+a changed prefix freezes the lease. Apple-owned in-flight temporary bytes are not exposed by
+URLSession; if there is no saved prefix or fast-start metadata, return nil for online fallback.
+RemoteLog records partial HLS segment counts/ready minutes or MP4 available bytes.
 
 ## Transfer behavior
 
@@ -63,6 +91,8 @@ HLS subtitle renditions are included in the saved playlists.
 * One title at a time, at most 32 queued background file tasks per active title and a four
   connection limit per host, Wi-Fi only by default. Never enqueue the whole HLS catalog.
   Transfer bodies go to disk. Offline serving uses one 64 KB chunk per socket write.
+  HLS requests interleave renditions from the start, with keys/maps before their segments. The
+  scheduling window remains anchored at the first unfinished resource while retries run.
 * Preparation/resolution requires the app to be running. iOS owns scheduled file transfers and
   can wake the app to commit files/schedule more segments. The app delegate reconnects the
   background session. iOS scheduling and force quitting can delay work until the next launch.
@@ -145,6 +175,13 @@ python3 Verification/DownloadSizeFixture.py
   Sources/Velvet/DownloadTransfer.swift Verification/DownloadTransferChecks.swift \
   -o .build/velvet-transfer-checks
 .build/velvet-transfer-checks
+/opt/swift/usr/bin/swiftc -swift-version 6 \
+  Sources/Velvet/StreamSupport.swift Sources/Velvet/StreamPlaylist.swift \
+  Sources/Velvet/DownloadPlan.swift Sources/Velvet/DownloadSize.swift \
+  Sources/Velvet/DownloadTransfer.swift Sources/Velvet/DownloadEvent.swift \
+  Sources/Velvet/DownloadPlayback.swift Verification/DownloadEventChecks.swift \
+  -o .build/velvet-event-checks
+.build/velvet-event-checks
 ```
 
 The manager fixture runs production recovery/delegate/file logic with small HTTP transfers,
@@ -160,6 +197,10 @@ and bounded-range daemon assembly, nested app/daemon resume without duplicated b
 restart, and malformed/missing Content-Range. The manager's HTTP fixture also covers ordinary
 206 responses, ranged continuation, 200 restart, partial relaunch, partial reuse after 403
 refresh, exact final bytes, and resumed-segment RemoteLog entries.
+EVENT checks cover append-only growth, gaps, audio alignment, subtitles, rotating keys, maps,
+source refresh, completion, pinned file lifetime, MP4 atom ordering and progressive append.
+The manager fixture checks paused partial playback via the unchanged API, EVENT growth through
+completion, default duration decoding, removal/cleanup, and front/tail-moov MP4 playback/fallback.
 It does not emulate iOS background scheduling or earliestBeginDate timing.
 
 `DownloadLiveChecks.swift` is an opt-in HTTP-only compatibility check for VixSrc HLS and
@@ -171,3 +212,5 @@ Physical iPhone verification remains necessary after attaching the UI: complete 
 one encrypted HLS download, background/lock and relaunch, pause/resume, cancel during preparation
 and transfer, retry an expired link, delete, and play/seek in airplane mode. Verify Japanese or
 Korean audio and English HLS captions. Do not infer physical device success from a build.
+Also play an active/paused download, reach the saved edge and resume downloading, complete it
+without reopening the player, and verify audio/subtitles, seeking, PiP and relay cleanup.

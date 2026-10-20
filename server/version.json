@@ -1,6 +1,6 @@
 {
-  "build": 182,
-  "version": "1.0.182",
-  "notes": "Fix HTTP 206 segment resume, validate Content-Range, preserve partial bytes, and log resume offsets",
+  "build": 183,
+  "version": "1.0.183",
+  "notes": "Play saved HLS segments while downloading with growing EVENT playlists, ready duration, and progressive MP4 fallback",
   "ipa": "com.spotify.client.ipa"
 }

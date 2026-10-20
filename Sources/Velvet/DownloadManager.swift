@@ -38,6 +38,7 @@ struct DownloadRecord: Identifiable, Codable, Sendable {
     var bytesReceived: Int64 = 0
     var bytesExpected: Int64?
     @DownloadEstimateFlag var bytesExpectedIsEstimate = false
+    @DownloadReadySeconds fileprivate(set) var playableSeconds = 0.0
     var filesCompleted = 0
     var filesExpected = 0
     var error: String?
@@ -74,6 +75,8 @@ struct DownloadRecord: Identifiable, Codable, Sendable {
     @ObservationIgnored private var plans: [UUID: DownloadPlan] = [:]
     @ObservationIgnored private var finished: [UUID: [String: Int64]] = [:]
     @ObservationIgnored private var partialBytes: [UUID: [String: Int64]] = [:]
+    @ObservationIgnored private var events: [UUID: DownloadEvent] = [:]
+    @ObservationIgnored private var playbacks: [UUID: [WeakDownloadPlayback]] = [:]
     @ObservationIgnored private var skipped: [UUID: Set<String>] = [:]
     @ObservationIgnored private var active: [String: URLSessionDownloadTask] = [:]
     @ObservationIgnored private var metrics: [String: (Int64, Int64)] = [:]
@@ -99,6 +102,7 @@ struct DownloadRecord: Identifiable, Codable, Sendable {
             try Self.prepareDirectory(root.appendingPathComponent("Incoming", isDirectory: true))
             let url = root.appendingPathComponent("records.json")
             if FileManager.default.fileExists(atPath: url.path) { records = try JSONDecoder().decode([DownloadRecord].self, from: Data(contentsOf: url)) }
+            for i in records.indices where records[i].state == .completed && records[i].playableSeconds == 0 { records[i].playableSeconds = records[i].duration }
             // Snapshot before the background session can deliver any new temporary files.
             let stale = (try? FileManager.default.contentsOfDirectory(at: root.appendingPathComponent("Incoming"), includingPropertiesForKeys: nil)) ?? []
             Task.detached(priority: .utility) { for file in stale { try? FileManager.default.removeItem(at: file) } }
@@ -167,6 +171,7 @@ struct DownloadRecord: Identifiable, Codable, Sendable {
         records[i].attempt = UUID(); records[i].state = .queued; records[i].error = nil
         records[i].progress = 0; records[i].bytesReceived = 0; records[i].bytesExpected = nil
         records[i].bytesExpectedIsEstimate = false
+        records[i].playableSeconds = 0; events[id] = nil
         records[i].filesCompleted = 0; records[i].filesExpected = 0; records[i].warnings = []
         records[i].entry = nil; records[i].subtitles = []; records[i].completedAt = nil
         plans[id] = nil; finished[id] = nil; partialBytes[id] = nil; skipped[id] = nil
@@ -177,6 +182,7 @@ struct DownloadRecord: Identifiable, Codable, Sendable {
     func cancel(_ id: UUID) {
         guard let i = index(id), records[i].state != .completed else { return }
         records[i].state = .cancelled; records[i].error = nil
+        records[i].playableSeconds = 0; events[id] = nil; playbacks[id] = nil
         stopTasks(id); plans[id] = nil; finished[id] = nil; partialBytes[id] = nil; skipped[id] = nil
         recoveries[id] = nil
         lastProgress[id] = nil; checkpoint(); discard(directory(records[i])); pump()
@@ -187,6 +193,7 @@ struct DownloadRecord: Identifiable, Codable, Sendable {
         stopTasks(id); plans[id] = nil; finished[id] = nil; partialBytes[id] = nil; skipped[id] = nil
         recoveries[id] = nil
         let dir = root.appendingPathComponent(records[i].id.uuidString, isDirectory: true)
+        events[id] = nil; playbacks[id] = nil
         records.remove(at: i); lastProgress[id] = nil; checkpoint(); discard(dir); pump()
     }
 
@@ -208,7 +215,43 @@ struct DownloadRecord: Identifiable, Codable, Sendable {
 
     func offlinePlayback(for request: PlaybackRequest) async throws -> LocalPlayback? {
         await restoration?.value
-        guard let record = records.first(where: { $0.matches(request) && $0.state == .completed }) else { return nil }
+        let matching = records.filter { $0.matches(request) }
+        guard let record = matching.first(where: { $0.state == .completed }) ?? matching.first(where: { [.downloading, .paused].contains($0.state) }) else { return nil }
+        if record.state != .completed {
+            guard let plan = plans[record.id] else { return nil }
+            if plan.hls, record.playableSeconds <= 0 { return nil }
+            let saved = Set((finished[record.id] ?? [:]).keys), source = directory(record)
+            let lease: DownloadPlayback
+            do {
+                lease = try await Task.detached(priority: .userInitiated) { try DownloadPlayback(plan: plan, finished: saved, source: source) }.value
+            } catch {
+                RemoteLog.warning("download", "\(record.title): partial playback is not ready", details: DownloadDiagnostics.error(error)); return nil
+            }
+            guard let i = index(record.id), records[i].attempt == record.attempt,
+                  [.downloading, .paused, .completed].contains(records[i].state),
+                  plan.hls || lease.file(plan.entry) != nil else { lease.close(); return nil }
+            // Catch commits that happened while the initial hard links were being prepared.
+            playbacks[record.id, default: []].removeAll { $0.value == nil }
+            playbacks[record.id, default: []].append(.init(value: lease))
+            do {
+                _ = try await Task.detached { [done = Set((finished[record.id] ?? [:]).keys)] in
+                    try lease.update(plan: plan, finished: done, source: source)
+                }.value
+            } catch { lease.close(); return nil }
+            guard let current = index(record.id), records[current].attempt == record.attempt,
+                  [.downloading, .paused, .completed].contains(records[current].state) else { lease.close(); return nil }
+            if records[current].state == .completed { lease.finish() }
+            let event = plan.hls ? events[record.id] ?? DownloadEvent(plan: plan) : nil
+            let count = events[record.id] == nil ? event?.totalSegments : event?.readySegments
+            let readySeconds = records[current].playableSeconds
+            let relay = try MediaRelay(download: lease)
+            do {
+                let started = try await relay.start(); try Task.checkCancellation()
+                let detail = plan.hls ? "\(count ?? 0) of \(event?.totalSegments ?? 0) segments, \(String(format: "%.1f", readySeconds / 60)) min ready" : "progressive MP4, \(lease.file(plan.entry)?.available ?? 0) bytes ready"
+                RemoteLog.info("download", "\(record.title): playing partial download (\(detail))")
+                return LocalPlayback(url: started.url, provider: "Downloaded", qualityURLs: [:], preferredAudioLanguage: record.audioLanguage, relay: relay)
+            } catch { relay.stop(); throw error }
+        }
         guard let url = localURL(for: record.id) else {
             fail(record.id, message: "The downloaded file is missing. Download this title again."); return nil
         }
@@ -246,13 +289,15 @@ struct DownloadRecord: Identifiable, Codable, Sendable {
                     if r.optional && FileManager.default.fileExists(atPath: file.appendingPathExtension("skip").path) { omitted.insert(r.name) }
                 }
                 let recovery = (try? JSONDecoder().decode(DownloadRecovery.self, from: Data(contentsOf: dir.appendingPathComponent("recovery.json")))) ?? DownloadRecovery()
-                return (plan, done, omitted, recovery, partial)
+                var event = DownloadEvent(plan: plan); event.advance(finished: Set(done.keys))
+                return (plan, done, omitted, recovery, partial, event)
             }).value {
                 guard let i = index(record.id), records[i].attempt == record.attempt,
                       [.queued, .preparing, .downloading, .paused, .failed].contains(records[i].state) else { continue }
                 plans[record.id] = state.0; finished[record.id] = state.1; skipped[record.id] = state.2
                 recoveries[record.id] = state.3
                 partialBytes[record.id] = state.4
+                events[record.id] = state.5; records[i].playableSeconds = state.0.hls ? state.5.playableSeconds : 0
             }
             if let i = index(record.id), [.queued, .preparing, .downloading].contains(records[i].state) { records[i].state = .queued }
         }
@@ -290,6 +335,7 @@ struct DownloadRecord: Identifiable, Codable, Sendable {
         }
         let attempt = UUID(), previous = plans[next.id], saved = finished[next.id] ?? [:], omitted = skipped[next.id] ?? []
         let partial = partialBytes[next.id] ?? [:]
+        let previousEvent = events[next.id]
         let oldRecovery = recoveries[next.id]
         records[i].state = .preparing; preparingID = next.id; preparingAttempt = attempt
         checkpoint()
@@ -308,8 +354,16 @@ struct DownloadRecord: Identifiable, Codable, Sendable {
                 try Task.checkCancellation()
                 var reusable = recovering && source.provider == next.provider && previous.map { plan.canReuseFiles(from: $0) } == true
                 if reusable { reusable = try await Self.keysUnchanged(plan: plan, saved: saved, directory: oldDirectory) }
+                if previous != nil && !reusable {
+                    let leases = (self.playbacks[next.id] ?? []).compactMap(\.value)
+                    for lease in leases { lease.freeze() }
+                    if !leases.isEmpty { RemoteLog.warning("download", "\(next.title): encoding or key changed; retaining the current player's saved prefix") }
+                }
                 let retained = reusable ? saved : [:], retainedSkipped = reusable ? omitted : []
                 let retainedPartial = reusable ? partial : [:]
+                let event = await Task.detached {
+                    var event = DownloadEvent(plan: plan); event.advance(finished: Set(retained.keys)); return event
+                }.value
                 var recovery = self.recoveries[next.id] ?? DownloadRecovery()
                 recovery.needsRefresh = false; recovery.waitingForForeground = false; recovery.refreshFailures = 0
                 recovery.refreshNotBefore = nil; recovery.retries = [:]
@@ -335,6 +389,7 @@ struct DownloadRecord: Identifiable, Codable, Sendable {
                 guard let i = self.index(next.id), self.records[i].attempt == next.attempt, self.preparingAttempt == attempt, self.records[i].state == .preparing else { self.discard(dir); return }
                 self.plans[next.id] = plan; self.finished[next.id] = retained; self.skipped[next.id] = retainedSkipped; self.recoveries[next.id] = recovery
                 self.partialBytes[next.id] = retainedPartial
+                self.events[next.id] = event; self.records[i].playableSeconds = plan.hls ? event.playableSeconds : 0
                 self.records[i].attempt = attempt
                 self.records[i].state = .downloading; self.records[i].provider = source.provider
                 self.records[i].height = plan.height; self.records[i].audioLanguage = language; self.records[i].duration = source.duration
@@ -351,8 +406,10 @@ struct DownloadRecord: Identifiable, Codable, Sendable {
                     self.records[i] = next; self.records[i].state = .preparing
                     self.plans[next.id] = previous; self.finished[next.id] = saved; self.skipped[next.id] = omitted; self.recoveries[next.id] = oldRecovery
                     self.partialBytes[next.id] = partial
+                    self.events[next.id] = previousEvent
                     throw error
                 }
+                await self.refreshPlayback(next.id)
                 self.discard(oldDirectory)
             } catch {
                 self.discard(dir)
@@ -387,7 +444,10 @@ struct DownloadRecord: Identifiable, Codable, Sendable {
         if plan.resources.allSatisfy({ done[$0.name] != nil || omitted.contains($0.name) }) { complete(id); return }
         let busy = Set(active.keys.compactMap { identify($0) }.filter { $0.0 == id }.map { $0.2 })
         var slots = Self.batchSize - busy.count
-        for resource in plan.resources where done[resource.name] == nil && !omitted.contains(resource.name) {
+        let ordered = (plan.hls ? events[id]?.orderedResources : nil) ?? plan.resources
+        // A retry at the front must not let thousands of later segments race ahead.
+        let window = ordered.drop(while: { done[$0.name] != nil || omitted.contains($0.name) }).prefix(Self.batchSize)
+        for resource in window where done[resource.name] == nil && !omitted.contains(resource.name) {
             let token = token(record, resource.name)
             guard !busy.contains(resource.name) else { continue }; guard slots > 0 else { break }
             var request = resource.request(allowsCellular: record.options.allowsCellular)
@@ -408,6 +468,9 @@ struct DownloadRecord: Identifiable, Codable, Sendable {
         records[i].state = .completed; records[i].completedAt = .now; records[i].progress = 1
         records[i].bytesReceived = (finished[id] ?? [:]).values.reduce(0, +); records[i].bytesExpected = records[i].bytesReceived
         records[i].bytesExpectedIsEstimate = false
+        records[i].playableSeconds = plan.hls ? events[id]?.playableSeconds ?? records[i].duration : records[i].duration
+        for playback in playbacks[id] ?? [] { playback.value?.finish() }
+        events[id] = nil; playbacks[id] = nil
         sizingTasks.removeValue(forKey: id)?.cancel()
         records[i].filesCompleted = plan.resources.count; records[i].error = nil
         let omitted = skipped[id] ?? []; records[i].subtitles.removeAll { omitted.contains($0.filename) }
@@ -468,6 +531,9 @@ struct DownloadRecord: Identifiable, Codable, Sendable {
             } else { active[token] = nil; metrics[token] = nil; fail(id, message: Self.message(error), details: DownloadDiagnostics.error(error)); pump(); return }
         }
         active[token] = nil; metrics[token] = nil
+        events[id]?.advance(finished: Set((finished[id] ?? [:]).keys))
+        if let i = index(id) { records[i].playableSeconds = events[id]?.playableSeconds ?? 0 }
+        await refreshPlayback(id)
         updateProgress(id, force: true); checkpoint(force: false); pump()
     }
 
@@ -592,6 +658,20 @@ struct DownloadRecord: Identifiable, Codable, Sendable {
             records[i].warnings.append(message)
             RemoteLog.warning("download", "\(records[i].title): \(message)")
         }
+    }
+    private func refreshPlayback(_ id: UUID) async {
+        playbacks[id]?.removeAll { $0.value == nil }
+        let leases = (playbacks[id] ?? []).compactMap(\.value)
+        guard !leases.isEmpty, let i = index(id), let plan = plans[id] else { return }
+        let source = directory(records[i]), done = Set((finished[id] ?? [:]).keys), title = records[i].title
+        do {
+            let compatible = try await Task.detached(priority: .utility) {
+                var compatible = true
+                for lease in leases { if try !lease.update(plan: plan, finished: done, source: source) { compatible = false } }
+                return compatible
+            }.value
+            if !compatible { RemoteLog.warning("download", "\(title): source changed; retaining the current player's saved prefix") }
+        } catch { RemoteLog.warning("download", "\(title): partial playback update could not finish", details: DownloadDiagnostics.error(error)) }
     }
     private func ensureSize(_ id: UUID) {
         guard sizingTasks[id] == nil, let plan = plans[id], plan.hls, plan.size == nil, let i = index(id) else { return }
