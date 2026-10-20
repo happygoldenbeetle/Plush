@@ -1,6 +1,6 @@
 {
-  "build": 105,
-  "version": "1.0.105",
-  "notes": "No grey ghosts when flicking through rows: cached pictures appear instantly.",
+  "build": 108,
+  "version": "1.0.108",
+  "notes": "Back to the build 105 app: playback removed.",
   "ipa": "com.spotify.client.ipa"
 }
