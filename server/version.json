@@ -1,6 +1,6 @@
 {
-  "build": 153,
-  "version": "1.0.153",
-  "notes": "Standalone iPhone playback with local MovieBox, VixSrc and KissKH resolution; no embedded playback warmup or laptop playback server required.",
+  "build": 154,
+  "version": "1.0.154",
+  "notes": "Fix native HLS playback regression affecting Spider-Man: Brand New Day by correcting English audio selection flags.",
   "ipa": "com.spotify.client.ipa"
 }

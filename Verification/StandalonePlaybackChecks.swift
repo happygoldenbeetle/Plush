@@ -48,6 +48,19 @@ import FoundationNetworking
         try expect(refs.count == 4 && refs[2].1 == .key && refs[3].0.path == "/master/video/720.m3u8", "rewrite every master URI with its resource kind")
         try expect(output.contains("LANGUAGE=\"en\",DEFAULT=YES") && output.contains("GROUP-ID=\"subs\",DEFAULT=NO"), "audio and subtitle defaults")
         try expect(!output.contains("cdn.example") && !output.contains("secret="), "upstream URLs stay private")
+        // VixSrc starts Italian as default and English as non-autoselectable. Promoting
+        // English must update both flags or AVPlayer can reject the entire master.
+        let vixAudio = """
+        #EXTM3U
+        #EXT-X-MEDIA:TYPE=AUDIO,GROUP-ID="audio",NAME="Italian",DEFAULT=YES,AUTOSELECT=YES,LANGUAGE="ita",URI="it.m3u8"
+        #EXT-X-MEDIA:TYPE=AUDIO,GROUP-ID="audio",NAME="English",DEFAULT=NO,AUTOSELECT=NO,LANGUAGE="eng",URI="en.m3u8"
+        #EXT-X-STREAM-INF:BANDWIDTH=4500000,AUDIO="audio"
+        video.m3u8
+        """
+        let promoted = try StreamPlaylist.rewrite(vixAudio, base: base) { _, _ in "/opaque/stream.m3u8" }
+        let audio = promoted.components(separatedBy: "\n").filter { $0.hasPrefix("#EXT-X-MEDIA:TYPE=AUDIO") }
+        try expect(audio.filter { $0.contains("DEFAULT=YES") }.count == 1, "only one default audio rendition")
+        try expect(audio.allSatisfy { !$0.contains("DEFAULT=YES") || $0.contains("AUTOSELECT=YES") }, "default audio must permit autoselection under RFC 8216")
         refs = []
         _ = try StreamPlaylist.rewrite("#EXTM3U\n#EXT-X-KEY:METHOD=AES-128,URI=\"key.bin\"\n#EXT-X-MAP:URI=\"init.mp4\"\n#EXTINF:5,\npart.m4s\n#EXT-X-ENDLIST", base: base) { url, kind in refs.append((url, kind)); return "/opaque/\(refs.count)" }
         try expect(refs.map(\.1) == [.key, .segment, .segment], "rewrite encryption, init and media segments")
@@ -76,10 +89,16 @@ import FoundationNetworking
             let cases = [
                 StreamMedia(type: "movie", id: 360814, title: "Dangal", aliases: ["Dangal"], year: 2016, language: "hi", countries: ["IN"], anime: false, season: 1, episode: 1),
                 StreamMedia(type: "tv", id: 127532, title: "Solo Leveling", aliases: ["Solo Leveling"], year: 2024, language: "ja", countries: ["JP"], anime: true, season: 1, episode: 1),
-                StreamMedia(type: "movie", id: 27205, title: "Inception", aliases: ["Inception"], year: 2010, language: "en", countries: ["US"], anime: false, season: 1, episode: 1)
+                StreamMedia(type: "movie", id: 27205, title: "Inception", aliases: ["Inception"], year: 2010, language: "en", countries: ["US"], anime: false, season: 1, episode: 1),
+                StreamMedia(type: "movie", id: 969681, title: "Spider-Man: Brand New Day", aliases: ["Spider-Man: Brand New Day"], year: 2026, language: "en", countries: ["US"], anime: false, season: 1, episode: 1)
             ]
             for media in cases {
                 let source = try await media.language == "en" ? VixStreamProvider.resolve(media) : MovieBoxStreamProvider().resolve(media)
+                if let master = source.master {
+                    let rewritten = try StreamPlaylist.rewrite(master, base: source.url) { _, _ in "/opaque/media.m3u8" }
+                    let defaults = rewritten.components(separatedBy: "\n").filter { $0.hasPrefix("#EXT-X-MEDIA:") && $0.contains("DEFAULT=YES") }
+                    try expect(defaults.allSatisfy { !$0.contains("AUTOSELECT=NO") }, "live master has invalid track selection flags")
+                }
                 print("PASS LIVE: \(media.title), \(source.provider), \(source.hls ? "HLS" : "MP4"), \(Int(source.duration)) seconds, \(source.qualities.count) qualities")
             }
         }

@@ -5,9 +5,9 @@
 	<key>CFBundleDisplayName</key>
 	<string>Velvet</string>
 	<key>CFBundleShortVersionString</key>
-	<string>1.0.153</string>
+	<string>1.0.154</string>
 	<key>CFBundleVersion</key>
-	<string>153</string>
+	<string>154</string>
 	<key>HGUpdateServer</key>
 	<string>http://192.168.1.6:8080</string>
 	<key>NSAppTransportSecurity</key>

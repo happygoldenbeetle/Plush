@@ -17,6 +17,14 @@ enum StreamPlaylist {
             if line.hasPrefix("#EXT-X-MEDIA:"), line.contains("TYPE=AUDIO") {
                 let english = line.range(of: #"LANGUAGE="(?:en|eng|en-[^"]+)""#, options: [.regularExpression, .caseInsensitive]) != nil
                 line = line.replacingOccurrences(of: "DEFAULT=(YES|NO)", with: "DEFAULT=\(english ? "YES" : "NO")", options: .regularExpression)
+                // RFC 8216 requires AUTOSELECT=YES when DEFAULT=YES. VixSrc's
+                // English track starts with both flags NO; promoting only DEFAULT
+                // produces a master AVPlayer rejects (CoreMedia -12642).
+                if english {
+                    line = line.contains("AUTOSELECT=")
+                        ? line.replacingOccurrences(of: "AUTOSELECT=(YES|NO)", with: "AUTOSELECT=YES", options: .regularExpression)
+                        : line + ",AUTOSELECT=YES"
+                }
             }
             if line.hasPrefix("#EXT-X-MEDIA:"), line.contains("TYPE=SUBTITLES") { line = line.replacingOccurrences(of: "DEFAULT=YES", with: "DEFAULT=NO") }
             let matches = uri.matches(in: line, range: NSRange(line.startIndex..., in: line))
