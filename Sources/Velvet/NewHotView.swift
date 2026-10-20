@@ -165,12 +165,21 @@ private struct ReleaseCard: View {
 /// The cover with the title's logo on it. Artwork and logo are fetched together and appear at
 /// once, like the hero and the hold preview; the same cover and logo as those, too. Until then an
 /// opaque shimmer, so the date behind it doesn't show through.
-private struct ReleaseCover: View {
+/// A title's backdrop with its logo on it, both loaded together (also used by Continue Watching).
+struct ReleaseCover: View {
     let item: MediaItem
+    var logoWidth: CGFloat = 160
+    var logoHeight: CGFloat = 52
+    var inset: CGFloat = 14
+    var radius: CGFloat = 10
     @State private var art: LoadedArt?
 
-    init(item: MediaItem) {
+    init(item: MediaItem, logoWidth: CGFloat = 160, logoHeight: CGFloat = 52, inset: CGFloat = 14, radius: CGFloat = 10) {
         self.item = item
+        self.logoWidth = logoWidth
+        self.logoHeight = logoHeight
+        self.inset = inset
+        self.radius = radius
         // Seen before: shown on the first frame, without the shimmer.
         _art = State(initialValue: LoadedArt.cachedCover(for: item, size: "w780"))
     }
@@ -196,19 +205,19 @@ private struct ReleaseCover: View {
                         LinearGradient(colors: [.clear, .black.opacity(0.5)], startPoint: .center, endPoint: .bottom)
                     }
                     .overlay(alignment: .bottomLeading) {
-                        LogoImage(logo: art.logo, maxWidth: 160, height: 52, alignment: .bottomLeading) {
+                        LogoImage(logo: art.logo, maxWidth: logoWidth, height: logoHeight, alignment: .bottomLeading) {
                             Text(item.title)
-                                .font(.title3.weight(.bold))
+                                .font(logoHeight < 40 ? .subheadline.weight(.bold) : .title3.weight(.bold))
                                 .foregroundStyle(.white)
                                 .lineLimit(2)
                         }
                             .shadow(color: .black.opacity(0.4), radius: 8)
-                            .padding(14)
+                            .padding(inset)
                     }
                     .transition(.opacity)
                 }
             }
-            .clipShape(.rect(cornerRadius: 10))
+            .clipShape(.rect(cornerRadius: radius))
             .task(id: item.id) {
                 guard art == nil else { return }
                 let meta = try? await TMDB.heroArt(for: item)

@@ -125,12 +125,10 @@ final class WatchProgress {
     }
 }
 
-/// Home's "Continue Watching" row: wide stills with how far along each one is. Tapping plays from
-/// where it was left; holding offers the details page or removing it.
+/// Home's "Continue Watching" row: covers with how far along each one is. Tapping (or tapping the
+/// hold preview) plays from where it was left; the hold menu has the usual options and Remove.
 struct ContinueWatchingRow: View {
     @State private var progress = WatchProgress.shared
-    @State private var playback: PlaybackRequest?
-    @Environment(\.openTitle) private var openTitle
 
     var body: some View {
         if !progress.entries.isEmpty {
@@ -139,16 +137,9 @@ struct ContinueWatchingRow: View {
                 ScrollView(.horizontal) {
                     LazyHStack(alignment: .top, spacing: 10) {
                         ForEach(progress.entries) { entry in
-                            Button { playback = entry.request } label: { ContinueCard(entry: entry) }
-                                .buttonStyle(.plain)
-                                .contextMenu {
-                                    Button("Play", systemImage: "play.fill") { playback = entry.request }
-                                    Button("Details", systemImage: "info.circle") { openTitle?(entry.item) }
-                                    Button("Remove from Row", systemImage: "xmark", role: .destructive) {
-                                        withAnimation(.smooth) { progress.remove(entry.id) }
-                                    }
-                                }
-                                .tint(.white)
+                            HoldMenuCard(item: entry.item, tapPlays: true, remove: { progress.remove(entry.id) }) {
+                                ContinueCard(entry: entry)
+                            }
                         }
                     }
                     .padding(.horizontal)
@@ -156,8 +147,6 @@ struct ContinueWatchingRow: View {
                 .scrollIndicators(.hidden)
                 .scrollClipDisabled()
             }
-            .fullScreenCover(item: $playback) { PlaybackScreen(request: $0) }
-            .sensoryFeedback(.impact(flexibility: .soft), trigger: playback?.id) { _, new in new != nil }
         }
     }
 }
@@ -168,23 +157,18 @@ private struct ContinueCard: View {
 
     var body: some View {
         VStack(alignment: .leading, spacing: 6) {
-            RemoteImage(url: TMDB.image(entry.item.backdropPath ?? entry.item.posterPath, size: "w780"), fallbackText: entry.item.title)
-                .frame(width: Self.width, height: Self.width * 9 / 16)
-                .overlay {
-                    Image(systemName: "play.fill")
-                        .font(.title3)
-                        .foregroundStyle(.white)
-                        .frame(width: 44, height: 44)
-                        .glassEffect(.regular, in: .circle)
-                }
+            ReleaseCover(item: entry.item, logoWidth: 110, logoHeight: 34, inset: 10, radius: 8)
+                .frame(width: Self.width)
                 .overlay(alignment: .bottomLeading) {
-                    ZStack(alignment: .leading) {
-                        Rectangle().fill(.white.opacity(0.3))
-                        Rectangle().fill(Color.velvetRed).frame(width: Self.width * entry.fraction)
+                    if entry.fraction > 0 {
+                        ZStack(alignment: .leading) {
+                            Rectangle().fill(.white.opacity(0.3))
+                            Rectangle().fill(.white).frame(width: Self.width * entry.fraction)
+                        }
+                        .frame(height: 3)
+                        .clipShape(.rect(bottomLeadingRadius: 8, bottomTrailingRadius: 8))
                     }
-                    .frame(height: 3)
                 }
-                .clipShape(.rect(cornerRadius: 8))
             Text(entry.item.title)
                 .font(.subheadline.weight(.semibold))
                 .foregroundStyle(.white)
@@ -196,7 +180,5 @@ private struct ContinueCard: View {
         }
         .frame(width: Self.width, alignment: .leading)
         .contentShape(.rect)
-        .accessibilityElement(children: .combine)
-        .accessibilityHint("Resumes playback")
     }
 }

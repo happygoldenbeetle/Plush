@@ -2,6 +2,18 @@ import SwiftUI
 import AVKit
 import Combine
 
+extension PlaybackRequest {
+    /// Playing a title from a card: a show carries on where it was left (or with the episode after
+    /// a finished one) and otherwise starts at the first episode; a film resumes by itself.
+    @MainActor static func resuming(_ item: MediaItem) -> PlaybackRequest {
+        guard item.mediaType == .tv else { return PlaybackRequest(item: item) }
+        if let left = WatchProgress.shared.entry(for: item), let season = left.season, let episode = left.episode {
+            return PlaybackRequest(item: item, season: season, episode: episode)
+        }
+        return PlaybackRequest(item: item, season: 1, episode: 1)
+    }
+}
+
 struct PlaybackRequest: Identifiable {
     let id = UUID()
     let item: MediaItem
@@ -147,6 +159,8 @@ struct PlaybackScreen: View {
     @State private var attempt = 0
     /// Where the last player got to, kept across Try Again even if reaching the server fails.
     @State private var resumeFrom: Double = 0
+    /// The video's length when already known (resuming, Try Again), shown before the stream loads.
+    @State private var knownLength: Double = 0
     /// Set while closing so the rotation back to portrait isn't remembered as the user's choice.
     @State private var closing = false
     var body: some View {
@@ -248,12 +262,14 @@ struct PlaybackScreen: View {
     }
     private func load() async {
         // Opening a film or episode that was left part way through starts where it stopped.
-        if model == nil, attempt == 0, resumeFrom == 0 {
-            resumeFrom = WatchProgress.shared.resumePoint(for: request) ?? 0
+        if model == nil, attempt == 0, resumeFrom == 0, let point = WatchProgress.shared.resumePoint(for: request) {
+            resumeFrom = point
+            knownLength = WatchProgress.shared.entry(for: request.item)?.duration ?? 0
         }
         // Try Again picks up where playback stopped rather than from the start.
         if let model {
             resumeFrom = model.current
+            knownLength = model.duration
             choices = model.choices
         }
         model?.stop()
@@ -264,7 +280,7 @@ struct PlaybackScreen: View {
             try Task.checkCancellation()
             try AVAudioSession.sharedInstance().setCategory(.playback, mode: .moviePlayback)
             try AVAudioSession.sharedInstance().setActive(true)
-            let next = PlayerModel(url: url, startAt: resumeFrom, choices: choices) { failure = $0 }
+            let next = PlayerModel(url: url, startAt: resumeFrom, knownLength: knownLength, choices: choices) { failure = $0 }
             model = next
             next.player.play()
         } catch {

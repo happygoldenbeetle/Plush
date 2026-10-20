@@ -1,6 +1,6 @@
 {
-  "build": 150,
-  "version": "1.0.150",
-  "notes": "Finished titles go to Watched, next episode queued, Play resumes where you left off",
+  "build": 151,
+  "version": "1.0.151",
+  "notes": "Resume shows time at once, smoother seeking, Play in hold menus, Continue Watching covers with logos",
   "ipa": "com.spotify.client.ipa"
 }

@@ -95,6 +95,8 @@ struct DetailView: View {
         .task { await load() }
         .task(id: item.id) { await loadArt() }
         .fullScreenCover(item: $playback) { PlaybackScreen(request: $0) }
+        // More Like This cards offer Play in their hold menus.
+        .environment(\.playTitle) { playback = $0 }
     }
 
     /// Same logo choice as Home and the preview, then the artwork and logo in one go, and the

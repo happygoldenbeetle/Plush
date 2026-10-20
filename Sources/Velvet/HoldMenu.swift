@@ -4,6 +4,9 @@ import UIKit
 extension EnvironmentValues {
     /// Pushes a title's details page; set by screens whose cards use `HoldMenuCard`.
     @Entry var openTitle: (@MainActor (MediaItem) -> Void)? = nil
+    /// Starts playback; set by screens that can play (Home, a details page). Hold menus offer Play
+    /// only where it's set.
+    @Entry var playTitle: (@MainActor (PlaybackRequest) -> Void)? = nil
 }
 
 /// A media card with a hold menu (My List, trailer, share over a preview card) whose preview opens
@@ -11,11 +14,23 @@ extension EnvironmentValues {
 /// react to taps on its preview. A normal tap also opens the title.
 struct HoldMenuCard<Card: View>: UIViewRepresentable {
     let item: MediaItem
+    /// Tapping the card or its preview plays instead of opening the details (Continue Watching).
+    var tapPlays = false
+    /// Adds a red Remove to the menu.
+    var remove: (@MainActor () -> Void)?
     @ViewBuilder let card: () -> Card
 
     @Environment(MyList.self) private var myList
     @Environment(\.openURL) private var openURL
     @Environment(\.openTitle) private var openTitle
+    @Environment(\.playTitle) private var playTitle
+
+    init(item: MediaItem, tapPlays: Bool = false, remove: (@MainActor () -> Void)? = nil, @ViewBuilder card: @escaping () -> Card) {
+        self.item = item
+        self.tapPlays = tapPlays
+        self.remove = remove
+        self.card = card
+    }
 
     func makeCoordinator() -> Coordinator { Coordinator(parent: self) }
 
@@ -56,9 +71,16 @@ struct HoldMenuCard<Card: View>: UIViewRepresentable {
 
         private var item: MediaItem { parent.item }
 
-        @objc func tapped() { open() }
+        @objc func tapped() {
+            if parent.tapPlays { play() } else { open() }
+        }
 
         private func open() { parent.openTitle?(item) }
+
+        private func play() {
+            UIImpactFeedbackGenerator(style: .soft).impactOccurred()
+            parent.playTitle?(.resuming(item))
+        }
 
         func contextMenuInteraction(
             _ interaction: UIContextMenuInteraction,
@@ -82,6 +104,11 @@ struct HoldMenuCard<Card: View>: UIViewRepresentable {
             willPerformPreviewActionForMenuWith configuration: UIContextMenuConfiguration,
             animator: any UIContextMenuInteractionCommitAnimating
         ) {
+            if parent.tapPlays {
+                animator.preferredCommitStyle = .dismiss
+                animator.addCompletion { [weak self] in self?.play() }
+                return
+            }
             UIImpactFeedbackGenerator(style: .soft).impactOccurred()
             animator.preferredCommitStyle = .pop
             animator.addAnimations { [weak self] in
@@ -139,7 +166,19 @@ struct HoldMenuCard<Card: View>: UIViewRepresentable {
             let share = UIAction(title: "Share", image: UIImage(systemName: "square.and.arrow.up")) { [weak self] _ in
                 self?.share()
             }
-            return UIMenu(children: [toggle, watched, trailer, share])
+            var actions: [UIMenuElement] = []
+            if parent.playTitle != nil {
+                actions.append(UIAction(title: "Play", image: UIImage(systemName: "play.fill")) { [weak self] _ in
+                    self?.play()
+                })
+            }
+            actions += [toggle, watched, trailer, share]
+            if let remove = parent.remove {
+                actions.append(UIAction(title: "Remove", image: UIImage(systemName: "xmark"), attributes: .destructive) { _ in
+                    withAnimation(.smooth) { remove() }
+                })
+            }
+            return UIMenu(children: actions)
         }
 
         /// Details are fetched on demand to find the trailer; buzzes if there isn't one.

@@ -57,6 +57,10 @@ struct QualityOption: Hashable {
     @ObservationIgnored private var switchID = 0
     /// Where to start once the stream is ready (picking up after Try Again, or a seek made before then).
     @ObservationIgnored private var startAt: Double?
+    /// Where a seek is heading; the playhead stays there (instead of showing the old spot) until
+    /// it lands.
+    @ObservationIgnored private var seekTarget: Double?
+    @ObservationIgnored private var seekID = 0
     /// Audio and subtitle choices waiting for the new stream's tracks to load.
     @ObservationIgnored private var pendingTracks: Choices?
     @ObservationIgnored private var brokeObserver: NSObjectProtocol?
@@ -80,7 +84,9 @@ struct QualityOption: Hashable {
     /// The playhead is at (or within a second of) the end.
     var atEnd: Bool { duration > 0 && current >= duration - 1 }
 
-    init(url: URL, startAt: Double = 0, choices: Choices? = nil, failed: @escaping @MainActor (String) -> Void) {
+    /// `knownLength` is the video's length when it's known ahead (resuming), so the time and the
+    /// bar show from the first moment instead of "--:--".
+    init(url: URL, startAt: Double = 0, knownLength: Double = 0, choices: Choices? = nil, failed: @escaping @MainActor (String) -> Void) {
         let asset = AVURLAsset(url: url)
         let item = AVPlayerItem(asset: asset)
         originalAsset = asset
@@ -90,6 +96,7 @@ struct QualityOption: Hashable {
             self.startAt = startAt
             current = startAt
         }
+        if knownLength > 0 { duration = knownLength }
         if let choices {
             rate = choices.rate
             player.defaultRate = choices.rate
@@ -194,8 +201,16 @@ struct QualityOption: Hashable {
             startAt = target
             return
         }
+        seekTarget = target
+        seekID += 1
+        let id = seekID
         player.seek(to: CMTime(seconds: target, preferredTimescale: 600),
-                    toleranceBefore: Self.seekTolerance, toleranceAfter: Self.seekTolerance)
+                    toleranceBefore: Self.seekTolerance, toleranceAfter: Self.seekTolerance) { [weak self] _ in
+            Task { @MainActor in
+                guard let self, self.seekID == id else { return }
+                self.seekTarget = nil
+            }
+        }
     }
 
     func setRate(_ value: Float) {
@@ -320,7 +335,9 @@ struct QualityOption: Hashable {
     }
 
     private func tick(_ time: CMTime) {
-        if !isScrubbing, resumeAt == nil, time.seconds.isFinite { current = time.seconds }
+        // Not while heading somewhere (a seek, a quality switch, the starting point): the player
+        // still reports the old spot until it gets there.
+        if !isScrubbing, resumeAt == nil, startAt == nil, seekTarget == nil, time.seconds.isFinite { current = time.seconds }
         guard let item = player.currentItem else { return }
         if item.duration.seconds.isFinite, item.duration.seconds > 0 { duration = item.duration.seconds }
         let height = Int(item.presentationSize.height.rounded())
