@@ -1,6 +1,6 @@
 {
-  "build": 136,
-  "version": "1.0.136",
-  "notes": "One-season shows show their episode count; cast previews never blank.",
+  "build": 137,
+  "version": "1.0.137",
+  "notes": "Fuller default profile picture with the head above center.",
   "ipa": "com.spotify.client.ipa"
 }

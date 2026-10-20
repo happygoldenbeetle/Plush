@@ -368,22 +368,28 @@ struct PersonPhoto: View {
     }
 }
 
-/// Default profile picture: a grey head and shoulders rising from the bottom edge, filling
-/// whatever frame it's given.
+/// Default profile picture, like a contacts placeholder: a round head a little above the middle
+/// and broad shoulders running off the bottom edge, scaled to whatever frame it's given.
 struct PersonSilhouette: View {
     var body: some View {
         Color.velvetFill
             .overlay {
                 GeometryReader { geo in
-                    let side = min(geo.size.width, geo.size.height) * 0.72
-                    Image(systemName: "person.fill")
-                        .resizable()
-                        .scaledToFit()
-                        .frame(width: side, height: side)
-                        // Shoulders run off the bottom edge, like a cropped portrait.
-                        .position(x: geo.size.width / 2, y: geo.size.height - side * 0.42)
+                    let w = geo.size.width, h = geo.size.height
+                    let head = w * 0.38
+                    let headY = h * 0.40
+                    let shoulders = CGSize(width: w * 0.82, height: w * 0.8)
+                    let shouldersTop = headY + head / 2 + w * 0.06
+                    ZStack {
+                        Circle()
+                            .frame(width: head, height: head)
+                            .position(x: w / 2, y: headY)
+                        Ellipse()
+                            .frame(width: shoulders.width, height: shoulders.height)
+                            .position(x: w / 2, y: shouldersTop + shoulders.height / 2)
+                    }
                 }
-                .foregroundStyle(.white.opacity(0.3))
+                .foregroundStyle(.white.opacity(0.28))
             }
             .clipped()
             .accessibilityHidden(true)
