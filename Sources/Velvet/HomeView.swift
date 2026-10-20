@@ -378,8 +378,7 @@ private struct HeroActions: View {
     /// Bumped only when the user taps My List.
     @State private var listTaps = 0
 
-    @State private var loadingTrailer = false
-    @State private var noTrailer = false
+    @State private var playback: PlaybackRequest?
 
     /// Tallest button plus the gap above it.
     static let height: CGFloat = 84
@@ -397,14 +396,11 @@ private struct HeroActions: View {
             .glassEffect(.regular.interactive(), in: .circle)
 
             Button {
-                Task { await playTrailer() }
+                playback = PlaybackRequest(item: item, season: item.mediaType == .tv ? 1 : nil,
+                    episode: item.mediaType == .tv ? 1 : nil)
             } label: {
                 Group {
-                    if loadingTrailer {
-                        ProgressView().tint(.black)
-                    } else {
-                        Image(systemName: "play.fill").font(.title.bold())
-                    }
+                    Image(systemName: "play.fill").font(.title.bold())
                 }
                 .foregroundStyle(.black)
                 .frame(width: 78, height: 78)
@@ -412,7 +408,7 @@ private struct HeroActions: View {
             }
             .buttonStyle(PressReporting(isPressed: $holdingButton))
             .glassEffect(.regular.tint(.white).interactive(), in: .circle)
-            .sensoryFeedback(.error, trigger: noTrailer)
+            .accessibilityLabel("Play \(item.title)")
 
             Button {
                 myList.toggle(item)
@@ -430,19 +426,9 @@ private struct HeroActions: View {
         }
         .padding(.top, 6)
         .foregroundStyle(.white)
+        .fullScreenCover(item: $playback) { PlaybackScreen(request: $0) }
     }
 
-    /// The play button opens the trailer on YouTube (details are fetched on demand to find it).
-    private func playTrailer() async {
-        guard !loadingTrailer else { return }
-        loadingTrailer = true
-        defer { loadingTrailer = false }
-        if let url = try? await TMDB.details(item).trailerURL {
-            openURL(url)
-        } else {
-            noTrailer.toggle()
-        }
-    }
 }
 
 

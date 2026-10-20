@@ -27,6 +27,7 @@ struct DetailView: View {
     /// A cast or crew member opened from the cast row.
     @State private var openedPerson: CastMember?
     @State private var showsFullCast = false
+    @State private var playback: PlaybackRequest?
 
     /// Shown right away from the row data, then replaced by the fuller details.
     private var shown: MediaItem { details?.item ?? item }
@@ -73,6 +74,13 @@ struct DetailView: View {
         .animation(.easeInOut(duration: 0.5), value: accent)
         .navigationBarTitleDisplayMode(.inline)
         .toolbar {
+            if let url = details?.trailerURL {
+                ToolbarItem(placement: .topBarTrailing) {
+                    Button { openURL(url) } label: { Image(systemName: "film") }
+                        .tint(.white)
+                        .accessibilityLabel("Watch trailer")
+                }
+            }
             ToolbarItem(placement: .topBarTrailing) {
                 ShareLink(item: item.shareURL)
                     .labelStyle(.iconOnly)
@@ -81,6 +89,7 @@ struct DetailView: View {
         }
         .task { await load() }
         .task(id: item.id) { await loadArt() }
+        .fullScreenCover(item: $playback) { PlaybackScreen(request: $0) }
     }
 
     /// Same logo choice as Home and the preview, then the artwork and logo in one go, and the
@@ -187,15 +196,16 @@ struct DetailView: View {
         HStack(spacing: 10) {
             // System Liquid Glass buttons: white for the main action, clear glass beside it.
             Button {
-                if let url = details?.trailerURL { openURL(url) }
+                let season = selectedSeason ?? details?.seasons.first?.seasonNumber ?? 1
+                playback = PlaybackRequest(item: item, season: item.mediaType == .tv ? season : nil,
+                    episode: item.mediaType == .tv ? (episodes[season]?.first?.episodeNumber ?? 1) : nil)
             } label: {
-                Label("Trailer", systemImage: "play.fill")
+                Label("Play", systemImage: "play.fill")
                     .frame(maxWidth: .infinity)
                     .foregroundStyle(.black)
             }
             .buttonStyle(.glassProminent)
             .tint(.white)
-            .disabled(details?.trailerURL == nil)
 
             Button {
                 myList.toggle(shown)
@@ -295,10 +305,11 @@ struct DetailView: View {
 
             if let list = episodes[season] {
                 LazyVStack(alignment: .leading, spacing: 18) {
-                    ForEach(list) {
+                    ForEach(list) { episode in
                         EpisodeRow(
-                            episode: $0, showID: item.tmdbID, season: season,
-                            rating: IMDb.shared.rating(show: item, season: season, episode: $0.episodeNumber)
+                            episode: episode, showID: item.tmdbID, season: season,
+                            rating: IMDb.shared.rating(show: item, season: season, episode: episode.episodeNumber),
+                            play: { playback = PlaybackRequest(item: item, season: season, episode: episode.episodeNumber) }
                         )
                     }
                 }
@@ -432,6 +443,7 @@ private struct EpisodeRow: View {
     let season: Int
     /// The episode's IMDb rating.
     let rating: String?
+    let play: () -> Void
     @State private var expanded = false
 
     var body: some View {
@@ -456,9 +468,13 @@ private struct EpisodeRow: View {
                     .frame(maxWidth: .infinity, alignment: .leading)
                 }
                 .contentShape(.rect)
+                .onTapGesture(perform: play)
+                .accessibilityAddTraits(.isButton)
+                .accessibilityAction { play() }
                 // Hold the still or title, like a poster on Home: a bigger look at the episode
                 // (without the synopsis, which could spoil it) and a couple of actions.
                 .contextMenu {
+                    Button("Play Episode", systemImage: "play.fill", action: play)
                     if !episode.overview.isEmpty {
                         Button(expanded ? "Hide Synopsis" : "Show Synopsis", systemImage: "text.alignleft") {
                             withAnimation(.easeOut(duration: 0.2)) { expanded.toggle() }

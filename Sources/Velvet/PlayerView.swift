@@ -1,0 +1,569 @@
+import SwiftUI
+import AVKit
+
+/// One rung of the stream's quality ladder, e.g. 1080p.
+struct QualityOption: Hashable {
+    let height: Int
+    var label: String { "\(height)p" }
+}
+
+/// Playback state for the custom player: time, play/pause, speed, quality and audio/subtitle tracks.
+@MainActor @Observable final class PlayerModel {
+    let player: AVPlayer
+    private(set) var qualities: [QualityOption] = []
+    /// `nil` means Auto: the player adapts to bandwidth.
+    private(set) var selectedQuality: QualityOption?
+    /// Height of the video currently on screen, shown next to Auto.
+    private(set) var playingHeight = 0
+    private(set) var current: Double = 0
+    private(set) var duration: Double = 0
+    private(set) var isPlaying = false
+    private(set) var isBuffering = true
+    private(set) var rate: Float = 1
+    private(set) var audioOptions: [AVMediaSelectionOption] = []
+    private(set) var subtitleOptions: [AVMediaSelectionOption] = []
+    private(set) var selectedAudio: AVMediaSelectionOption?
+    private(set) var selectedSubtitle: AVMediaSelectionOption?
+    var isScrubbing = false
+    @ObservationIgnored private var audioGroup: AVMediaSelectionGroup?
+    @ObservationIgnored private var subtitleGroup: AVMediaSelectionGroup?
+    @ObservationIgnored private var timeObserver: Any?
+    @ObservationIgnored private var observations: [NSKeyValueObservation] = []
+    @ObservationIgnored private var itemObservation: NSKeyValueObservation?
+    @ObservationIgnored private let failed: @MainActor (String) -> Void
+    /// Set while a quality switch reloads the stream, so the playhead doesn't flash back to 0:00.
+    @ObservationIgnored private var resumeAt: Double?
+    /// Bumped per quality switch, so a late seek callback from an earlier switch is ignored.
+    @ObservationIgnored private var switchID = 0
+    /// Where to start once the stream is ready (picking up after Try Again).
+    @ObservationIgnored private var startAt: Double?
+
+    /// Seeks land on the nearest keyframe within this window instead of decoding to the exact
+    /// frame, which is noticeably slower on streams. Half a second either way isn't visible.
+    private static let seekTolerance = CMTime(seconds: 0.5, preferredTimescale: 600)
+
+    /// The playhead is at (or within a second of) the end.
+    var atEnd: Bool { duration > 0 && current >= duration - 1 }
+
+    init(url: URL, startAt: Double = 0, failed: @escaping @MainActor (String) -> Void) {
+        let item = AVPlayerItem(url: url)
+        player = AVPlayer(playerItem: item)
+        self.failed = failed
+        if startAt > 0 {
+            self.startAt = startAt
+            current = startAt
+        }
+        player.setMediaSelectionCriteria(
+            AVPlayerMediaSelectionCriteria(preferredLanguages: ["en"], preferredMediaCharacteristics: nil),
+            forMediaCharacteristic: .audible
+        )
+        timeObserver = player.addPeriodicTimeObserver(forInterval: CMTime(seconds: 0.5, preferredTimescale: 600), queue: .main) { [weak self] time in
+            MainActor.assumeIsolated { self?.tick(time) }
+        }
+        observations = [
+            player.observe(\.timeControlStatus, options: [.initial, .new]) { [weak self] player, _ in
+                let status = player.timeControlStatus
+                Task { @MainActor in
+                    self?.isPlaying = status != .paused
+                    self?.isBuffering = status == .waitingToPlayAtSpecifiedRate
+                }
+            },
+        ]
+        observe(item)
+    }
+
+    private func observe(_ item: AVPlayerItem) {
+        itemObservation = item.observe(\.status, options: [.initial, .new]) { [weak self] item, _ in
+            let status = item.status
+            let message = item.error?.localizedDescription ?? "This stream couldn't be played. Try again."
+            Task { @MainActor in
+                if status == .failed { self?.failed(message) }
+                if status == .readyToPlay {
+                    if let start = self?.startAt {
+                        self?.startAt = nil
+                        self?.seek(to: start)
+                    }
+                    await self?.loadTracks()
+                }
+            }
+        }
+    }
+
+    /// Play after the end starts the video over.
+    func togglePlay() {
+        if isPlaying {
+            player.pause()
+        } else {
+            if atEnd { seek(to: 0) }
+            player.play()
+        }
+    }
+
+    func skip(_ seconds: Double) { seek(to: current + seconds) }
+
+    func seek(to seconds: Double) {
+        let target = min(max(seconds, 0), duration > 0 ? duration : seconds)
+        current = target
+        resumeAt = nil
+        player.seek(to: CMTime(seconds: target, preferredTimescale: 600),
+                    toleranceBefore: Self.seekTolerance, toleranceAfter: Self.seekTolerance)
+    }
+
+    func setRate(_ value: Float) {
+        rate = value
+        player.defaultRate = value
+        if isPlaying { player.rate = value }
+    }
+
+    /// Caps the stream at `option`'s resolution; `nil` returns to Auto. Picking a different
+    /// resolution from the one on screen reloads the stream at the same moment, as YouTube does, so
+    /// it shows within a second instead of after the 10–30 seconds already buffered have played.
+    /// Picking the one already playing, or Auto, just sets the cap and keeps the buffer.
+    func selectQuality(_ option: QualityOption?) {
+        guard option != selectedQuality, let old = player.currentItem else { return }
+        selectedQuality = option
+        let cap = option.map { CGSize(width: 100_000, height: Double($0.height) + 1) } ?? .zero
+        guard let option, option.height != playingHeight else {
+            old.preferredMaximumResolution = cap
+            return
+        }
+        // Mid-switch, the new item's own time isn't there yet; the moment we're heading to is.
+        let seconds = resumeAt ?? old.currentTime().seconds
+        let time = CMTime(seconds: seconds.isFinite ? seconds : current, preferredTimescale: 600)
+        let item = AVPlayerItem(asset: old.asset)
+        item.preferredMaximumResolution = cap
+        // Keep the chosen audio and subtitle tracks.
+        for group in [audioGroup, subtitleGroup].compactMap({ $0 }) {
+            item.select(old.currentMediaSelection.selectedMediaOption(in: group), in: group)
+        }
+        resumeAt = time.seconds
+        switchID += 1
+        let id = switchID
+        observe(item)
+        player.replaceCurrentItem(with: item)
+        player.seek(to: time, toleranceBefore: Self.seekTolerance, toleranceAfter: Self.seekTolerance) { [weak self] _ in
+            Task { @MainActor in
+                guard let self, self.switchID == id else { return }
+                self.resumeAt = nil
+            }
+        }
+    }
+
+    func selectAudio(_ option: AVMediaSelectionOption) {
+        guard let audioGroup else { return }
+        player.currentItem?.select(option, in: audioGroup)
+        refreshSelection()
+    }
+
+    /// `nil` turns subtitles off.
+    func selectSubtitle(_ option: AVMediaSelectionOption?) {
+        guard let subtitleGroup else { return }
+        player.currentItem?.select(option, in: subtitleGroup)
+        refreshSelection()
+    }
+
+    func stop() {
+        player.pause()
+        if let timeObserver { player.removeTimeObserver(timeObserver) }
+        timeObserver = nil
+        observations.forEach { $0.invalidate() }
+        observations = []
+        itemObservation?.invalidate()
+        itemObservation = nil
+        player.replaceCurrentItem(with: nil)
+    }
+
+    private func tick(_ time: CMTime) {
+        if !isScrubbing, resumeAt == nil, time.seconds.isFinite { current = time.seconds }
+        guard let item = player.currentItem else { return }
+        if item.duration.seconds.isFinite, item.duration.seconds > 0 { duration = item.duration.seconds }
+        let height = Int(item.presentationSize.height.rounded())
+        if height != playingHeight { playingHeight = height }
+    }
+
+    private func loadTracks() async {
+        guard let asset = player.currentItem?.asset else { return }
+        audioGroup = try? await asset.loadMediaSelectionGroup(for: .audible)
+        subtitleGroup = try? await asset.loadMediaSelectionGroup(for: .legible)
+        refreshSelection()
+        if let urlAsset = asset as? AVURLAsset, let variants = try? await urlAsset.load(.variants) {
+            // Several variants can share a height (different codecs/audio); list each height once.
+            let heights = Set(variants.compactMap { variant -> Int? in
+                guard let size = variant.videoAttributes?.presentationSize, size.height > 0 else { return nil }
+                return Int(size.height.rounded())
+            })
+            qualities = heights.map { QualityOption(height: $0) }.sorted { $0.height > $1.height }
+        }
+    }
+
+    private func refreshSelection() {
+        guard let item = player.currentItem else { return }
+        audioOptions = audioGroup?.options ?? []
+        subtitleOptions = (subtitleGroup?.options ?? []).filter { !$0.hasMediaCharacteristic(.containsOnlyForcedSubtitles) }
+        selectedAudio = audioGroup.flatMap { item.currentMediaSelection.selectedMediaOption(in: $0) }
+        selectedSubtitle = subtitleGroup.flatMap { item.currentMediaSelection.selectedMediaOption(in: $0) }
+    }
+}
+
+/// Full-screen custom player: video plus Liquid Glass controls laid out like the system player.
+struct PlayerView: View {
+    let model: PlayerModel
+    let title: String
+    let landscape: Bool
+    let rotate: () -> Void
+    let close: () -> Void
+    @State private var visible = true
+    @State private var hideTask: Task<Void, Never>?
+    @State private var scrubValue: Double = 0
+    @State private var fill = false
+    @State private var menuOpen = false
+    @State private var locked = false
+    @State private var showUnlock = false
+
+    private static let speeds: [Float] = [0.5, 0.75, 1, 1.25, 1.5, 2]
+
+    var body: some View {
+        ZStack {
+            PlayerSurface(player: model.player, fill: fill)
+                .ignoresSafeArea()
+            // Catches taps and swipes on the video itself; controls sit above it.
+            Color.clear
+                .contentShape(.rect)
+                .ignoresSafeArea()
+                .onTapGesture {
+                    if locked { flashUnlock() } else { visible ? hide() : poke() }
+                }
+                .gesture(DragGesture(minimumDistance: 30).onEnded { drag in
+                    // A clear, mostly vertical pull downwards closes the player.
+                    let moved = drag.translation
+                    if !locked, moved.height > 120, moved.height > abs(moved.width) * 2 { close() }
+                })
+                .simultaneousGesture(MagnifyGesture().onEnded { if !locked { fill = $0.magnification > 1 } })
+            if locked {
+                if model.isBuffering { ProgressView().controlSize(.large).tint(.white) }
+                if showUnlock { unlockButton.transition(.opacity) }
+            } else if visible {
+                controls.transition(.opacity)
+            } else if model.isBuffering {
+                ProgressView().controlSize(.large).tint(.white)
+            }
+        }
+        .animation(.easeInOut(duration: 0.25), value: visible)
+        .animation(.easeInOut(duration: 0.25), value: showUnlock)
+        .animation(.easeInOut(duration: 0.25), value: fill)
+        .onAppear(perform: scheduleHide)
+        .onChange(of: landscape) {
+            guard !locked else { return }
+            hideTask?.cancel()
+            hideTask = Task {
+                try? await Task.sleep(for: .milliseconds(500))
+                guard !Task.isCancelled else { return }
+                poke()
+            }
+        }
+        .onChange(of: model.isPlaying) { _, playing in
+            // Paused video keeps its controls up, like the system player (unless the screen is locked).
+            if playing { scheduleHide() } else if !locked { hideTask?.cancel(); visible = true }
+        }
+    }
+
+    /// While locked, a tap only reveals this; everything else ignores touches.
+    private var unlockButton: some View {
+        VStack {
+            HStack {
+                Spacer()
+                glassCircle("lock.fill", label: "Unlock controls") {
+                    locked = false
+                    showUnlock = false
+                    poke()
+                }
+            }
+            Spacer()
+        }
+        .padding(.horizontal, 20)
+        .padding(.vertical, 12)
+    }
+
+    private func lock() {
+        locked = true
+        visible = false
+        flashUnlock()
+    }
+
+    private func flashUnlock() {
+        showUnlock = true
+        hideTask?.cancel()
+        hideTask = Task {
+            try? await Task.sleep(for: .seconds(3))
+            guard !Task.isCancelled else { return }
+            showUnlock = false
+        }
+    }
+
+    private var controls: some View {
+        ZStack {
+            LinearGradient(colors: [.black.opacity(0.5), .clear, .clear, .black.opacity(0.6)],
+                           startPoint: .top, endPoint: .bottom)
+                .ignoresSafeArea()
+                .allowsHitTesting(false)
+            VStack(spacing: 0) {
+                topBar
+                Spacer(minLength: 0)
+                bottomBar
+            }
+            .padding(.horizontal, 20)
+            .padding(.vertical, 12)
+            centerButtons
+        }
+    }
+
+    private var topBar: some View {
+        HStack(spacing: 12) {
+            glassCircle("xmark", label: "Close", action: close)
+            AirPlayButton()
+                .frame(width: 44, height: 44)
+                .glassEffect(.regular.interactive(), in: .circle)
+            Text(title)
+                .font(.headline)
+                .lineLimit(1)
+                .shadow(color: .black.opacity(0.5), radius: 4)
+            Spacer(minLength: 0)
+            glassCircle("lock.open", label: "Lock controls", action: lock)
+        }
+    }
+
+    private var centerButtons: some View {
+        HStack(spacing: landscape ? 28 : 20) {
+            glassCircle("gobackward.10", size: 60, font: .system(size: 26, weight: .bold), label: "Back 10 seconds") { model.skip(-10); poke() }
+            Button { model.togglePlay(); poke() } label: {
+                ZStack {
+                    if model.isBuffering {
+                        ProgressView().controlSize(.large).tint(.white)
+                    } else {
+                        Image(systemName: model.isPlaying ? "pause.fill" : model.atEnd ? "arrow.counterclockwise" : "play.fill")
+                            .font(.system(size: 34))
+                            .contentTransition(.symbolEffect(.replace))
+                    }
+                }
+                .foregroundStyle(.white)
+                .frame(width: 80, height: 80)
+                .contentShape(.circle)
+            }
+            .buttonStyle(.plain)
+            .glassEffect(.regular.interactive(), in: .circle)
+            .accessibilityLabel(model.isPlaying ? "Pause" : model.atEnd ? "Play Again" : "Play")
+            glassCircle("goforward.10", size: 60, font: .system(size: 26, weight: .bold), label: "Forward 10 seconds") { model.skip(10); poke() }
+        }
+    }
+
+    private var bottomBar: some View {
+        VStack(alignment: .trailing, spacing: 10) {
+            HStack(spacing: 10) {
+                glassCircle(landscape ? "rectangle.portrait.rotate" : "rectangle.landscape.rotate",
+                            label: landscape ? "Rotate to portrait" : "Rotate to landscape") {
+                    // Fade the glass controls out for the rotation; they return once it lands.
+                    hide()
+                    rotate()
+                }
+                HStack(spacing: 0) {
+                    if model.audioOptions.count > 1 { audioMenu }
+                    speedMenu
+                    if !model.subtitleOptions.isEmpty { subtitleMenu }
+                    qualityMenu
+                }
+                .padding(.horizontal, 4)
+                .glassEffect(.regular.interactive(), in: .capsule)
+            }
+            HStack(spacing: 12) {
+                Text(clock(model.isScrubbing ? scrubValue : model.current))
+                Slider(value: scrubBinding, in: 0...max(model.duration, 1)) { editing in
+                    if editing {
+                        scrubValue = model.current
+                        model.isScrubbing = true
+                        hideTask?.cancel()
+                    } else {
+                        model.seek(to: scrubValue)
+                        model.isScrubbing = false
+                        poke()
+                    }
+                }
+                .tint(.white)
+                Text("-" + clock(model.duration - (model.isScrubbing ? scrubValue : model.current)))
+            }
+            .font(.footnote.weight(.medium).monospacedDigit())
+            .foregroundStyle(.white.opacity(0.85))
+            .padding(.horizontal, 18)
+            .frame(height: 48)
+            .glassEffect(.regular, in: .capsule)
+        }
+    }
+
+    private var qualityMenu: some View {
+        let auto = model.playingHeight > 0 ? "Auto (\(model.playingHeight)p)" : "Auto"
+        // A single rung would just repeat Auto, so it's only listed when there's a real choice.
+        return menu("gearshape", title: "Quality",
+                    [PlayerMenuChoice(title: auto, selected: model.selectedQuality == nil) { model.selectQuality(nil) }]
+                    + (model.qualities.count > 1 ? model.qualities : []).map { option in
+                        PlayerMenuChoice(title: option.label, selected: model.selectedQuality == option) { model.selectQuality(option) }
+                    })
+    }
+
+    private var speedMenu: some View {
+        menu("gauge.with.needle", title: "Playback Speed", Self.speeds.map { speed in
+            PlayerMenuChoice(title: speed == 1 ? "Normal" : "\(speed.formatted())×", selected: model.rate == speed) { model.setRate(speed) }
+        })
+    }
+
+    private var audioMenu: some View {
+        menu("waveform", title: "Audio", model.audioOptions.map { option in
+            PlayerMenuChoice(title: option.displayName, selected: model.selectedAudio == option) { model.selectAudio(option) }
+        })
+    }
+
+    private var subtitleMenu: some View {
+        menu("captions.bubble", title: "Subtitles",
+             [PlayerMenuChoice(title: "Off", selected: model.selectedSubtitle == nil) { model.selectSubtitle(nil) }]
+             + model.subtitleOptions.map { option in
+                 PlayerMenuChoice(title: option.displayName, selected: model.selectedSubtitle == option) { model.selectSubtitle(option) }
+             })
+    }
+
+    private var scrubBinding: Binding<Double> {
+        Binding(get: { model.isScrubbing ? scrubValue : model.current }, set: { scrubValue = $0 })
+    }
+
+    /// Controls stay up while a menu is open and start their fade timer again once it closes.
+    private func menu(_ symbol: String, title: String, _ choices: [PlayerMenuChoice]) -> some View {
+        PlayerMenuButton(symbol: symbol, title: title, choices: choices) { open in
+            menuOpen = open
+            if open { hideTask?.cancel(); visible = true } else { scheduleHide() }
+        }
+        .frame(width: 44, height: 44)
+    }
+
+    private func glassCircle(_ symbol: String, size: CGFloat = 44, font: Font = .body.weight(.semibold),
+                             label: String, action: @escaping () -> Void) -> some View {
+        Button(action: action) {
+            Image(systemName: symbol)
+                .font(font)
+                .foregroundStyle(.white)
+                .frame(width: size, height: size)
+                .contentShape(.circle)
+        }
+        .buttonStyle(.plain)
+        .glassEffect(.regular.interactive(), in: .circle)
+        .accessibilityLabel(label)
+    }
+
+    private func clock(_ seconds: Double) -> String {
+        let total = Int(max(seconds, 0))
+        let hours = total / 3600, minutes = total / 60 % 60, secs = total % 60
+        return hours > 0 ? String(format: "%d:%02d:%02d", hours, minutes, secs) : String(format: "%d:%02d", minutes, secs)
+    }
+
+    /// Shows the controls and restarts the auto-hide timer.
+    private func poke() {
+        visible = true
+        scheduleHide()
+    }
+
+    private func hide() {
+        hideTask?.cancel()
+        visible = false
+    }
+
+    private func scheduleHide() {
+        hideTask?.cancel()
+        hideTask = Task {
+            try? await Task.sleep(for: .seconds(4))
+            guard !Task.isCancelled, model.isPlaying, !model.isScrubbing, !menuOpen else { return }
+            visible = false
+        }
+    }
+}
+
+private final class PlayerLayerView: UIView {
+    override class var layerClass: AnyClass { AVPlayerLayer.self }
+    var playerLayer: AVPlayerLayer { layer as! AVPlayerLayer }
+}
+
+/// Bare video output; all controls are drawn in SwiftUI. Pinch toggles fit/fill.
+private struct PlayerSurface: UIViewRepresentable {
+    let player: AVPlayer
+    let fill: Bool
+    func makeUIView(context: Context) -> PlayerLayerView {
+        let view = PlayerLayerView()
+        view.backgroundColor = .black
+        view.playerLayer.player = player
+        return view
+    }
+    func updateUIView(_ view: PlayerLayerView, context: Context) {
+        view.playerLayer.videoGravity = fill ? .resizeAspectFill : .resizeAspect
+    }
+}
+
+struct PlayerMenuChoice {
+    let title: String
+    let selected: Bool
+    let action: @MainActor () -> Void
+}
+
+/// A UIKit menu button, because SwiftUI's `Menu` can't report when it opens or closes.
+private struct PlayerMenuButton: UIViewRepresentable {
+    let symbol: String
+    let title: String
+    let choices: [PlayerMenuChoice]
+    let onOpenChange: @MainActor (Bool) -> Void
+
+    func makeUIView(context: Context) -> MenuButton {
+        let button = MenuButton(type: .system)
+        let config = UIImage.SymbolConfiguration(textStyle: .body).applying(UIImage.SymbolConfiguration(weight: .semibold))
+        button.setImage(UIImage(systemName: symbol, withConfiguration: config), for: .normal)
+        button.tintColor = .white
+        button.showsMenuAsPrimaryAction = true
+        button.accessibilityLabel = title
+        return button
+    }
+
+    func updateUIView(_ button: MenuButton, context: Context) {
+        button.onOpenChange = onOpenChange
+        // The view refreshes every half second with the playhead; only rebuild the menu when its
+        // contents change so an open menu isn't disturbed.
+        let signature = choices.map { "\($0.title)|\($0.selected)" }
+        guard signature != button.signature else { return }
+        button.signature = signature
+        button.menu = UIMenu(title: title, options: .singleSelection, children: choices.map { choice in
+            UIAction(title: choice.title, state: choice.selected ? .on : .off) { _ in choice.action() }
+        })
+    }
+
+    final class MenuButton: UIButton {
+        var onOpenChange: (@MainActor (Bool) -> Void)?
+        var signature: [String] = []
+
+        override func contextMenuInteraction(_ interaction: UIContextMenuInteraction,
+                                             willDisplayMenuFor configuration: UIContextMenuConfiguration,
+                                             animator: (any UIContextMenuInteractionAnimating)?) {
+            super.contextMenuInteraction(interaction, willDisplayMenuFor: configuration, animator: animator)
+            onOpenChange?(true)
+        }
+
+        override func contextMenuInteraction(_ interaction: UIContextMenuInteraction,
+                                             willEndFor configuration: UIContextMenuConfiguration,
+                                             animator: (any UIContextMenuInteractionAnimating)?) {
+            super.contextMenuInteraction(interaction, willEndFor: configuration, animator: animator)
+            onOpenChange?(false)
+        }
+    }
+}
+
+private struct AirPlayButton: UIViewRepresentable {
+    func makeUIView(context: Context) -> AVRoutePickerView {
+        let picker = AVRoutePickerView()
+        picker.tintColor = .white
+        picker.activeTintColor = .white
+        picker.prioritizesVideoDevices = true
+        return picker
+    }
+    func updateUIView(_ picker: AVRoutePickerView, context: Context) {}
+}

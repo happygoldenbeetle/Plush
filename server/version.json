@@ -1,6 +1,6 @@
 {
-  "build": 109,
-  "version": "1.0.109",
-  "notes": "Episodes and New & Hot recover from a failed load instead of staying empty.",
+  "build": 117,
+  "version": "1.0.117",
+  "notes": "Faster seeking, Try Again keeps your place, Play restarts a finished video.",
   "ipa": "com.spotify.client.ipa"
 }

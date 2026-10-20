@@ -3,6 +3,7 @@ import SwiftDraw
 
 @main
 struct VelvetApp: App {
+    @UIApplicationDelegateAdaptor(AppDelegate.self) private var appDelegate
     @State private var updates = UpdateService()
     @State private var myList = MyList()
     @State private var homeFeeds = HomeFeeds()
@@ -26,6 +27,13 @@ struct VelvetApp: App {
                     Task { await updates.checkForUpdates() }
                 }
         }
+    }
+}
+
+/// Keeps the app portrait while letting the player rotate on demand.
+final class AppDelegate: NSObject, UIApplicationDelegate {
+    func application(_ application: UIApplication, supportedInterfaceOrientationsFor window: UIWindow?) -> UIInterfaceOrientationMask {
+        PlayerOrientation.mask
     }
 }
 

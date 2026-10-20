@@ -5,9 +5,9 @@
 	<key>CFBundleDisplayName</key>
 	<string>Velvet</string>
 	<key>CFBundleShortVersionString</key>
-	<string>1.0.109</string>
+	<string>1.0.117</string>
 	<key>CFBundleVersion</key>
-	<string>109</string>
+	<string>117</string>
 	<key>HGUpdateServer</key>
 	<string>http://192.168.1.6:8080</string>
 	<key>NSAppTransportSecurity</key>
@@ -16,7 +16,13 @@
 		<true/>
 	</dict>
 	<key>NSLocalNetworkUsageDescription</key>
-	<string>Velvet checks your computer on the local network for app updates.</string>
+	<string>Velvet connects to your computer for video playback and app updates.</string>
+	<key>UISupportedInterfaceOrientations</key>
+	<array>
+		<string>UIInterfaceOrientationPortrait</string>
+		<string>UIInterfaceOrientationLandscapeLeft</string>
+		<string>UIInterfaceOrientationLandscapeRight</string>
+	</array>
 	<key>UIUserInterfaceStyle</key>
 	<string>Dark</string>
 </dict>
