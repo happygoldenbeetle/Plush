@@ -1,6 +1,6 @@
 {
-  "build": 183,
-  "version": "1.0.183",
-  "notes": "Play saved HLS segments while downloading with growing EVENT playlists, ready duration, and progressive MP4 fallback",
+  "build": 184,
+  "version": "1.0.184",
+  "notes": "Play downloads while they download; shows how much is ready",
   "ipa": "com.spotify.client.ipa"
 }

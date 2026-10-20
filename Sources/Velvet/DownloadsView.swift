@@ -320,9 +320,19 @@ extension DownloadRecordRow {
                     .foregroundStyle(record.state == .failed ? Color.velvetRed : .secondary)
                     .lineLimit(1)
                 if record.isActive || record.state == .paused {
-                    ProgressView(value: record.progress)
-                        .tint(.white)
-                        .frame(maxWidth: 160)
+                    HStack(spacing: 8) {
+                        ProgressView(value: record.progress)
+                            .tint(.white)
+                            .frame(maxWidth: 160)
+                        // How much can already be watched while the rest downloads.
+                        if let ready = record.readyText {
+                            Text(ready)
+                                .font(.caption2.weight(.medium))
+                                .foregroundStyle(.secondary)
+                                .lineLimit(1)
+                                .fixedSize()
+                        }
+                    }
                 }
             }
             Spacer(minLength: 0)
@@ -330,9 +340,10 @@ extension DownloadRecordRow {
         .contentShape(.rect)
     }
 
-    /// Plays once it's saved; until then the row's button and menu handle it.
+    /// Once saved, or while downloading: the saved part plays and the rest follows (or it streams
+    /// if nothing is saved yet).
     private func play() {
-        if record.state == .completed { playTitle?(record.request) }
+        if record.canPlay { playTitle?(record.request) }
     }
 
     /// The film's menu for its state, as `DownloadActions`, with a red Delete or Cancel Download.
@@ -345,8 +356,14 @@ extension DownloadRecordRow {
                 actions.append(UIAction(title: "Play", image: UIImage(systemName: "play.fill")) { _ in play() })
             }
         case .preparing, .downloading:
+            if record.canPlay, playTitle != nil {
+                actions.append(UIAction(title: "Play", image: UIImage(systemName: "play.fill")) { _ in play() })
+            }
             actions.append(UIAction(title: "Pause", image: UIImage(systemName: "pause.fill")) { _ in downloads.pause(id) })
         case .paused:
+            if playTitle != nil {
+                actions.append(UIAction(title: "Play", image: UIImage(systemName: "play.fill")) { _ in play() })
+            }
             actions.append(UIAction(title: "Resume", image: UIImage(systemName: "arrow.down")) { _ in downloads.resume(id) })
         case .failed:
             actions.append(UIAction(title: "Try Again", image: UIImage(systemName: "arrow.clockwise")) { _ in downloads.retry(id) })
@@ -497,11 +514,17 @@ struct DownloadActions: View {
             }
             Button(role: .destructive, action: remove) { RedLabel("Delete Download", systemImage: "trash") }
         case .queued, .preparing, .downloading:
+            if record.canPlay, let playTitle {
+                Button("Play", systemImage: "play.fill") { playTitle(record.request) }
+            }
             if record.state != .queued {
                 Button("Pause", systemImage: "pause.fill") { downloads.pause(record.id) }
             }
             Button(role: .destructive, action: remove) { RedLabel("Cancel Download", systemImage: "xmark") }
         case .paused:
+            if let playTitle {
+                Button("Play", systemImage: "play.fill") { playTitle(record.request) }
+            }
             Button("Resume", systemImage: "arrow.down") { downloads.resume(record.id) }
             Button(role: .destructive, action: remove) { RedLabel("Cancel Download", systemImage: "xmark") }
         case .failed:
@@ -745,6 +768,16 @@ enum SizeEstimate {
 
 extension DownloadRecord {
     var isActive: Bool { [.queued, .preparing, .downloading].contains(state) }
+
+    /// Saved, or partly saved: the saved part plays while the rest downloads.
+    var canPlay: Bool { [.completed, .downloading, .paused].contains(state) }
+
+    /// "23 min ready" / "1h 5m ready" while downloading, once there's a minute to watch.
+    var readyText: String? {
+        guard state != .completed, playableSeconds >= 60 else { return nil }
+        let minutes = Int(playableSeconds / 60)
+        return (minutes >= 60 ? "\(minutes / 60)h \(minutes % 60)m" : "\(minutes) min") + " ready"
+    }
 
     var episodeLabel: String {
         guard let season, let episode else { return item.title }
