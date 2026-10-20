@@ -573,12 +573,12 @@ struct PlayerView: View {
         }
     }
 
+    /// Skips 10 seconds on the sides, locked or not (the lock only keeps the controls away).
     private func doubleTap(at x: CGFloat) {
-        guard !locked else { toggleUnlock(); return }
         let forward: Bool
         if x < width / 3 { forward = false } else if x > width * 2 / 3 { forward = true } else {
             // The middle has no skip: treat it as a single tap.
-            visible ? hide() : poke()
+            if locked { toggleUnlock() } else { visible ? hide() : poke() }
             return
         }
         model.skip(forward ? 10 : -10)

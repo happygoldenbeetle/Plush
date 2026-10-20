@@ -1,6 +1,6 @@
 {
-  "build": 185,
-  "version": "1.0.185",
-  "notes": "Queue larger background download batches before suspension and coalesce progress after callback backlogs",
+  "build": 186,
+  "version": "1.0.186",
+  "notes": "Double-tap to skip while locked; native info icon in Continue Watching menu",
   "ipa": "com.spotify.client.ipa"
 }
