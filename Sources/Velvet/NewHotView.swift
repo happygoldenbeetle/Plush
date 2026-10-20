@@ -96,10 +96,7 @@ private struct ReleaseCard: View {
             // into it instead of a hard cut.
             VStack(alignment: .leading, spacing: -26) {
                 if showDate, let date { dateHeader(date) }
-                Color.clear
-                    .aspectRatio(16 / 9, contentMode: .fit)
-                    .overlay { RemoteImage(url: TMDB.image(item.backdropPath, size: "w780"), fallbackText: item.title) }
-                    .clipShape(.rect(cornerRadius: 10))
+                ReleaseCover(item: item)
                     .shadow(color: .black.opacity(showDate ? 0.8 : 0), radius: 10, y: -8)
             }
 
@@ -164,6 +161,48 @@ private struct ReleaseCard: View {
         }
         .accessibilityElement(children: .ignore)
         .accessibilityLabel("Coming \(date.formatted(date: .long, time: .omitted))")
+    }
+}
+
+/// The cover with the title's logo on it. Artwork and logo are fetched together and appear at
+/// once, like the hero and the hold preview; the same cover and logo as those, too. Until then an
+/// opaque shimmer, so the date behind it doesn't show through.
+private struct ReleaseCover: View {
+    let item: MediaItem
+    @State private var art: LoadedArt?
+
+    var body: some View {
+        Color.clear
+            .aspectRatio(16 / 9, contentMode: .fit)
+            .overlay {
+                if let art {
+                    Group {
+                        if let artwork = art.artwork {
+                            Image(uiImage: artwork).resizable().scaledToFill()
+                        } else {
+                            Color.velvetCard
+                        }
+                    }
+                    .overlay {
+                        // Soft shade so a white logo stays readable on bright artwork.
+                        LinearGradient(colors: [.clear, .black.opacity(0.5)], startPoint: .center, endPoint: .bottom)
+                    }
+                    .overlay(alignment: .bottomLeading) {
+                        LogoImage(logo: art.logo, maxWidth: 160, height: 52, alignment: .bottomLeading) { EmptyView() }
+                            .shadow(color: .black.opacity(0.4), radius: 8)
+                            .padding(14)
+                    }
+                    .transition(.opacity)
+                } else {
+                    Color.velvetCard.shimmer()
+                }
+            }
+            .clipShape(.rect(cornerRadius: 10))
+            .task(id: item.id) {
+                let meta = try? await TMDB.heroArt(for: item)
+                let loaded = await LoadedArt.load(artwork: TMDB.image(CoverChoice.backdrop(for: item), size: "w780"), logo: meta?.logo)
+                withAnimation(.easeOut(duration: 0.25)) { art = loaded }
+            }
     }
 }
 

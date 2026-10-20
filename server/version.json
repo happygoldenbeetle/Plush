@@ -1,6 +1,6 @@
 {
-  "build": 122,
-  "version": "1.0.122",
-  "notes": "Coming Soon: month and weekday sit right on top of the cover.",
+  "build": 123,
+  "version": "1.0.123",
+  "notes": "New & Hot: logo on each cover, loaded together; the date no longer shows through while loading.",
   "ipa": "com.spotify.client.ipa"
 }
