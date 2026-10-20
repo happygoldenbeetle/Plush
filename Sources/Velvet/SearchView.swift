@@ -8,7 +8,9 @@ struct SearchView: View {
     @State private var query = ""
     @State private var results: [MediaItem] = []
     @State private var topSearches: [MediaItem] = []
-    @State private var isSearching = false
+    /// The query the current results (or error) are for. Until it matches what's typed, the
+    /// search is still on its way, so the skeleton shows rather than "No results".
+    @State private var searchedQuery: String?
     @State private var error: String?
 
     private let columns = Array(repeating: GridItem(.flexible(), spacing: 8), count: 3)
@@ -18,10 +20,7 @@ struct SearchView: View {
             ScrollView {
                 if query.trimmingCharacters(in: .whitespaces).isEmpty {
                     topSearchList
-                } else if let error {
-                    ContentUnavailableView("Search failed", systemImage: "wifi.exclamationmark", description: Text(error))
-                        .padding(.top, 80)
-                } else if results.isEmpty && isSearching {
+                } else if searchedQuery != trimmedQuery && results.isEmpty {
                     LazyVGrid(columns: columns, spacing: 8) {
                         ForEach(0..<9, id: \.self) { _ in
                             Color.clear
@@ -32,7 +31,10 @@ struct SearchView: View {
                     .padding(.horizontal)
                     .accessibilityElement()
                     .accessibilityLabel("Searching")
-                } else if results.isEmpty && !isSearching {
+                } else if let error, searchedQuery == trimmedQuery {
+                    ContentUnavailableView("Search failed", systemImage: "wifi.exclamationmark", description: Text(error))
+                        .padding(.top, 80)
+                } else if results.isEmpty {
                     ContentUnavailableView.search(text: query)
                         .padding(.top, 80)
                 } else {
@@ -68,6 +70,8 @@ struct SearchView: View {
             searchFieldFocused = true
         }
     }
+
+    private var trimmedQuery: String { query.trimmingCharacters(in: .whitespaces) }
 
     private var topSearchList: some View {
         VStack(alignment: .leading, spacing: 12) {
@@ -119,21 +123,23 @@ struct SearchView: View {
         guard !text.isEmpty else {
             results = []
             error = nil
+            searchedQuery = nil
             return
         }
         // Debounce: .task(id:) cancels this when the query changes again.
         try? await Task.sleep(for: .milliseconds(350))
         guard !Task.isCancelled else { return }
-        isSearching = true
-        defer { isSearching = false }
         do {
             let found = try await TMDB.search(text)
             guard !Task.isCancelled else { return }
             results = found.filter { $0.posterPath != nil }
             error = nil
+            searchedQuery = text
         } catch is CancellationError {
         } catch {
-            if !Task.isCancelled { self.error = error.localizedDescription }
+            guard !Task.isCancelled else { return }
+            self.error = error.localizedDescription
+            searchedQuery = text
         }
     }
 

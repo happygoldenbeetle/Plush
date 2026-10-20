@@ -1,6 +1,6 @@
 {
-  "build": 141,
-  "version": "1.0.141",
-  "notes": "Episode preview tap plays it, soft haptics, Episodes heading no longer squeezed",
+  "build": 142,
+  "version": "1.0.142",
+  "notes": "Search shows a skeleton until results arrive instead of flashing No results",
   "ipa": "com.spotify.client.ipa"
 }
