@@ -56,12 +56,7 @@ struct DownloadsView: View {
                         if !shows.isEmpty {
                             Section {
                                 ForEach(shows) { group in
-                                    NavigationLink(value: group.item) { ShowDownloadRow(group: group) }
-                                        .swipeActions {
-                                            Button("Delete", systemImage: "trash", role: .destructive) {
-                                                withAnimation { group.records.forEach { downloads.remove($0.id) } }
-                                            }
-                                        }
+                                    ShowDownloadLink(group: group)
                                 }
                                 .downloadRowStyle()
                             } header: {
@@ -125,6 +120,34 @@ struct DownloadGroup: Identifiable {
             let sorted = list.sorted { ($0.season ?? 0, $0.episode ?? 0) < ($1.season ?? 0, $1.episode ?? 0) }
             return DownloadGroup(item: first.item, records: sorted)
         }
+    }
+}
+
+/// A show on the Downloads page, opening its episodes; swiping deletes them all, after asking.
+private struct ShowDownloadLink: View {
+    let group: DownloadGroup
+    @State private var confirming = false
+
+    var body: some View {
+        NavigationLink(value: group.item) { ShowDownloadRow(group: group) }
+            // Red by tint rather than a destructive role, which would slide the row away before
+            // the question is answered.
+            .swipeActions {
+                Button("Delete", systemImage: "trash") { confirming = true }
+                    .tint(.red)
+            }
+            .confirmationDialog(question, isPresented: $confirming, titleVisibility: .visible) {
+                Button(group.records.count == 1 ? "Delete Download" : "Delete Downloads", role: .destructive) {
+                    withAnimation { group.records.forEach { DownloadManager.shared.remove($0.id) } }
+                }
+            }
+    }
+
+    private var question: String {
+        let count = group.records.count
+        return count == 1
+            ? "Delete the downloaded episode of \(group.item.title)?"
+            : "Delete all \(count) downloaded episodes of \(group.item.title)?"
     }
 }
 
@@ -212,6 +235,7 @@ private struct DownloadRecordRow: View {
     /// page's episode list.
     var episode: [String: String]?
     @Environment(\.playTitle) private var playTitle
+    @State private var confirming = false
 
     var body: some View {
         HStack(spacing: 12) {
@@ -226,18 +250,20 @@ private struct DownloadRecordRow: View {
             } else {
                 content
                     .onTapGesture(perform: play)
-                    .contextMenu { DownloadActions(record: record) }
+                    .contextMenu { DownloadActions(record: record, remove: delete) }
             }
             // Only while it's on its way: a saved one is deleted by swiping or holding.
             if record.state != .completed {
                 DownloadButton(request: record.request)
             }
         }
+        // Red by tint rather than a destructive role, which would slide the row away before the
+        // question is answered.
         .swipeActions {
-            Button("Delete", systemImage: "trash", role: .destructive) {
-                withAnimation { DownloadManager.shared.remove(record.id) }
-            }
+            Button("Delete", systemImage: "trash", action: delete)
+                .tint(.red)
         }
+        .confirmingRemoval(of: record, name: title, isPresented: $confirming)
     }
 }
 
@@ -277,8 +303,9 @@ extension DownloadRecordRow {
         if record.state == .completed { playTitle?(record.request) }
     }
 
+    /// Asks first.
     private func delete() {
-        DownloadManager.shared.remove(record.id)
+        confirming = true
     }
 
     private var shareURL: URL {
@@ -379,6 +406,8 @@ private struct DownloadCover: View {
 /// The actions that fit a download's state, for its menus.
 struct DownloadActions: View {
     let record: DownloadRecord
+    /// Delete or Cancel Download: asks before removing it (see `confirmingRemoval`).
+    let remove: () -> Void
     @Environment(\.playTitle) private var playTitle
 
     var body: some View {
@@ -388,18 +417,18 @@ struct DownloadActions: View {
             if let playTitle {
                 Button("Play", systemImage: "play.fill") { playTitle(record.request) }
             }
-            Button("Delete Download", systemImage: "trash", role: .destructive) { downloads.remove(record.id) }
+            Button("Delete Download", systemImage: "trash", role: .destructive) { remove() }
         case .queued, .preparing, .downloading:
             if record.state != .queued {
                 Button("Pause", systemImage: "pause.fill") { downloads.pause(record.id) }
             }
-            Button("Cancel Download", systemImage: "xmark", role: .destructive) { downloads.remove(record.id) }
+            Button("Cancel Download", systemImage: "xmark", role: .destructive) { remove() }
         case .paused:
             Button("Resume", systemImage: "arrow.down") { downloads.resume(record.id) }
-            Button("Cancel Download", systemImage: "xmark", role: .destructive) { downloads.remove(record.id) }
+            Button("Cancel Download", systemImage: "xmark", role: .destructive) { remove() }
         case .failed:
             Button("Try Again", systemImage: "arrow.clockwise") { downloads.retry(record.id) }
-            Button("Delete Download", systemImage: "trash", role: .destructive) { downloads.remove(record.id) }
+            Button("Delete Download", systemImage: "trash", role: .destructive) { remove() }
         case .cancelled:
             EmptyView()
         }
@@ -414,17 +443,19 @@ struct DownloadButton: View {
     @State private var downloads = DownloadManager.shared
     @State private var failedToStart = 0
     @State private var started = 0
+    @State private var confirming = false
 
     var body: some View {
         let record = downloads.record(for: request)
         Group {
             if let record {
                 Menu {
-                    Section(record.statusText) { DownloadActions(record: record) }
+                    Section(record.statusText) { DownloadActions(record: record) { confirming = true } }
                 } label: {
                     DownloadGlyph(record: record)
                 }
                 .buttonStyle(.plain)
+                .confirmingRemoval(of: record, name: name(record), isPresented: $confirming)
             } else {
                 Button {
                     do {
@@ -446,6 +477,26 @@ struct DownloadButton: View {
         .sensoryFeedback(.error, trigger: failedToStart)
         .sensoryFeedback(.success, trigger: record?.state == .completed) { _, done in done }
         .accessibilityLabel(record.map { "Download, \($0.statusText)" } ?? "Download")
+    }
+
+    private func name(_ record: DownloadRecord) -> String {
+        guard let season = record.season, let episode = record.episode else { return record.item.title }
+        return "\(record.item.title) S\(season) E\(episode)"
+    }
+}
+
+extension View {
+    /// The question before a download goes: Delete for a saved (or failed) one, Cancel for one
+    /// that's still coming.
+    fileprivate func confirmingRemoval(of record: DownloadRecord, name: String, isPresented: Binding<Bool>) -> some View {
+        let saved = record.state == .completed || record.state == .failed
+        return confirmationDialog(saved ? "Delete \(name) from this iPhone?" : "Stop downloading \(name)?",
+                                  isPresented: isPresented, titleVisibility: .visible) {
+            Button(saved ? "Delete Download" : "Cancel Download", role: .destructive) {
+                withAnimation { DownloadManager.shared.remove(record.id) }
+            }
+            Button(saved ? "Cancel" : "Keep Downloading", role: .cancel) {}
+        }
     }
 }
 
@@ -477,9 +528,11 @@ private struct DownloadGlyph: View {
                     RoundedRectangle(cornerRadius: 1.5).frame(width: 7, height: 7)
                 }
             case .completed:
-                Image(systemName: "checkmark.circle.fill")
+                Image(systemName: "checkmark")
                     .resizable()
-                    .symbolRenderingMode(.hierarchical)
+                    .scaledToFit()
+                    .fontWeight(.bold)
+                    .frame(width: 20, height: 20)
                     .transition(.scale.combined(with: .opacity))
             case .failed:
                 Image(systemName: "exclamationmark.circle")

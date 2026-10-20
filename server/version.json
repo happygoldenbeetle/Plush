@@ -1,6 +1,6 @@
 {
-  "build": 169,
-  "version": "1.0.169",
-  "notes": "Downloads: hold to preview episodes, no tick on saved items, white menu icons",
+  "build": 170,
+  "version": "1.0.170",
+  "notes": "Downloads ask before deleting; plain tick on saved episodes",
   "ipa": "com.spotify.client.ipa"
 }
