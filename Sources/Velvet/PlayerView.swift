@@ -30,6 +30,7 @@ struct QualityOption: Hashable {
     @ObservationIgnored private var timeObserver: Any?
     @ObservationIgnored private var observations: [NSKeyValueObservation] = []
     @ObservationIgnored private var itemObservation: NSKeyValueObservation?
+    @ObservationIgnored private var tracksTask: Task<Void, Never>?
     @ObservationIgnored private let failed: @MainActor (String) -> Void
     /// Set while a quality switch reloads the stream, so the playhead doesn't flash back to 0:00.
     @ObservationIgnored private var resumeAt: Double?
@@ -83,7 +84,7 @@ struct QualityOption: Hashable {
                         self?.startAt = nil
                         self?.seek(to: start)
                     }
-                    await self?.loadTracks()
+                    self?.loadTracks(for: item)
                 }
             }
         }
@@ -170,6 +171,8 @@ struct QualityOption: Hashable {
         observations = []
         itemObservation?.invalidate()
         itemObservation = nil
+        tracksTask?.cancel()
+        tracksTask = nil
         player.replaceCurrentItem(with: nil)
     }
 
@@ -181,18 +184,29 @@ struct QualityOption: Hashable {
         if height != playingHeight { playingHeight = height }
     }
 
-    private func loadTracks() async {
-        guard let asset = player.currentItem?.asset else { return }
-        audioGroup = try? await asset.loadMediaSelectionGroup(for: .audible)
-        subtitleGroup = try? await asset.loadMediaSelectionGroup(for: .legible)
-        refreshSelection()
-        if let urlAsset = asset as? AVURLAsset, let variants = try? await urlAsset.load(.variants) {
-            // Several variants can share a height (different codecs/audio); list each height once.
-            let heights = Set(variants.compactMap { variant -> Int? in
-                guard let size = variant.videoAttributes?.presentationSize, size.height > 0 else { return nil }
-                return Int(size.height.rounded())
-            })
-            qualities = heights.map { QualityOption(height: $0) }.sorted { $0.height > $1.height }
+    /// Reads the audio, subtitle and quality lists. The model isn't held while the stream's
+    /// metadata loads, and `stop()` cancels it, so a player closed mid-load is freed straight away
+    /// instead of lingering until a slow server answers.
+    private func loadTracks(for item: AVPlayerItem) {
+        tracksTask?.cancel()
+        let asset = item.asset
+        tracksTask = Task { [weak self] in
+            let audio = try? await asset.loadMediaSelectionGroup(for: .audible)
+            let subtitles = try? await asset.loadMediaSelectionGroup(for: .legible)
+            var heights: Set<Int> = []
+            if let urlAsset = asset as? AVURLAsset, let variants = try? await urlAsset.load(.variants) {
+                // Several variants can share a height (different codecs/audio); list each height once.
+                heights = Set(variants.compactMap { variant -> Int? in
+                    guard let size = variant.videoAttributes?.presentationSize, size.height > 0 else { return nil }
+                    return Int(size.height.rounded())
+                })
+            }
+            // Dropped if the player closed, or a quality switch replaced the item meanwhile.
+            guard !Task.isCancelled, let self, self.player.currentItem === item else { return }
+            self.audioGroup = audio
+            self.subtitleGroup = subtitles
+            self.refreshSelection()
+            self.qualities = heights.map { QualityOption(height: $0) }.sorted { $0.height > $1.height }
         }
     }
 

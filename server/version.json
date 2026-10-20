@@ -1,6 +1,6 @@
 {
-  "build": 125,
-  "version": "1.0.125",
-  "notes": "Pictures fade in over the grey placeholder instead of through a grey veil.",
+  "build": 126,
+  "version": "1.0.126",
+  "notes": "Player: a closed player is freed at once even while its stream info is still loading.",
   "ipa": "com.spotify.client.ipa"
 }
