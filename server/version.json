@@ -1,6 +1,6 @@
 {
-  "build": 128,
-  "version": "1.0.128",
-  "notes": "My List: Watchlist, Watched and Upcoming tabs; no star ratings on covers.",
+  "build": 129,
+  "version": "1.0.129",
+  "notes": "My List: hold a poster for the same preview and menu as Home.",
   "ipa": "com.spotify.client.ipa"
 }

@@ -1,7 +1,7 @@
 import SwiftUI
 
 /// Saved titles in three tabs, like New & Hot: what's out to watch, what's been watched, and what
-/// hasn't come out yet. Hold a poster for its actions.
+/// hasn't come out yet. Hold a poster for its preview and actions.
 struct MyListView: View {
     enum Tab: String, CaseIterable, Identifiable {
         case watchlist = "Watchlist"
@@ -12,6 +12,7 @@ struct MyListView: View {
 
     @Environment(MyList.self) private var myList
     @State private var tab: Tab = .watchlist
+    @State private var path = NavigationPath()
 
     private let columns = Array(repeating: GridItem(.flexible(), spacing: 8), count: 3)
 
@@ -24,7 +25,7 @@ struct MyListView: View {
     }
 
     var body: some View {
-        NavigationStack {
+        NavigationStack(path: $path) {
             ScrollView {
                 VStack(spacing: 20) {
                     Picker("Section", selection: $tab) {
@@ -38,13 +39,14 @@ struct MyListView: View {
                         empty.padding(.top, 60)
                     } else {
                         LazyVGrid(columns: columns, spacing: 8) {
+                            // Same hold preview and menu as Home (white items): My List,
+                            // Mark as Watched/Unwatched, Play Trailer, Share. Tap to open.
                             ForEach(items) { item in
-                                NavigationLink(value: item) { GridPoster(item: item) }
-                                    .buttonStyle(.plain)
-                                    .contextMenu { menu(for: item) }
+                                HoldMenuCard(item: item) { GridPoster(item: item) }
                             }
                         }
                         .padding(.horizontal)
+                        .environment(\.openTitle) { path.append($0) }
                     }
                 }
                 .padding(.bottom, 24)
@@ -53,24 +55,6 @@ struct MyListView: View {
             .scrollEdgeEffectStyle(.soft, for: .all)
             .pageTitle("My List")
             .navigationDestination(for: MediaItem.self) { DetailView(item: $0) }
-        }
-    }
-
-    @ViewBuilder
-    private func menu(for item: MediaItem) -> some View {
-        if tab == .watched {
-            Button("Mark as Unwatched", systemImage: "eye.slash") {
-                withAnimation { myList.toggleWatched(item) }
-            }
-        } else {
-            if tab == .watchlist {
-                Button("Mark as Watched", systemImage: "eye") {
-                    withAnimation { myList.toggleWatched(item) }
-                }
-            }
-            Button("Remove from My List", systemImage: "minus.circle", role: .destructive) {
-                withAnimation { myList.toggle(item) }
-            }
         }
     }
 
