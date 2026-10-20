@@ -1,6 +1,6 @@
 {
-  "build": 174,
-  "version": "1.0.174",
-  "notes": "Smaller saved tick, red delete icons, no Upcoming in My List",
+  "build": 175,
+  "version": "1.0.175",
+  "notes": "Downloads previews open the title, no Ask Siri item",
   "ipa": "com.spotify.client.ipa"
 }

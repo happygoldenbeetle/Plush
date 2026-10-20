@@ -334,6 +334,111 @@ struct MediaPreview: View {
 }
 
 
+/// A Downloads page row (a film, or a show's saved episodes) with a hold menu over a preview of the
+/// title: tapping the row or its preview opens it (plays the film, shows the episodes). UIKit's
+/// menu rather than SwiftUI's `contextMenu`, which adds an Ask Siri item and can't open on a tap
+/// of its preview.
+struct DownloadHoldCard<Card: View, Preview: View>: UIViewRepresentable {
+    let title: String
+    let open: @MainActor () -> Void
+    /// Built as the menu opens, so it fits the download's state at that moment.
+    let menu: @MainActor () -> [UIMenuElement]
+    @ViewBuilder let card: () -> Card
+    @ViewBuilder let preview: () -> Preview
+
+    func makeCoordinator() -> Coordinator { Coordinator(parent: self) }
+
+    func makeUIView(context: Context) -> UIView {
+        let host = UIHostingController(rootView: AnyView(card()))
+        host.view.backgroundColor = .clear
+        host.sizingOptions = .intrinsicContentSize
+        host.view.tintColor = .white
+        host.view.addInteraction(UIContextMenuInteraction(delegate: context.coordinator))
+        host.view.addGestureRecognizer(UITapGestureRecognizer(target: context.coordinator, action: #selector(Coordinator.tapped)))
+        host.view.isAccessibilityElement = true
+        host.view.accessibilityLabel = title
+        host.view.accessibilityTraits = .button
+        context.coordinator.host = host
+        return host.view
+    }
+
+    func updateUIView(_ view: UIView, context: Context) {
+        context.coordinator.parent = self
+        context.coordinator.host?.rootView = AnyView(card())
+        view.accessibilityLabel = title
+    }
+
+    func sizeThatFits(_ proposal: ProposedViewSize, uiView: UIView, context: Context) -> CGSize? {
+        context.coordinator.host?.sizeThatFits(in: CGSize(
+            width: proposal.width ?? .greatestFiniteMagnitude,
+            height: proposal.height ?? .greatestFiniteMagnitude
+        ))
+    }
+
+    @MainActor
+    final class Coordinator: NSObject, UIContextMenuInteractionDelegate {
+        var parent: DownloadHoldCard
+        var host: UIHostingController<AnyView>?
+
+        init(parent: DownloadHoldCard) { self.parent = parent }
+
+        @objc func tapped() {
+            UIImpactFeedbackGenerator(style: .soft).impactOccurred()
+            parent.open()
+        }
+
+        func contextMenuInteraction(
+            _ interaction: UIContextMenuInteraction,
+            configurationForMenuAtLocation location: CGPoint
+        ) -> UIContextMenuConfiguration? {
+            let content = AnyView(parent.preview())
+            return UIContextMenuConfiguration(identifier: nil) {
+                let preview = UIHostingController(rootView: content)
+                preview.view.backgroundColor = .clear
+                preview.preferredContentSize = preview.sizeThatFits(in: CGSize(width: 320, height: CGFloat.greatestFiniteMagnitude))
+                return preview
+            } actionProvider: { [weak self] _ in
+                UIMenu(children: self?.parent.menu() ?? [])
+            }
+        }
+
+        /// Tapping the preview opens the title, as tapping the row does.
+        func contextMenuInteraction(
+            _ interaction: UIContextMenuInteraction,
+            willPerformPreviewActionForMenuWith configuration: UIContextMenuConfiguration,
+            animator: any UIContextMenuInteractionCommitAnimating
+        ) {
+            UIImpactFeedbackGenerator(style: .soft).impactOccurred()
+            animator.preferredCommitStyle = .dismiss
+            animator.addCompletion { [weak self] in self?.parent.open() }
+        }
+
+        func contextMenuInteraction(
+            _ interaction: UIContextMenuInteraction,
+            configuration: UIContextMenuConfiguration,
+            highlightPreviewForItemWithIdentifier identifier: any NSCopying
+        ) -> UITargetedPreview? {
+            targetedPreview(for: interaction)
+        }
+
+        func contextMenuInteraction(
+            _ interaction: UIContextMenuInteraction,
+            configuration: UIContextMenuConfiguration,
+            dismissalPreviewForItemWithIdentifier identifier: any NSCopying
+        ) -> UITargetedPreview? {
+            targetedPreview(for: interaction)
+        }
+
+        private func targetedPreview(for interaction: UIContextMenuInteraction) -> UITargetedPreview? {
+            guard let view = interaction.view else { return nil }
+            let parameters = UIPreviewParameters()
+            parameters.backgroundColor = .clear
+            parameters.visiblePath = UIBezierPath(roundedRect: view.bounds, cornerRadius: 6)
+            return UITargetedPreview(view: view, parameters: parameters)
+        }
+    }
+}
+
 /// A cast member's card with a hold menu (View Profile, Share) over a preview of them; tapping the
 /// card or the preview opens their page. Same UIKit context menu as `HoldMenuCard`.
 /// An episode row with a hold menu: tapping it or its preview plays the episode, with a soft tap

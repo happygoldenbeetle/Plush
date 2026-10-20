@@ -18,9 +18,10 @@ enum DownloadSettings {
 struct DownloadsView: View {
     @State private var downloads = DownloadManager.shared
     @State private var playback: PlaybackRequest?
+    @State private var path: [MediaItem] = []
 
     var body: some View {
-        NavigationStack {
+        NavigationStack(path: $path) {
             Group {
                 let groups = DownloadGroup.make(from: downloads.records)
                 if groups.isEmpty {
@@ -44,7 +45,7 @@ struct DownloadsView: View {
                         if !shows.isEmpty {
                             Section {
                                 ForEach(shows) { group in
-                                    ShowDownloadLink(group: group)
+                                    ShowDownloadLink(group: group) { path.append(group.item) }
                                 }
                                 .downloadRowStyle()
                             } header: {
@@ -130,20 +131,16 @@ struct DownloadGroup: Identifiable {
 /// A show on the Downloads page, opening its episodes; swiping deletes them all, after asking.
 private struct ShowDownloadLink: View {
     let group: DownloadGroup
+    let open: @MainActor () -> Void
     @State private var confirming = false
 
     var body: some View {
-        NavigationLink(value: group.item) { ShowDownloadRow(group: group) }
-            // Hold for the title's preview, as on Home.
-            .contextMenu {
-                Button(role: .destructive) {
-                    confirming = true
-                } label: {
-                    RedLabel(group.records.count == 1 ? "Delete Download" : "Delete Downloads", systemImage: "trash")
-                }
-            } preview: {
-                MediaPreview(item: group.item).frame(width: 320)
-            }
+        // Tap, or hold for the title's preview (as on Home) and tap that, to see the episodes.
+        DownloadHoldCard(title: group.item.title, open: open, menu: menu) {
+            ShowDownloadRow(group: group)
+        } preview: {
+            MediaPreview(item: group.item)
+        }
             .confirmationDialog(question, isPresented: $confirming, titleVisibility: .visible) {
                 Button(group.records.count == 1 ? "Delete Download" : "Delete Downloads", role: .destructive) {
                     withAnimation { group.records.forEach { DownloadManager.shared.remove($0.id) } }
@@ -157,6 +154,13 @@ private struct ShowDownloadLink: View {
                 Button("Delete", systemImage: "trash") { confirming = true }
                     .tint(.red)
             }
+    }
+
+    private func menu() -> [UIMenuElement] {
+        let title = group.records.count == 1 ? "Delete Download" : "Delete Downloads"
+        return [UIAction(title: title, image: UIImage(systemName: "trash"), attributes: .destructive) { _ in
+            confirming = true
+        }]
     }
 
     private var question: String {
@@ -185,7 +189,11 @@ private struct ShowDownloadRow: View {
                     .lineLimit(1)
             }
             Spacer(minLength: 0)
+            Image(systemName: "chevron.right")
+                .font(.footnote.weight(.semibold))
+                .foregroundStyle(.tertiary)
         }
+        .contentShape(.rect)
     }
 
     private var summary: String {
@@ -264,14 +272,12 @@ private struct DownloadRecordRow: View {
                     DownloadEpisodePreview(record: record, episode: episode)
                 }
             } else {
-                content
-                    .onTapGesture(perform: play)
-                    .contextMenu {
-                        DownloadActions(record: record, remove: delete)
-                    } preview: {
-                        // The film's preview, as on Home.
-                        MediaPreview(item: record.item).frame(width: 320)
-                    }
+                // Tap to play, or hold for the film's preview (as on Home) and tap that.
+                DownloadHoldCard(title: title, open: play, menu: movieMenu) {
+                    content
+                } preview: {
+                    MediaPreview(item: record.item)
+                }
             }
             // Only while it's on its way: a saved one is deleted by swiping or holding.
             if record.state != .completed {
@@ -324,6 +330,30 @@ extension DownloadRecordRow {
     /// Plays once it's saved; until then the row's button and menu handle it.
     private func play() {
         if record.state == .completed { playTitle?(record.request) }
+    }
+
+    /// The film's menu for its state, as `DownloadActions`, with a red Delete or Cancel Download.
+    private func movieMenu() -> [UIMenuElement] {
+        let downloads = DownloadManager.shared, id = record.id
+        var actions: [UIMenuElement] = []
+        switch record.state {
+        case .completed:
+            if playTitle != nil {
+                actions.append(UIAction(title: "Play", image: UIImage(systemName: "play.fill")) { _ in play() })
+            }
+        case .preparing, .downloading:
+            actions.append(UIAction(title: "Pause", image: UIImage(systemName: "pause.fill")) { _ in downloads.pause(id) })
+        case .paused:
+            actions.append(UIAction(title: "Resume", image: UIImage(systemName: "arrow.down")) { _ in downloads.resume(id) })
+        case .failed:
+            actions.append(UIAction(title: "Try Again", image: UIImage(systemName: "arrow.clockwise")) { _ in downloads.retry(id) })
+        case .queued, .cancelled:
+            break
+        }
+        let saved = record.state == .completed || record.state == .failed
+        actions.append(UIAction(title: saved ? "Delete Download" : "Cancel Download",
+                                image: UIImage(systemName: saved ? "trash" : "xmark"), attributes: .destructive) { _ in delete() })
+        return actions
     }
 
     /// Asks first.
