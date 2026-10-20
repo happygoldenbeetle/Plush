@@ -1,6 +1,4 @@
 import SwiftUI
-import AVFoundation
-import Speech
 
 struct SearchView: View {
     /// Bumped when the Search tab is tapped while already on Search.
@@ -15,7 +13,6 @@ struct SearchView: View {
     @State private var searchedQuery: String?
     @State private var error: String?
     @State private var recents = RecentSearches.shared
-    @State private var dictation = Dictation()
 
     private let columns = Array(repeating: GridItem(.flexible(), spacing: 8), count: 3)
 
@@ -55,16 +52,16 @@ struct SearchView: View {
                 }
             }
             .scrollDismissesKeyboard(.immediately)
-            .safeAreaInset(edge: .top, spacing: 12) { searchBar }
             .background(Color.velvetBackground)
             .scrollEdgeEffectStyle(.soft, for: .all)
             .pageTitle("Search")
+            // The system field, with its Liquid Glass look and dictation microphone.
+            .searchable(text: $query, placement: .navigationBarDrawer(displayMode: .always), prompt: "Movies, shows, anime…")
+            .searchFocused($searchFieldFocused)
+            .onSubmit(of: .search) { searchFieldFocused = false }
             .navigationDestination(for: MediaItem.self) { DetailView(item: $0) }
             .task(id: query) { await search() }
             .task { await loadTopSearches() }
-            .onChange(of: dictation.transcript) { _, text in
-                if dictation.isListening, !text.isEmpty { query = text }
-            }
         }
         // Tapping Search again jumps into the search field with the keyboard up, backing out of a
         // details page first if one is open.
@@ -78,72 +75,6 @@ struct SearchView: View {
                 return
             }
             searchFieldFocused = true
-        }
-    }
-
-    // MARK: - Search bar
-
-    /// Pinned under the title, like Apple Music's: a rounded field with the microphone at its end.
-    private var searchBar: some View {
-        HStack(spacing: 10) {
-            HStack(spacing: 8) {
-                Image(systemName: "magnifyingglass")
-                    .font(.body.weight(.medium))
-                    .foregroundStyle(.secondary)
-                TextField("Movies, shows, anime…", text: $query)
-                    .focused($searchFieldFocused)
-                    .submitLabel(.search)
-                    .onSubmit { searchFieldFocused = false }
-                    .autocorrectionDisabled()
-                    .textInputAutocapitalization(.never)
-                    .foregroundStyle(.white)
-                if !query.isEmpty, !dictation.isListening {
-                    Button("Clear", systemImage: "xmark.circle.fill") { query = "" }
-                        .labelStyle(.iconOnly)
-                        .foregroundStyle(.secondary)
-                } else {
-                    Button(dictation.isListening ? "Stop Listening" : "Search by Voice",
-                           systemImage: dictation.isListening ? "mic.fill" : "mic") {
-                        if dictation.isListening {
-                            dictation.stop()
-                        } else {
-                            searchFieldFocused = false
-                            dictation.start()
-                        }
-                    }
-                    .labelStyle(.iconOnly)
-                    .foregroundStyle(dictation.isListening ? Color.velvetRed : .secondary)
-                    .symbolEffect(.pulse, isActive: dictation.isListening)
-                    .sensoryFeedback(.impact(flexibility: .soft), trigger: dictation.isListening)
-                }
-            }
-            .font(.body)
-            .padding(.horizontal, 14)
-            .frame(height: 46)
-            .glassEffect(.regular, in: .capsule)
-            .contentShape(.capsule)
-            .onTapGesture { searchFieldFocused = true }
-
-            if searchFieldFocused || !query.isEmpty {
-                Button("Cancel", systemImage: "xmark") {
-                    dictation.stop()
-                    query = ""
-                    searchFieldFocused = false
-                }
-                .labelStyle(.iconOnly)
-                .font(.body.weight(.semibold))
-                .foregroundStyle(.white)
-                .frame(width: 46, height: 46)
-                .glassEffect(.regular.interactive(), in: .circle)
-                .transition(.scale.combined(with: .opacity))
-            }
-        }
-        .padding(.horizontal)
-        .animation(.smooth(duration: 0.25), value: searchFieldFocused || !query.isEmpty)
-        .alert("Voice search is off", isPresented: $dictation.denied) {
-            Button("OK", role: .cancel) {}
-        } message: {
-            Text("Allow Velvet to use the microphone and speech recognition in Settings to search by voice.")
         }
     }
 
@@ -298,117 +229,5 @@ final class RecentSearches {
 
     private func save() {
         UserDefaults.standard.set(try? JSONEncoder().encode(items), forKey: Self.key)
-    }
-}
-
-/// Speech to text for the search field's microphone. Listens until the speaker pauses for a
-/// moment (or the microphone is tapped again), filling the field as the words come in.
-@MainActor @Observable
-final class Dictation {
-    private(set) var isListening = false
-    private(set) var transcript = ""
-    /// Set when the microphone or speech recognition isn't allowed; shows an alert.
-    var denied = false
-
-    @ObservationIgnored private let engine = AVAudioEngine()
-    @ObservationIgnored private var task: SFSpeechRecognitionTask?
-    @ObservationIgnored private var request: SFSpeechAudioBufferRecognitionRequest?
-    @ObservationIgnored private var silenceTimer: Task<Void, Never>?
-
-    func start() {
-        guard !isListening else { return }
-        Task {
-            guard await Self.authorized() else {
-                denied = true
-                return
-            }
-            begin()
-        }
-    }
-
-    // The callbacks below run on audio and speech threads, so they're made outside the main actor
-    // (closures written in a main-actor class are checked to run on the main thread, and crash).
-    nonisolated private static func authorized() async -> Bool {
-        let speech = await withCheckedContinuation { continuation in
-            SFSpeechRecognizer.requestAuthorization { continuation.resume(returning: $0 == .authorized) }
-        }
-        guard speech else { return false }
-        return await AVAudioApplication.requestRecordPermission()
-    }
-
-    private func begin() {
-        guard let recognizer = SFSpeechRecognizer(), recognizer.isAvailable else { return }
-        let session = AVAudioSession.sharedInstance()
-        do {
-            try session.setCategory(.record, mode: .measurement, options: .duckOthers)
-            try session.setActive(true, options: .notifyOthersOnDeactivation)
-        } catch { return }
-
-        let request = SFSpeechAudioBufferRecognitionRequest()
-        request.shouldReportPartialResults = true
-        self.request = request
-
-        let input = engine.inputNode
-        Self.feed(input, into: request)
-        engine.prepare()
-        do { try engine.start() } catch {
-            input.removeTap(onBus: 0)
-            return
-        }
-
-        transcript = ""
-        isListening = true
-        armSilenceTimer(seconds: 5)
-        task = Self.recognize(request, with: recognizer) { [weak self] text, done in
-            guard let self, self.isListening else { return }
-            if let text, !text.isEmpty {
-                self.transcript = text
-                self.armSilenceTimer(seconds: 1.5)
-            }
-            if done { self.stop() }
-        }
-    }
-
-    nonisolated private static func feed(_ input: AVAudioInputNode, into request: SFSpeechAudioBufferRecognitionRequest) {
-        nonisolated(unsafe) let request = request
-        input.installTap(onBus: 0, bufferSize: 1024, format: input.outputFormat(forBus: 0)) { buffer, _ in
-            request.append(buffer)
-        }
-    }
-
-    nonisolated private static func recognize(
-        _ request: SFSpeechAudioBufferRecognitionRequest,
-        with recognizer: SFSpeechRecognizer,
-        update: @escaping @MainActor @Sendable (String?, Bool) -> Void
-    ) -> SFSpeechRecognitionTask {
-        recognizer.recognitionTask(with: request) { result, error in
-            let text = result?.bestTranscription.formattedString
-            let done = error != nil || (result?.isFinal ?? false)
-            Task { @MainActor in update(text, done) }
-        }
-    }
-
-    /// Stops once nothing new has been heard for a moment.
-    private func armSilenceTimer(seconds: Double) {
-        silenceTimer?.cancel()
-        silenceTimer = Task { [weak self] in
-            try? await Task.sleep(for: .seconds(seconds))
-            guard !Task.isCancelled else { return }
-            self?.stop()
-        }
-    }
-
-    func stop() {
-        guard isListening else { return }
-        isListening = false
-        silenceTimer?.cancel()
-        silenceTimer = nil
-        engine.stop()
-        engine.inputNode.removeTap(onBus: 0)
-        request?.endAudio()
-        request = nil
-        task?.cancel()
-        task = nil
-        try? AVAudioSession.sharedInstance().setActive(false, options: .notifyOthersOnDeactivation)
     }
 }

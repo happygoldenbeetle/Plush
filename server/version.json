@@ -1,6 +1,6 @@
 {
-  "build": 144,
-  "version": "1.0.144",
-  "notes": "Player: double tap sides to skip 10 seconds, pinch to zoom while locked",
+  "build": 145,
+  "version": "1.0.145",
+  "notes": "Search uses the system search bar again (with its own mic)",
   "ipa": "com.spotify.client.ipa"
 }
