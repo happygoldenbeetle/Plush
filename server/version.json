@@ -1,6 +1,6 @@
 {
-  "build": 129,
-  "version": "1.0.129",
-  "notes": "My List: hold a poster for the same preview and menu as Home.",
+  "build": 130,
+  "version": "1.0.130",
+  "notes": "My List: cleaner empty tabs, bookmark icon, no eye icons.",
   "ipa": "com.spotify.client.ipa"
 }

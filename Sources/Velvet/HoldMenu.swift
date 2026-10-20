@@ -128,7 +128,7 @@ struct HoldMenuCard<Card: View>: UIViewRepresentable {
             let seen = parent.myList.isWatched(item)
             let watched = UIAction(
                 title: seen ? "Mark as Unwatched" : "Mark as Watched",
-                image: UIImage(systemName: seen ? "eye.slash" : "eye")
+                image: UIImage(systemName: seen ? "arrow.uturn.backward.circle" : "checkmark.circle")
             ) { [weak self] _ in
                 guard let self else { return }
                 withAnimation { self.parent.myList.toggleWatched(self.item) }

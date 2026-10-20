@@ -63,22 +63,21 @@ struct MyListView: View {
         switch tab {
         case .watchlist:
             ContentUnavailableView {
-                Label("Nothing to watch yet", systemImage: "plus.square.on.square")
-            } description: {
-                Text("Tap My List on any movie or show to save it here.")
+                Label {
+                    Text("Nothing to watch yet")
+                } icon: {
+                    // The same bookmark as the My List tab in the tab bar.
+                    Image(uiImage: TabIcon.myList)
+                        .renderingMode(.template)
+                        .resizable()
+                        .scaledToFit()
+                        .frame(width: 44, height: 44)
+                }
             }
         case .watched:
-            ContentUnavailableView {
-                Label("Nothing watched yet", systemImage: "eye")
-            } description: {
-                Text("Hold a poster and choose Mark as Watched.")
-            }
+            ContentUnavailableView("Nothing watched yet", systemImage: "checkmark.circle")
         case .upcoming:
-            ContentUnavailableView {
-                Label("Nothing upcoming", systemImage: "calendar")
-            } description: {
-                Text("Saved titles that haven't come out yet show up here.")
-            }
+            ContentUnavailableView("Nothing upcoming", systemImage: "calendar")
         }
     }
 }
