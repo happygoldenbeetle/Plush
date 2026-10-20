@@ -5,10 +5,24 @@ struct LocalPlayback: Sendable {
     let provider: String
     let qualityURLs: [Int: URL]
     let preferredAudioLanguage: String
-    let relay: MediaRelay
-    func stop() { relay.stop() }
+    let relay: MediaRelay?
+    func stop() { relay?.stop() }
 
     @MainActor static func resolve(_ request: PlaybackRequest) async throws -> LocalPlayback {
+        if let offline = try await DownloadManager.shared.offlinePlayback(for: request) { return offline }
+        let (target, source) = try await resolveSource(request)
+        try Task.checkCancellation()
+        let relay = try MediaRelay(source: source)
+        do {
+            let started = try await relay.start()
+            try Task.checkCancellation()
+            return LocalPlayback(url: started.url, provider: source.provider, qualityURLs: started.qualityURLs,
+                                 preferredAudioLanguage: target.isKorean ? (target.language.isEmpty ? "ko" : target.language) : "en", relay: relay)
+        } catch { relay.stop(); throw error }
+    }
+
+    /// Shared resolution for playback and downloads. Downloads never start a player or relay.
+    @MainActor static func resolveSource(_ request: PlaybackRequest) async throws -> (StreamMedia, StreamSource) {
         let item = request.item
         var media = StreamMedia(type: item.mediaType.rawValue, id: item.tmdbID, title: item.title, aliases: [item.title],
                                 year: Int(item.year ?? "") ?? 0, language: "", countries: [], anime: false,
@@ -48,19 +62,12 @@ struct LocalPlayback: Sendable {
                     default: return try await VixStreamProvider.resolve(target)
                     }
                 }
-                throw StreamFailure()
             }
             group.addTask { try await Task.sleep(for: .seconds(45)); throw StreamFailure("The video sources took too long to respond. Try again.") }
             defer { group.cancelAll() }
             guard let result = try await group.next() else { throw StreamFailure() }; return result
         }
         try Task.checkCancellation()
-        let relay = try MediaRelay(source: source)
-        do {
-            let started = try await relay.start()
-            try Task.checkCancellation()
-            return LocalPlayback(url: started.url, provider: source.provider, qualityURLs: started.qualityURLs,
-                                 preferredAudioLanguage: target.isKorean ? (target.language.isEmpty ? "ko" : target.language) : "en", relay: relay)
-        } catch { relay.stop(); throw error }
+        return (target, source)
     }
 }

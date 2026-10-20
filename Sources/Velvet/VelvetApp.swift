@@ -13,6 +13,8 @@ struct VelvetApp: App {
         // Only TMDB/OMDb answers use the shared cache now; pictures have their own disk cache
         // (`ImageLoader.session`), so this no longer needs to be big.
         URLCache.shared = URLCache(memoryCapacity: 8 * 1024 * 1024, diskCapacity: 50 * 1024 * 1024)
+        // Reattach background transfers on every launch, even before Downloads is opened.
+        _ = DownloadManager.shared
         // Pictures cached by earlier builds sat in the shared cache: clear them out once.
         if !UserDefaults.standard.bool(forKey: "VelvetImageCacheMoved") {
             URLCache.shared.removeAllCachedResponses()
@@ -33,6 +35,7 @@ struct VelvetApp: App {
                 .onChange(of: scenePhase, initial: true) { _, phase in
                     // Look for a new build whenever the app comes to the foreground.
                     guard phase == .active else { return }
+                    DownloadManager.shared.processQueue()
                     Task { await updates.checkForUpdates() }
                 }
         }
@@ -41,6 +44,9 @@ struct VelvetApp: App {
 
 /// Keeps the app portrait while letting the player rotate on demand.
 final class AppDelegate: NSObject, UIApplicationDelegate {
+    func application(_ application: UIApplication, handleEventsForBackgroundURLSession identifier: String, completionHandler: @escaping () -> Void) {
+        DownloadManager.shared.handleBackgroundEvents(identifier: identifier, completion: completionHandler)
+    }
     func application(_ application: UIApplication, supportedInterfaceOrientationsFor window: UIWindow?) -> UIInterfaceOrientationMask {
         PlayerOrientation.mask
     }
