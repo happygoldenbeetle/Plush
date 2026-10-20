@@ -86,6 +86,12 @@ struct DetailView: View {
         .animation(.easeInOut(duration: 0.5), value: accent)
         .navigationBarTitleDisplayMode(.inline)
         .toolbar {
+            // A film downloads from here; a show's episodes each have their own button.
+            if item.mediaType == .movie {
+                ToolbarItem(placement: .topBarTrailing) {
+                    DownloadButton(request: PlaybackRequest(item: item))
+                }
+            }
             ToolbarItem(placement: .topBarTrailing) {
                 ShareLink(item: item.shareURL)
                     .labelStyle(.iconOnly)
@@ -355,7 +361,7 @@ struct DetailView: View {
                 LazyVStack(alignment: .leading, spacing: 18) {
                     ForEach(list) { episode in
                         EpisodeRow(
-                            episode: episode, showID: item.tmdbID, season: season,
+                            item: item, episode: episode, showID: item.tmdbID, season: season,
                             artwork: CoverChoice.backdrop(for: item),
                             rating: IMDb.shared.rating(show: item, season: season, episode: episode.episodeNumber),
                             play: { playback = PlaybackRequest(item: item, season: season, episode: episode.episodeNumber) }
@@ -487,6 +493,7 @@ struct DetailView: View {
 }
 
 private struct EpisodeRow: View {
+    let item: MediaItem
     let episode: Episode
     let showID: Int
     let season: Int
@@ -497,7 +504,7 @@ private struct EpisodeRow: View {
     let play: () -> Void
 
     var body: some View {
-        VStack(alignment: .leading, spacing: 8) {
+        HStack(spacing: 4) {
             // Tap to play, hold for a bigger look with the rating and synopsis (tapping that plays too).
             EpisodeHoldCard(title: "Episode \(episode.episodeNumber), \(episode.name)", shareURL: shareURL, play: play) {
                 HStack(spacing: 12) {
@@ -522,6 +529,7 @@ private struct EpisodeRow: View {
             } preview: {
                 preview
             }
+            DownloadButton(request: PlaybackRequest(item: item, season: season, episode: episode.episodeNumber))
         }
     }
 

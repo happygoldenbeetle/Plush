@@ -1,6 +1,6 @@
 {
-  "build": 159,
-  "version": "1.0.159",
-  "notes": "Added persistent MP4 and HLS downloads, background transfer recovery, progress controls, and offline playback support.",
+  "build": 160,
+  "version": "1.0.160",
+  "notes": "Downloads UI: download buttons, progress rings, Downloads page, quality and cellular settings",
   "ipa": "com.spotify.client.ipa"
 }

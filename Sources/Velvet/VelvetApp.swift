@@ -95,6 +95,8 @@ struct RootView: View {
             Tab(value: .newHot) { NewHotView() } label: { tabLabel("New & Hot", image: Image(uiImage: TabIcon.newHot)) }
             Tab(value: .myList) { MyListView() } label: { tabLabel("My List", image: Image(uiImage: TabIcon.myList)) }
             Tab(value: .downloads) { DownloadsView() } label: { tabLabel("Downloads", image: Image(uiImage: TabIcon.downloads)) }
+                // How many are still on their way.
+                .badge(DownloadManager.shared.records.filter(\.isActive).count)
             // A regular tab (not role: .search) so the search field sits at the top of the page.
             Tab(value: .search) { SearchView(reselected: searchReselected) } label: { tabLabel("Search", image: Image(uiImage: TabIcon.search)) }
         }

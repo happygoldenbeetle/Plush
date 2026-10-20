@@ -1,100 +1,364 @@
 import SwiftUI
 
-/// The Downloads tab. Nothing is saved for offline yet, so it shows an empty state.
+/// Download choices from Settings › Downloads, handed to the download engine with each download.
+enum DownloadSettings {
+    static let qualityKey = "VelvetDownloadQuality"
+    static let cellularKey = "VelvetDownloadCellular"
+
+    static var options: DownloadOptions {
+        var options = DownloadOptions()
+        if let quality = DownloadQuality(rawValue: UserDefaults.standard.integer(forKey: qualityKey)) { options.quality = quality }
+        options.allowsCellular = UserDefaults.standard.bool(forKey: cellularKey)
+        return options
+    }
+}
+
+/// The Downloads tab: one row per title. A film plays when tapped once it's saved; a show opens
+/// its saved episodes. Swipe or hold a row for Pause, Resume, Try Again and Delete.
 struct DownloadsView: View {
+    @State private var downloads = DownloadManager.shared
+    @State private var playback: PlaybackRequest?
+
     var body: some View {
         NavigationStack {
-            ContentUnavailableView {
-                Label {
-                    Text("No downloads yet")
-                } icon: {
-                    // The same arrow as the tab in the tab bar, in My List's empty-state box.
-                    Image(uiImage: TabIcon.downloads)
-                        .renderingMode(.template)
-                        .resizable()
-                        .scaledToFit()
-                        .frame(width: 48, height: 48)
+            Group {
+                let groups = DownloadGroup.make(from: downloads.records)
+                if groups.isEmpty {
+                    ContentUnavailableView {
+                        Label {
+                            Text("No downloads yet")
+                        } icon: {
+                            // The same arrow as the tab in the tab bar, in My List's empty-state box.
+                            Image(uiImage: TabIcon.downloads)
+                                .renderingMode(.template)
+                                .resizable()
+                                .scaledToFit()
+                                .frame(width: 48, height: 48)
+                        }
+                    }
+                    .frame(maxWidth: .infinity, maxHeight: .infinity)
+                } else {
+                    List {
+                        ForEach(groups) { group in
+                            if group.item.mediaType == .tv {
+                                NavigationLink(value: group.item) { ShowDownloadRow(group: group) }
+                                    .swipeActions {
+                                        Button("Delete", systemImage: "trash", role: .destructive) {
+                                            withAnimation { group.records.forEach { downloads.remove($0.id) } }
+                                        }
+                                    }
+                            } else if let record = group.records.first {
+                                DownloadRecordRow(record: record, title: record.item.title)
+                            }
+                        }
+                        .listRowBackground(Color.clear)
+                        .listRowSeparator(.hidden)
+                        .listRowInsets(EdgeInsets(top: 6, leading: 16, bottom: 6, trailing: 12))
+                    }
+                    .listStyle(.plain)
+                    .scrollContentBackground(.hidden)
                 }
             }
-            .frame(maxWidth: .infinity, maxHeight: .infinity)
             .background(Color.velvetBackground)
             .pageTitle("Downloads")
+            .navigationDestination(for: MediaItem.self) { ShowDownloadsView(item: $0) }
+            .environment(\.playTitle) { playback = $0 }
+        }
+        .fullScreenCover(item: $playback) { PlaybackScreen(request: $0) }
+    }
+}
+
+/// A title's downloads, kept together (a show's episodes).
+struct DownloadGroup: Identifiable {
+    let item: MediaItem
+    let records: [DownloadRecord]
+    var id: String { item.id }
+
+    /// Newest title first; a show's episodes in order.
+    static func make(from records: [DownloadRecord]) -> [DownloadGroup] {
+        let visible = records.filter { $0.state != .cancelled }.sorted { $0.createdAt > $1.createdAt }
+        var order: [String] = []
+        var byTitle: [String: [DownloadRecord]] = [:]
+        for record in visible {
+            if byTitle[record.item.id] == nil { order.append(record.item.id) }
+            byTitle[record.item.id, default: []].append(record)
+        }
+        return order.compactMap { id in
+            guard let list = byTitle[id], let first = list.first else { return nil }
+            let sorted = list.sorted { ($0.season ?? 0, $0.episode ?? 0) < ($1.season ?? 0, $1.episode ?? 0) }
+            return DownloadGroup(item: first.item, records: sorted)
         }
     }
 }
 
-/// Space on the phone, in bytes.
-struct DeviceStorage: Sendable {
-    let total: Int64
-    let free: Int64
-    /// Velvet's own files: cached pictures and Home rows, settings, the app itself.
-    let velvet: Int64
-
-    var other: Int64 { max(total - free - velvet, 0) }
-
-    /// Measured off the main thread: adding up Velvet's files walks every cached picture.
-    static func read() async -> DeviceStorage? {
-        await Task.detached(priority: .utility) {
-            let home = URL(fileURLWithPath: NSHomeDirectory())
-            guard let values = try? home.resourceValues(forKeys: [.volumeTotalCapacityKey, .volumeAvailableCapacityForImportantUsageKey]),
-                  let total = values.volumeTotalCapacity,
-                  let free = values.volumeAvailableCapacityForImportantUsage else { return nil }
-            let velvet = size(of: home) + size(of: Bundle.main.bundleURL)
-            return DeviceStorage(total: Int64(total), free: free, velvet: velvet)
-        }.value
-    }
-
-    private static func size(of folder: URL) -> Int64 {
-        let keys: [URLResourceKey] = [.totalFileAllocatedSizeKey, .isRegularFileKey]
-        guard let files = FileManager.default.enumerator(at: folder, includingPropertiesForKeys: keys) else { return 0 }
-        var bytes: Int64 = 0
-        for case let file as URL in files {
-            guard let values = try? file.resourceValues(forKeys: Set(keys)), values.isRegularFile == true else { continue }
-            bytes += Int64(values.totalFileAllocatedSize ?? 0)
-        }
-        return bytes
-    }
-}
-
-/// One bar split into Velvet, other apps and free space, with a key underneath (Settings › Storage).
-struct StorageBar: View {
-    let storage: DeviceStorage
+/// A show on the Downloads page: how many episodes are saved and how much space they take.
+private struct ShowDownloadRow: View {
+    let group: DownloadGroup
 
     var body: some View {
-        VStack(alignment: .leading, spacing: 10) {
-            GeometryReader { geo in
-                HStack(spacing: 0) {
-                    Rectangle().fill(.white).frame(width: width(storage.velvet, geo.size.width))
-                    Rectangle().fill(.white.opacity(0.45)).frame(width: width(storage.other, geo.size.width))
-                    Rectangle().fill(.white.opacity(0.12))
+        HStack(spacing: 12) {
+            DownloadThumbnail(item: group.item)
+            VStack(alignment: .leading, spacing: 4) {
+                Text(group.item.title)
+                    .font(.subheadline.weight(.semibold))
+                    .foregroundStyle(.white)
+                    .lineLimit(2)
+                Text(summary)
+                    .font(.caption)
+                    .foregroundStyle(.secondary)
+                    .lineLimit(1)
+            }
+            Spacer(minLength: 0)
+        }
+    }
+
+    private var summary: String {
+        let count = group.records.count
+        var parts = [count == 1 ? "1 episode" : "\(count) episodes"]
+        let bytes = group.records.reduce(Int64(0)) { $0 + $1.bytesReceived }
+        if bytes > 0 { parts.append(bytes.formatted(.byteCount(style: .file))) }
+        let active = group.records.filter(\.isActive).count
+        if active > 0 { parts.append("\(active) downloading") }
+        return parts.joined(separator: " · ")
+    }
+}
+
+/// A show's saved episodes.
+private struct ShowDownloadsView: View {
+    let item: MediaItem
+    @State private var downloads = DownloadManager.shared
+
+    var body: some View {
+        let records = DownloadGroup.make(from: downloads.records).first { $0.item.id == item.id }?.records ?? []
+        List {
+            ForEach(records) { record in
+                DownloadRecordRow(record: record, title: record.episodeLabel)
+            }
+            .listRowBackground(Color.clear)
+            .listRowSeparator(.hidden)
+            .listRowInsets(EdgeInsets(top: 6, leading: 16, bottom: 6, trailing: 12))
+        }
+        .listStyle(.plain)
+        .scrollContentBackground(.hidden)
+        .background(Color.velvetBackground)
+        .navigationTitle(item.title)
+        .navigationBarTitleDisplayMode(.inline)
+    }
+}
+
+/// One saved film or episode: tap to play once it's saved; swipe or hold for the other actions.
+private struct DownloadRecordRow: View {
+    let record: DownloadRecord
+    let title: String
+    @Environment(\.playTitle) private var playTitle
+
+    var body: some View {
+        HStack(spacing: 12) {
+            HStack(spacing: 12) {
+                DownloadThumbnail(item: record.item)
+                VStack(alignment: .leading, spacing: 4) {
+                    Text(title)
+                        .font(.subheadline.weight(.semibold))
+                        .foregroundStyle(.white)
+                        .lineLimit(2)
+                    Text(record.statusText)
+                        .font(.caption)
+                        .foregroundStyle(record.state == .failed ? Color.velvetRed : .secondary)
+                        .lineLimit(1)
+                    if record.isActive || record.state == .paused {
+                        ProgressView(value: record.progress)
+                            .tint(.white)
+                            .frame(maxWidth: 160)
+                    }
                 }
+                Spacer(minLength: 0)
             }
-            .frame(height: 6)
-            .clipShape(.capsule)
-
-            HStack(spacing: 14) {
-                key("Velvet", storage.velvet, .white)
-                key("Other", storage.other, .white.opacity(0.45))
-                key("Free", storage.free, .white.opacity(0.12))
-            }
-            .font(.caption)
+            .contentShape(.rect)
+            .onTapGesture { if record.state == .completed { playTitle?(record.request) } }
+            DownloadButton(request: record.request)
         }
-        .padding(.vertical, 6)
-        .accessibilityElement(children: .combine)
+        .contextMenu { DownloadActions(record: record) }
+        .swipeActions {
+            Button("Delete", systemImage: "trash", role: .destructive) {
+                withAnimation { DownloadManager.shared.remove(record.id) }
+            }
+        }
+    }
+}
+
+private struct DownloadThumbnail: View {
+    let item: MediaItem
+
+    var body: some View {
+        RemoteImage(url: TMDB.image(item.backdropPath ?? item.posterPath, size: "w300"), fallbackText: item.title)
+            .frame(width: 130, height: 73)
+            .clipShape(.rect(cornerRadius: 6))
+    }
+}
+
+/// The actions that fit a download's state, for its menus.
+struct DownloadActions: View {
+    let record: DownloadRecord
+    @Environment(\.playTitle) private var playTitle
+
+    var body: some View {
+        let downloads = DownloadManager.shared
+        switch record.state {
+        case .completed:
+            if let playTitle {
+                Button("Play", systemImage: "play.fill") { playTitle(record.request) }
+            }
+            Button("Delete Download", systemImage: "trash", role: .destructive) { downloads.remove(record.id) }
+        case .queued, .preparing, .downloading:
+            if record.state != .queued {
+                Button("Pause", systemImage: "pause.fill") { downloads.pause(record.id) }
+            }
+            Button("Cancel Download", systemImage: "xmark", role: .destructive) { downloads.remove(record.id) }
+        case .paused:
+            Button("Resume", systemImage: "arrow.down") { downloads.resume(record.id) }
+            Button("Cancel Download", systemImage: "xmark", role: .destructive) { downloads.remove(record.id) }
+        case .failed:
+            Button("Try Again", systemImage: "arrow.clockwise") { downloads.retry(record.id) }
+            Button("Delete Download", systemImage: "trash", role: .destructive) { downloads.remove(record.id) }
+        case .cancelled:
+            EmptyView()
+        }
+    }
+}
+
+/// The download control used on details pages, episode rows and the Downloads page, App Store
+/// style: an arrow to start, a spinning ring while it gets ready, a filling ring with a stop
+/// square while it downloads, and a tick once it's saved. Once started, tapping it opens a menu.
+struct DownloadButton: View {
+    let request: PlaybackRequest
+    @State private var downloads = DownloadManager.shared
+    @State private var failedToStart = 0
+    @State private var started = 0
+
+    var body: some View {
+        let record = downloads.record(for: request)
+        Group {
+            if let record {
+                Menu {
+                    Section(record.statusText) { DownloadActions(record: record) }
+                } label: {
+                    DownloadGlyph(record: record)
+                }
+                .buttonStyle(.plain)
+            } else {
+                Button {
+                    do {
+                        try downloads.enqueue(request, options: DownloadSettings.options)
+                        started += 1
+                    } catch {
+                        failedToStart += 1
+                    }
+                } label: {
+                    DownloadGlyph(record: nil)
+                }
+                .buttonStyle(.plain)
+            }
+        }
+        .frame(width: 40, height: 40)
+        .contentShape(.rect)
+        .tint(.white)
+        .sensoryFeedback(.impact(flexibility: .soft), trigger: started)
+        .sensoryFeedback(.error, trigger: failedToStart)
+        .sensoryFeedback(.success, trigger: record?.state == .completed) { _, done in done }
+        .accessibilityLabel(record.map { "Download, \($0.statusText)" } ?? "Download")
+    }
+}
+
+private struct DownloadGlyph: View {
+    let record: DownloadRecord?
+    private let size: CGFloat = 22
+
+    var body: some View {
+        ZStack {
+            switch record?.state {
+            case nil, .cancelled:
+                Image(uiImage: TabIcon.downloads)
+                    .renderingMode(.template)
+                    .resizable()
+                    .scaledToFit()
+                    .frame(width: 20, height: 20)
+            case .queued, .preparing:
+                SpinningRing(size: size)
+            case .downloading, .paused:
+                Circle().stroke(.white.opacity(0.25), lineWidth: 2.5)
+                Circle()
+                    .trim(from: 0, to: max(record?.progress ?? 0, 0.02))
+                    .stroke(.white, style: StrokeStyle(lineWidth: 2.5, lineCap: .round))
+                    .rotationEffect(.degrees(-90))
+                    .animation(.linear(duration: 0.3), value: record?.progress)
+                if record?.state == .paused {
+                    Image(systemName: "arrow.down").font(.system(size: 9, weight: .heavy))
+                } else {
+                    RoundedRectangle(cornerRadius: 1.5).frame(width: 7, height: 7)
+                }
+            case .completed:
+                Image(systemName: "checkmark.circle.fill")
+                    .resizable()
+                    .symbolRenderingMode(.hierarchical)
+                    .transition(.scale.combined(with: .opacity))
+            case .failed:
+                Image(systemName: "exclamationmark.circle")
+                    .resizable()
+            }
+        }
+        .frame(width: size, height: size)
+        .foregroundStyle(.white)
+        .animation(.smooth(duration: 0.25), value: record?.state)
+    }
+}
+
+/// A three-quarter ring turning, for a download that's waiting or getting ready.
+private struct SpinningRing: View {
+    let size: CGFloat
+    @State private var spinning = false
+
+    var body: some View {
+        Circle()
+            .trim(from: 0, to: 0.75)
+            .stroke(.white.opacity(0.7), style: StrokeStyle(lineWidth: 2.5, lineCap: .round))
+            .frame(width: size, height: size)
+            .rotationEffect(.degrees(spinning ? 360 : 0))
+            .animation(.linear(duration: 0.9).repeatForever(autoreverses: false), value: spinning)
+            .onAppear { spinning = true }
+    }
+}
+
+extension DownloadRecord {
+    var isActive: Bool { [.queued, .preparing, .downloading].contains(state) }
+
+    var episodeLabel: String {
+        guard let season, let episode else { return item.title }
+        return "Season \(season) · Episode \(episode)"
     }
 
-    /// At least a sliver, so Velvet's share stays visible on a big phone.
-    private func width(_ bytes: Int64, _ full: CGFloat) -> CGFloat {
-        guard storage.total > 0, bytes > 0 else { return 0 }
-        return max(full * CGFloat(bytes) / CGFloat(storage.total), 2)
-    }
-
-    private func key(_ title: String, _ bytes: Int64, _ colour: Color) -> some View {
-        HStack(spacing: 5) {
-            Circle().fill(colour).frame(width: 7, height: 7)
-            Text(title).foregroundStyle(.secondary)
-            Text(bytes.formatted(.byteCount(style: .file))).foregroundStyle(.white)
+    /// "1h 52m · 1.2 GB · 720p" once saved, "45% · 540 MB of 1.2 GB" while downloading.
+    var statusText: String {
+        switch state {
+        case .completed:
+            var parts: [String] = []
+            if duration > 0 {
+                let minutes = Int(duration / 60)
+                parts.append(minutes >= 60 ? "\(minutes / 60)h \(minutes % 60)m" : "\(max(minutes, 1))m")
+            }
+            if bytesReceived > 0 { parts.append(bytesReceived.formatted(.byteCount(style: .file))) }
+            if let height { parts.append("\(height)p") }
+            return parts.isEmpty ? "Downloaded" : parts.joined(separator: " · ")
+        case .downloading:
+            let percent = "\(Int(progress * 100))%"
+            if let expected = bytesExpected, expected > 0 {
+                return "\(percent) · \(bytesReceived.formatted(.byteCount(style: .file))) of \(expected.formatted(.byteCount(style: .file)))"
+            }
+            return percent
+        case .preparing: return "Getting ready…"
+        case .queued: return "Waiting"
+        case .paused: return "Paused · \(Int(progress * 100))%"
+        case .failed: return error ?? "Download failed"
+        case .cancelled: return "Cancelled"
         }
-        .lineLimit(1)
     }
 }
