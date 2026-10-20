@@ -444,7 +444,6 @@ private struct EpisodeRow: View {
     /// The episode's IMDb rating.
     let rating: String?
     let play: () -> Void
-    @State private var expanded = false
 
     var body: some View {
         VStack(alignment: .leading, spacing: 8) {
@@ -471,15 +470,10 @@ private struct EpisodeRow: View {
                 .onTapGesture(perform: play)
                 .accessibilityAddTraits(.isButton)
                 .accessibilityAction { play() }
-                // Hold the still or title, like a poster on Home: a bigger look at the episode
-                // (without the synopsis, which could spoil it) and a couple of actions.
+                // Hold the still or title, like a poster on Home: a bigger look at the episode with
+                // its rating and synopsis, and a couple of actions.
                 .contextMenu {
                     Button("Play Episode", systemImage: "play.fill", action: play)
-                    if !episode.overview.isEmpty {
-                        Button(expanded ? "Hide Synopsis" : "Show Synopsis", systemImage: "text.alignleft") {
-                            withAnimation(.easeOut(duration: 0.2)) { expanded.toggle() }
-                        }
-                    }
                     ShareLink(item: shareURL) {
                         Label("Share", systemImage: "square.and.arrow.up")
                     }
@@ -488,27 +482,6 @@ private struct EpisodeRow: View {
                 }
                 // Menu items take the tint; white like the poster hold menus, not the app's red.
                 .tint(.white)
-
-            }
-            // Hidden until Show Synopsis in the hold menu: the synopsis can give away what
-            // happens, and a row of ratings down the list was distracting.
-            if expanded {
-                VStack(alignment: .leading, spacing: 6) {
-                    if let rating {
-                        HStack(spacing: 4) {
-                            Image(systemName: "star.fill").foregroundStyle(Color.ratingYellow)
-                            Text(rating)
-                        }
-                        .font(.caption.weight(.semibold))
-                        .foregroundStyle(.secondary)
-                    }
-                    if !episode.overview.isEmpty {
-                        Text(episode.overview)
-                            .font(.caption)
-                            .foregroundStyle(.white.opacity(0.75))
-                    }
-                }
-                .transition(.opacity)
             }
         }
     }
@@ -550,10 +523,20 @@ private struct EpisodeRow: View {
                 }
                 .clipped()
 
-            MetadataLine(parts: [runtimeText, airDateText].compactMap { $0 }, rating: rating)
-                .font(.caption)
-                .lineLimit(1)
-                .padding(14)
+            VStack(alignment: .leading, spacing: 6) {
+                MetadataLine(parts: [runtimeText, airDateText].compactMap { $0 }, rating: rating)
+                    .font(.caption)
+                    .lineLimit(1)
+                if !episode.overview.isEmpty {
+                    Text(episode.overview)
+                        .font(.footnote)
+                        .foregroundStyle(.white.opacity(0.75))
+                        .lineLimit(4)
+                }
+            }
+            .padding(14)
+            .frame(width: 320, alignment: .leading)
+            .fixedSize(horizontal: false, vertical: true)
         }
         .frame(width: 320, alignment: .leading)
         .background(Color.velvetCard)

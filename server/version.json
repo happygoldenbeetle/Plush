@@ -1,6 +1,6 @@
 {
-  "build": 132,
-  "version": "1.0.132",
-  "notes": "My List: empty tabs no longer shift when switching.",
+  "build": 133,
+  "version": "1.0.133",
+  "notes": "Episodes: hold one to see its synopsis in the preview, like Home.",
   "ipa": "com.spotify.client.ipa"
 }
