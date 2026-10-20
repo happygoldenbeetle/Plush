@@ -110,7 +110,7 @@ struct PlaybackScreen: View {
         ZStack {
             Color.black.ignoresSafeArea()
             if let model {
-                PlayerView(model: model, title: request.title, landscape: landscape, rotate: rotate, close: close)
+                PlayerView(model: model, title: request.title, source: playback?.provider, landscape: landscape, rotate: rotate, close: close)
             }
             if let failure {
                 VStack(spacing: 16) {

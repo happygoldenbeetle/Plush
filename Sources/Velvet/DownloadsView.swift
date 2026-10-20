@@ -134,6 +134,14 @@ private struct ShowDownloadLink: View {
 
     var body: some View {
         NavigationLink(value: group.item) { ShowDownloadRow(group: group) }
+            // Hold for the title's preview, as on Home.
+            .contextMenu {
+                Button(group.records.count == 1 ? "Delete Download" : "Delete Downloads", systemImage: "trash", role: .destructive) {
+                    confirming = true
+                }
+            } preview: {
+                MediaPreview(item: group.item).frame(width: 320)
+            }
             .confirmationDialog(question, isPresented: $confirming, titleVisibility: .visible) {
                 Button(group.records.count == 1 ? "Delete Download" : "Delete Downloads", role: .destructive) {
                     withAnimation { group.records.forEach { DownloadManager.shared.remove($0.id) } }
@@ -256,7 +264,12 @@ private struct DownloadRecordRow: View {
             } else {
                 content
                     .onTapGesture(perform: play)
-                    .contextMenu { DownloadActions(record: record, remove: delete) }
+                    .contextMenu {
+                        DownloadActions(record: record, remove: delete)
+                    } preview: {
+                        // The film's preview, as on Home.
+                        MediaPreview(item: record.item).frame(width: 320)
+                    }
             }
             // Only while it's on its way: a saved one is deleted by swiping or holding.
             if record.state != .completed {

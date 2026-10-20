@@ -1,6 +1,6 @@
 {
-  "build": 172,
-  "version": "1.0.172",
-  "notes": "Shows above Movies in Downloads",
+  "build": 173,
+  "version": "1.0.173",
+  "notes": "Season download menu, Downloads previews, tidier Settings, video source toggle",
   "ipa": "com.spotify.client.ipa"
 }

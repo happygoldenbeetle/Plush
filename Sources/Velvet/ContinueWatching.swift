@@ -129,14 +129,17 @@ final class WatchProgress {
 /// hold preview) plays from where it was left; the hold menu has the usual options and Remove.
 struct ContinueWatchingRow: View {
     @State private var progress = WatchProgress.shared
+    @State private var downloads = DownloadManager.shared
 
     var body: some View {
-        if !progress.entries.isEmpty {
+        // Downloaded ones are played from the Downloads page instead.
+        let entries = progress.entries.filter { downloads.record(for: $0.request)?.state != .completed }
+        if !entries.isEmpty {
             VStack(alignment: .leading, spacing: 10) {
                 SectionHeader(title: "Continue Watching")
                 ScrollView(.horizontal) {
                     LazyHStack(alignment: .top, spacing: 10) {
-                        ForEach(progress.entries) { entry in
+                        ForEach(entries) { entry in
                             HoldMenuCard(item: entry.item, tapPlays: true, remove: { progress.remove(entry.id) }) {
                                 ContinueCard(entry: entry)
                             }

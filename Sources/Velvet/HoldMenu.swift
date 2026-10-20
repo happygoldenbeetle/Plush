@@ -172,7 +172,7 @@ struct HoldMenuCard<Card: View>: UIViewRepresentable {
                     self?.play()
                 })
             }
-            actions += [toggle, watched, download(), trailer, share]
+            actions += [toggle, watched, trailer, download(), share]
             if let remove = parent.remove {
                 actions.append(UIAction(title: "Remove", image: UIImage(systemName: "xmark"), attributes: .destructive) { _ in
                     withAnimation(.smooth) { remove() }
@@ -181,18 +181,29 @@ struct HoldMenuCard<Card: View>: UIViewRepresentable {
             return UIMenu(children: actions)
         }
 
-        /// A film downloads; a show downloads the season being watched (else the first), one episode
-        /// at a time.
+        /// A film downloads; a show downloads a whole season, one episode at a time. Its seasons are
+        /// looked up as the menu opens: one is a plain item, several a Download submenu (like the
+        /// player's Subtitles).
         private func download() -> UIMenuElement {
             let item = item
             let image = UIImage(systemName: "arrow.down")
             if item.mediaType == .tv {
-                let season = WatchProgress.shared.entry(for: item)?.season ?? 1
-                return UIAction(title: "Download Season \(season)", image: image) { _ in
-                    Task {
-                        let added = await SeasonDownload.start(season, of: item)
-                        if added == nil { UINotificationFeedbackGenerator().notificationOccurred(.error) }
-                        else { UIImpactFeedbackGenerator(style: .soft).impactOccurred() }
+                return UIDeferredMenuElement.uncached { completion in
+                    Task { @MainActor in
+                        let seasons = (try? await TMDB.details(item))?.seasons ?? []
+                        let actions = seasons.map { season in
+                            UIAction(title: seasons.count == 1 ? "Download Season" : season.name,
+                                     image: seasons.count == 1 ? image : nil) { _ in
+                                Self.downloadSeason(season.seasonNumber, of: item)
+                            }
+                        }
+                        if actions.isEmpty {
+                            completion([UIAction(title: "Download", image: image, attributes: .disabled) { _ in }])
+                        } else if actions.count == 1 {
+                            completion(actions)
+                        } else {
+                            completion([UIMenu(title: "Download", image: image, children: actions)])
+                        }
                     }
                 }
             }
@@ -207,6 +218,16 @@ struct HoldMenuCard<Card: View>: UIViewRepresentable {
                     UIImpactFeedbackGenerator(style: .soft).impactOccurred()
                 } else {
                     UINotificationFeedbackGenerator().notificationOccurred(.error)
+                }
+            }
+        }
+
+        private static func downloadSeason(_ season: Int, of item: MediaItem) {
+            Task {
+                if await SeasonDownload.start(season, of: item) == nil {
+                    UINotificationFeedbackGenerator().notificationOccurred(.error)
+                } else {
+                    UIImpactFeedbackGenerator(style: .soft).impactOccurred()
                 }
             }
         }

@@ -2,7 +2,6 @@ import SwiftUI
 
 struct SettingsView: View {
     @Environment(UpdateService.self) private var updates
-    @Environment(MyList.self) private var myList
     @Environment(\.dismiss) private var dismiss
     @AppStorage(TabBarColor.storageKey) private var tabBarColor = ""
     @AppStorage(TabBarColor.showLabelsKey) private var showTabLabels = true
@@ -10,6 +9,7 @@ struct SettingsView: View {
     @State private var storage: DeviceStorage?
     @AppStorage(DownloadSettings.qualityKey) private var downloadQuality = DownloadQuality.p720.rawValue
     @AppStorage(DownloadSettings.cellularKey) private var downloadOnCellular = false
+    @AppStorage(PlayerSource.showKey) private var showVideoSource = false
     @State private var serverText = ""
     @State private var serverTextInvalid = false
     @FocusState private var serverFieldFocused: Bool
@@ -30,21 +30,20 @@ struct SettingsView: View {
                         .tint(pickedColor.wrappedValue)
                 }
 
-                Section("Library") {
-                    LabeledContent("Titles in My List", value: "\(myList.items.count)")
+                Section("Player") {
+                    Toggle("Show Video Source", isOn: $showVideoSource)
+                        .tint(pickedColor.wrappedValue)
                 }
 
                 Section("Downloads") {
                     Picker("Quality", selection: $downloadQuality) {
                         ForEach(DownloadQuality.allCases.reversed(), id: \.rawValue) { quality in
-                            Text("\(quality.rawValue)p").tag(quality.rawValue)
+                            // Verbatim: a plain number, not "1,080".
+                            Text(verbatim: "\(quality.rawValue)p").tag(quality.rawValue)
                         }
                     }
                     Toggle("Use Cellular Data", isOn: $downloadOnCellular)
                         .tint(pickedColor.wrappedValue)
-                }
-
-                Section("Storage") {
                     if let storage {
                         StorageBar(storage: storage)
                     } else {
@@ -52,12 +51,6 @@ struct SettingsView: View {
                     }
                 }
                 .task { storage = await DeviceStorage.read() }
-
-                Section {
-                    LabeledContent("Playback", value: "On this iPhone")
-                } footer: {
-                    Text("Stream directly using your internet connection.")
-                }
 
                 Section {
                     HStack {

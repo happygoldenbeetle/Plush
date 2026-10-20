@@ -480,9 +480,16 @@ final class VariantPlaylistLoader: NSObject, AVAssetResourceLoaderDelegate, @unc
 }
 
 /// Full-screen custom player: video plus Liquid Glass controls laid out like the system player.
+/// Settings › Player › Show Video Source: names where the video comes from under the title.
+enum PlayerSource {
+    static let showKey = "VelvetShowVideoSource"
+}
+
 struct PlayerView: View {
     let model: PlayerModel
     let title: String
+    /// Where the video comes from ("VixSrc", "Downloaded"), shown when Settings asks for it.
+    var source: String?
     let landscape: Bool
     let rotate: () -> Void
     let close: () -> Void
@@ -501,6 +508,7 @@ struct PlayerView: View {
     @State private var skipFlash: Bool?
     @State private var flashTask: Task<Void, Never>?
     @State private var playTaps = 0
+    @AppStorage(PlayerSource.showKey) private var showSource = false
     /// The system-wide subtitle style, mirrored here so the menu's tick follows a change.
     @State private var captionStyle = CaptionStyles.active
 
@@ -678,10 +686,18 @@ struct PlayerView: View {
             AirPlayButton()
                 .frame(width: 44, height: 44)
                 .glassEffect(.regular.interactive(), in: .circle)
-            Text(title)
-                .font(.headline)
-                .lineLimit(1)
-                .shadow(color: .black.opacity(0.5), radius: 4)
+            VStack(alignment: .leading, spacing: 1) {
+                Text(title)
+                    .font(.headline)
+                    .lineLimit(1)
+                if showSource, let source {
+                    Text(source)
+                        .font(.caption)
+                        .foregroundStyle(.white.opacity(0.7))
+                        .lineLimit(1)
+                }
+            }
+            .shadow(color: .black.opacity(0.5), radius: 4)
             Spacer(minLength: 0)
             glassCircle("lock.open", label: "Lock controls", action: lock)
         }
