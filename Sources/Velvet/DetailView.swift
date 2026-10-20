@@ -308,6 +308,7 @@ struct DetailView: View {
                     ForEach(list) { episode in
                         EpisodeRow(
                             episode: episode, showID: item.tmdbID, season: season,
+                            artwork: CoverChoice.backdrop(for: item),
                             rating: IMDb.shared.rating(show: item, season: season, episode: episode.episodeNumber),
                             play: { playback = PlaybackRequest(item: item, season: season, episode: episode.episodeNumber) }
                         )
@@ -441,6 +442,8 @@ private struct EpisodeRow: View {
     let episode: Episode
     let showID: Int
     let season: Int
+    /// The show's backdrop, used for episodes TMDB has no still for (common on long-running shows).
+    let artwork: String?
     /// The episode's IMDb rating.
     let rating: String?
     let play: () -> Void
@@ -449,7 +452,7 @@ private struct EpisodeRow: View {
         VStack(alignment: .leading, spacing: 8) {
             HStack(spacing: 12) {
                 HStack(spacing: 12) {
-                    RemoteImage(url: episode.stillURL, fallbackText: "E\(episode.episodeNumber)")
+                    RemoteImage(url: TMDB.image(episode.stillPath ?? artwork, size: "w300"), fallbackText: "E\(episode.episodeNumber)")
                         .frame(width: 130, height: 73)
                         .clipShape(.rect(cornerRadius: 6))
                     VStack(alignment: .leading, spacing: 4) {
@@ -503,7 +506,7 @@ private struct EpisodeRow: View {
     /// Same layout as a title's hold preview: the still with the episode's name on it, then its details.
     private var preview: some View {
         VStack(alignment: .leading, spacing: 0) {
-            RemoteImage(url: TMDB.image(episode.stillPath, size: "w780"), fallbackText: "E\(episode.episodeNumber)")
+            RemoteImage(url: TMDB.image(episode.stillPath ?? artwork, size: "w780"), fallbackText: "E\(episode.episodeNumber)")
                 .frame(width: 320, height: 180)
                 .overlay {
                     LinearGradient(colors: [.clear, .black.opacity(0.6)], startPoint: .center, endPoint: .bottom)

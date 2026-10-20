@@ -60,7 +60,6 @@ struct Episode: Hashable, Identifiable, Sendable {
     let airDate: String?
     let voteAverage: Double
 
-    var stillURL: URL? { TMDB.image(stillPath, size: "w300") }
 }
 
 /// Everything the details page shows for one title.

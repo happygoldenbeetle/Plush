@@ -1,6 +1,6 @@
 {
-  "build": 133,
-  "version": "1.0.133",
-  "notes": "Episodes: hold one to see its synopsis in the preview, like Home.",
+  "build": 134,
+  "version": "1.0.134",
+  "notes": "Episodes without their own picture show the show artwork instead of a grey box.",
   "ipa": "com.spotify.client.ipa"
 }
