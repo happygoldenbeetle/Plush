@@ -1,6 +1,6 @@
 {
-  "build": 157,
-  "version": "1.0.157",
-  "notes": "Standard download arrow icon",
+  "build": 158,
+  "version": "1.0.158",
+  "notes": "Downloads icon: Phosphor bold arrow, same weight as search",
   "ipa": "com.spotify.client.ipa"
 }

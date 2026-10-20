@@ -9,7 +9,8 @@ struct DownloadsView: View {
                     Text("No downloads yet")
                 } icon: {
                     // The same arrow as the tab in the tab bar, in My List's empty-state box.
-                    Image(systemName: "arrow.down")
+                    Image(uiImage: TabIcon.downloads)
+                        .renderingMode(.template)
                         .resizable()
                         .scaledToFit()
                         .frame(width: 48, height: 48)
