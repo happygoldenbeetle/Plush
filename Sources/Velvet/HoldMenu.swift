@@ -178,6 +178,12 @@ struct HoldMenuCard<Card: View>: UIViewRepresentable {
                     self?.play()
                 })
             }
+            // Cards that play on tap (Continue Watching) open the details from here instead.
+            if parent.tapPlays {
+                actions.append(UIAction(title: "Show Info", image: MenuIcons.info) { [weak self] _ in
+                    self?.open()
+                })
+            }
             actions += [toggle, watched, trailer, download(), share]
             if let remove = parent.remove {
                 actions.append(UIAction(title: "Remove", image: UIImage(systemName: "xmark"), attributes: .destructive) { _ in
@@ -258,6 +264,16 @@ struct HoldMenuCard<Card: View>: UIViewRepresentable {
             presenter.present(sheet, animated: true)
         }
     }
+}
+
+/// Menu icons drawn from the app's own glyphs.
+@MainActor enum MenuIcons {
+    /// The hero's "i" (`InfoGlyph`), so the menu's Show Info matches it.
+    static let info: UIImage? = {
+        let renderer = ImageRenderer(content: InfoGlyph(scale: 1.2).frame(width: 18, height: 22))
+        renderer.scale = 3
+        return renderer.uiImage?.withRenderingMode(.alwaysTemplate)
+    }()
 }
 
 /// The card shown above the hold menu: artwork with the title's logo on it, then metadata and synopsis.

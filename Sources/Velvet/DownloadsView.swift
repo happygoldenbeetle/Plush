@@ -320,19 +320,9 @@ extension DownloadRecordRow {
                     .foregroundStyle(record.state == .failed ? Color.velvetRed : .secondary)
                     .lineLimit(1)
                 if record.isActive || record.state == .paused {
-                    HStack(spacing: 8) {
-                        ProgressView(value: record.progress)
-                            .tint(.white)
-                            .frame(maxWidth: 160)
-                        // How much can already be watched while the rest downloads.
-                        if let ready = record.readyText {
-                            Text(ready)
-                                .font(.caption2.weight(.medium))
-                                .foregroundStyle(.secondary)
-                                .lineLimit(1)
-                                .fixedSize()
-                        }
-                    }
+                    ProgressView(value: record.progress)
+                        .tint(.white)
+                        .frame(maxWidth: 160)
                 }
             }
             Spacer(minLength: 0)
@@ -771,13 +761,6 @@ extension DownloadRecord {
 
     /// Saved, or partly saved: the saved part plays while the rest downloads.
     var canPlay: Bool { [.completed, .downloading, .paused].contains(state) }
-
-    /// "23 min ready" / "1h 5m ready" while downloading, once there's a minute to watch.
-    var readyText: String? {
-        guard state != .completed, playableSeconds >= 60 else { return nil }
-        let minutes = Int(playableSeconds / 60)
-        return (minutes >= 60 ? "\(minutes / 60)h \(minutes % 60)m" : "\(minutes) min") + " ready"
-    }
 
     var episodeLabel: String {
         guard let season, let episode else { return item.title }
