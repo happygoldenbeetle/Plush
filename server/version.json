@@ -1,6 +1,6 @@
 {
-  "build": 124,
-  "version": "1.0.124",
-  "notes": "New & Hot: title text gone (logo on the cover says it), genres sit beside +.",
+  "build": 125,
+  "version": "1.0.125",
+  "notes": "Pictures fade in over the grey placeholder instead of through a grey veil.",
   "ipa": "com.spotify.client.ipa"
 }

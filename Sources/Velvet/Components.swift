@@ -149,14 +149,23 @@ struct RemoteImage: View {
         _shownURL = State(initialValue: cached == nil ? nil : url)
     }
 
+    private var isShowing: Bool { image != nil && shownURL == url }
+
     var body: some View {
-        Group {
-            if let image, shownURL == url {
-                Image(uiImage: image).resizable().scaledToFill()
-            } else if url == nil || failed {
+        // The grey stays underneath and the picture fades in over it. Swapping one for the other
+        // faded the grey out on top of the arriving picture, which showed as a grey veil (the
+        // "ghost") over each card for a moment.
+        ZStack {
+            if url == nil || failed {
                 placeholder
+            } else if isShowing {
+                Color.velvetFill
             } else {
                 Color.velvetFill.shimmer()
+            }
+            if let image, shownURL == url {
+                Image(uiImage: image).resizable().scaledToFill()
+                    .transition(.opacity)
             }
         }
         .task(id: url) { await load() }

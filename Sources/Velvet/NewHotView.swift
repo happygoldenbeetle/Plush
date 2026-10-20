@@ -173,6 +173,10 @@ private struct ReleaseCover: View {
         Color.clear
             .aspectRatio(16 / 9, contentMode: .fit)
             .overlay {
+                // Grey underneath, picture fading in on top (see RemoteImage).
+                if art == nil { Color.velvetCard.shimmer() } else { Color.velvetCard }
+            }
+            .overlay {
                 if let art {
                     Group {
                         if let artwork = art.artwork {
@@ -196,8 +200,6 @@ private struct ReleaseCover: View {
                             .padding(14)
                     }
                     .transition(.opacity)
-                } else {
-                    Color.velvetCard.shimmer()
                 }
             }
             .clipShape(.rect(cornerRadius: 10))
