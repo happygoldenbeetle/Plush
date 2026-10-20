@@ -1,6 +1,6 @@
 {
-  "build": 120,
-  "version": "1.0.120",
-  "notes": "Coming Soon: date fades softly behind the cover, + vibrates.",
+  "build": 121,
+  "version": "1.0.121",
+  "notes": "Coming Soon: cover sits lower so the date shows, OCT \u00b7 Tuesday on one line.",
   "ipa": "com.spotify.client.ipa"
 }

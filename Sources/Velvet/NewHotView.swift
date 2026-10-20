@@ -92,9 +92,9 @@ private struct ReleaseCard: View {
     var body: some View {
         VStack(alignment: .leading, spacing: 10) {
             // The cover is drawn after the date, so it sits over the date's lower part.
-            // About a quarter of the digits hides; the cover's soft upward shadow fades them into it
-            // instead of a hard cut.
-            VStack(alignment: .leading, spacing: -34) {
+            // Just the bottom edge of the digits hides; the cover's soft upward shadow fades them
+            // into it instead of a hard cut.
+            VStack(alignment: .leading, spacing: -26) {
                 if showDate, let date { dateHeader(date) }
                 Color.clear
                     .aspectRatio(16 / 9, contentMode: .fit)
@@ -140,7 +140,7 @@ private struct ReleaseCard: View {
         .contentShape(.rect)
     }
 
-    /// A huge outlined day, like the Top 10 ranks on Home, with the month and weekday beside it.
+    /// A huge outlined day, like the Top 10 ranks on Home, with "OCT · Tuesday" beside it.
     /// Its lower part tucks behind the cover.
     private func dateHeader(_ date: Date) -> some View {
         HStack(alignment: .top, spacing: 8) {
@@ -151,14 +151,14 @@ private struct ReleaseCard: View {
                 .shadow(color: .white.opacity(0.9), radius: 0, x: -1.5, y: -1.5)
                 .shadow(color: .white.opacity(0.9), radius: 0, x: 1.5, y: -1.5)
                 .shadow(color: .white.opacity(0.9), radius: 0, x: -1.5, y: 1.5)
-            VStack(alignment: .leading, spacing: 1) {
-                Text(date.formatted(.dateTime.month(.abbreviated)).uppercased())
-                    .font(.subheadline.weight(.heavy))
-                    .foregroundStyle(.white)
-                Text(date.formatted(.dateTime.weekday(.wide)))
-                    .font(.caption)
-                    .foregroundStyle(.secondary)
-            }
+            // "OCT · Tuesday"
+            (Text(date.formatted(.dateTime.month(.abbreviated)).uppercased())
+                .font(.subheadline.weight(.heavy))
+                .foregroundStyle(.white)
+            + Text("  ·  \(date.formatted(.dateTime.weekday(.wide)))")
+                .font(.subheadline)
+                .foregroundStyle(.secondary))
+                .lineLimit(1)
             // Level with the top of the digits rather than the top of the text's line box.
             .padding(.top, 23)
         }
