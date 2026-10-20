@@ -69,6 +69,14 @@ HLS subtitle renditions are included in the saved playlists.
 * Pause suspends scheduled tasks and preserves completed files. HTTP 408/429/5xx and transient
   networking errors receive three retries with 2/8/30 second minimum delays. Retry-After is
   honored up to five minutes; background tasks own the delay via earliestBeginDate.
+* HTTP 206 succeeds for ordinary segments and playlist byte ranges. Content-Range must match
+  the requested region, byte count, saved prefix and total. A raw tail is appended at its
+  requested offset; a temporary file already assembled by URLSession is not appended twice.
+  Incomplete ranges retain a private prefix and expected length, then request the remaining
+  bytes. Prefixes survive pause/relaunch and compatible source refreshes. HTTP 200 replaces
+  the partial file from zero (and crops a declared playlist range where necessary). Only
+  complete, validated resources count as finished. RemoteLog includes segment names and
+  resumed byte offsets, including URLSession's didResumeAtOffset notifications.
 * HTTP 401/403/410 triggers source refresh with the same provider, quality and audio selection.
   A refresh that needs provider resolution waits in queued state while backgrounded and resumes
   automatically on processQueue when active. Temporary daemon disconnections and exhausted
@@ -131,6 +139,12 @@ For recovery policy and actual manager HTTP fault injection:
 .build/velvet-download-recovery-checks
 python3 Verification/DownloadManagerFixture.py
 python3 Verification/DownloadSizeFixture.py
+/opt/swift/usr/bin/swiftc -swift-version 6 \
+  Sources/Velvet/StreamSupport.swift Sources/Velvet/StreamPlaylist.swift \
+  Sources/Velvet/DownloadPlan.swift Sources/Velvet/DownloadSize.swift \
+  Sources/Velvet/DownloadTransfer.swift Verification/DownloadTransferChecks.swift \
+  -o .build/velvet-transfer-checks
+.build/velvet-transfer-checks
 ```
 
 The manager fixture runs production recovery/delegate/file logic with small HTTP transfers,
@@ -141,6 +155,11 @@ It also verifies early exact HEAD totals, legacy DownloadRecord decoding, persis
 flags, exact completion sizes, and RemoteLog diagnostics. The HEAD-only size fixture checks
 headers, eight-probe concurrency, timeout/cancellation, unsupported/missing HEAD lengths,
 bandwidth/audio fallbacks, actual-size refinement, and legacy plan decoding.
+Transfer checks cover byte-for-byte 206 assembly, saved prefix/total consistency, ordinary
+and bounded-range daemon assembly, nested app/daemon resume without duplicated bytes, 200
+restart, and malformed/missing Content-Range. The manager's HTTP fixture also covers ordinary
+206 responses, ranged continuation, 200 restart, partial relaunch, partial reuse after 403
+refresh, exact final bytes, and resumed-segment RemoteLog entries.
 It does not emulate iOS background scheduling or earliestBeginDate timing.
 
 `DownloadLiveChecks.swift` is an opt-in HTTP-only compatibility check for VixSrc HLS and

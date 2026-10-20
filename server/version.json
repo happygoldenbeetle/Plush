@@ -1,6 +1,6 @@
 {
-  "build": 181,
-  "version": "1.0.181",
-  "notes": "Downloads show the real size; logs note players closed before starting",
+  "build": 182,
+  "version": "1.0.182",
+  "notes": "Fix HTTP 206 segment resume, validate Content-Range, preserve partial bytes, and log resume offsets",
   "ipa": "com.spotify.client.ipa"
 }

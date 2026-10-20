@@ -42,7 +42,30 @@ class Handler(http.server.BaseHTTPRequestHandler):
             counts[scenario, parsed.path, gen] += 1
             count = counts[scenario, parsed.path, gen]
         status = 200
-        if parsed.path == '/shared.mp4':
+        range_total = 440
+        if parsed.path == '/seg8.ts' and (scenario.startswith('partial') or scenario == 'complete206'):
+            payload = bytes(i % 256 for i in range(752))
+            header = self.headers.get('Range', '')
+            ranges[scenario].append(header)
+            range_total = 752
+            status = 206
+            if scenario == 'complete206':
+                start, end = 0, 751
+            elif gen == 1 and count == 1:
+                start, end = 0, 375
+            else:
+                start = int(header.removeprefix('bytes=').split('-')[0])
+                end = 751
+                if scenario == 'partial-relaunch':
+                    time.sleep(0.35)
+                if scenario == 'partial-expiry' and gen == 1:
+                    status = 403
+                elif scenario == 'partial-restart':
+                    status = 200
+                    payload = bytes([0x66]) * 752
+            if status == 206:
+                payload = payload[start:end + 1]
+        elif parsed.path == '/shared.mp4':
             time.sleep(0.04)
             payload = bytes(i % 256 for i in range(440))
             header = self.headers.get('Range', '')
@@ -66,7 +89,7 @@ class Handler(http.server.BaseHTTPRequestHandler):
                 time.sleep(0.02)
         self.send_response(status)
         if status == 206:
-            self.send_header('Content-Range', f'bytes {start}-{end}/440')
+            self.send_header('Content-Range', f'bytes {start}-{end}/{range_total}')
         self.send_header('Content-Length', str(len(payload)))
         self.end_headers()
         try:
@@ -90,7 +113,7 @@ with tempfile.TemporaryDirectory(prefix='velvet-recovery-', dir=ROOT / '.build')
     for old, new in substitutions.items():
         assert old in source, f'Platform seam changed: {old}'
         source = source.replace(old, new)
-    source += '\n@MainActor extension DownloadManager { var taskCountForChecks: Int { active.count } }\n'
+    source += '\n@MainActor extension DownloadManager { var taskCountForChecks: Int { active.count }; var partialBytesForChecks: Int64 { partialBytes.values.flatMap { $0.values }.reduce(0, +) } }\n'
     adapted = folder / 'DownloadManager.swift'
     adapted.write_text(source)
     plan = (ROOT / 'Sources/Velvet/DownloadPlan.swift').read_text()
@@ -103,6 +126,7 @@ with tempfile.TemporaryDirectory(prefix='velvet-recovery-', dir=ROOT / '.build')
                     str(ROOT / 'Sources/Velvet/StreamPlaylist.swift'),
                     str(adapted_plan), str(ROOT / 'Sources/Velvet/DownloadSize.swift'),
                     str(ROOT / 'Sources/Velvet/DownloadDiagnostics.swift'),
+                    str(ROOT / 'Sources/Velvet/DownloadTransfer.swift'),
                     str(ROOT / 'Sources/Velvet/DownloadRecovery.swift'), str(adapted),
                     str(ROOT / 'Verification/DownloadManagerFixture.swift'), '-o', str(executable)], check=True)
     server = http.server.ThreadingHTTPServer(('127.0.0.1', 0), Handler)
@@ -118,5 +142,9 @@ with tempfile.TemporaryDirectory(prefix='velvet-recovery-', dir=ROOT / '.build')
             assert sorted(ranges[scenario]) == sorted(['bytes=0-63', 'bytes=64-251', 'bytes=252-439']), ranges
         print('PASS: HTTP request counts prove retries, fresh signing, saved segment reuse, and safe restart after key rotation')
         print('PASS: actual 206 ranges and ignored-Range 200 responses save exact declared bytes')
+        for scenario in ['partial', 'partial-restart', 'partial-relaunch', 'partial-expiry']:
+            assert ranges[scenario][0] == '' and all(r == 'bytes=376-' for r in ranges[scenario][1:]), ranges
+        assert counts['partial-expiry', '/seg8.ts', 2] > 0, counts
+        print('PASS: ordinary 206, resumed append offsets, 200 restart, partial relaunch and refresh reuse, and exact file contents')
     finally:
         server.shutdown()

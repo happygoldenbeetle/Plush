@@ -63,7 +63,7 @@ final class MediaRelay: @unchecked Sendable {
         throw StreamFailure("Timed out: " + message)
     }
     static func main() async throws {
-        for scenario in ["transient", "expiry", "rotated-key", "exhausted", "exhausted-relaunch", "relaunch", "ranges", "ranges-ignored"] {
+        for scenario in ["transient", "expiry", "rotated-key", "exhausted", "exhausted-relaunch", "relaunch", "ranges", "ranges-ignored", "complete206", "partial", "partial-restart", "partial-relaunch", "partial-expiry"] {
             DownloadHarness.root = URL(fileURLWithPath: CommandLine.arguments[1]).appendingPathComponent(scenario)
             DownloadHarness.scenario = scenario; DownloadHarness.generation = 0
             UIApplication.shared.applicationState = .active
@@ -81,6 +81,14 @@ final class MediaRelay: @unchecked Sendable {
             var estimated = early; estimated.bytesExpectedIsEstimate = true
             let restored = try JSONDecoder().decode(DownloadRecord.self, from: JSONEncoder().encode(estimated))
             try require(restored.bytesExpectedIsEstimate, "estimate flag survives persistence")
+            if scenario == "partial-relaunch" {
+                try await until("saved partial segment") { (manager?.partialBytesForChecks ?? 0) > 0 }
+                manager!.pause(id); manager = nil
+                manager = DownloadManager()
+                try await until("partial restore") { manager?.isRestoring == false }
+                try require(manager!.partialBytesForChecks == 376, "restore partial prefix on relaunch")
+                manager!.resume(id)
+            }
             if ["expiry", "rotated-key", "relaunch"].contains(scenario) {
                 try await until("initial partial progress") { (manager?.records.first?.filesCompleted ?? 0) >= 3 }
                 UIApplication.shared.applicationState = .background
@@ -122,6 +130,14 @@ final class MediaRelay: @unchecked Sendable {
                 let body = try Data(contentsOf: directory.appendingPathComponent("file3.mp4"))
                 try require(body == Data((252..<440).map { UInt8($0 % 256) }), "implicit byte range fetched and rebased correctly")
             }
+            if scenario.hasPrefix("partial") || scenario == "complete206" {
+                let record = manager!.records[0]
+                let directory = DownloadHarness.root.appendingPathComponent(id.uuidString).appendingPathComponent(record.attempt.uuidString)
+                let body = try Data(contentsOf: directory.appendingPathComponent("file9.ts"))
+                let expected = scenario == "partial-restart" ? Data(repeating: 0x66, count: 752) : Data((0..<752).map { UInt8($0 % 256) })
+                try require(body == expected, "resumed segment has exactly the expected bytes")
+                try require(manager!.partialBytesForChecks == 0, "completed resource clears partial state")
+            }
             try require(manager!.records[0].progress == 1 && manager!.records[0].audioLanguage == "es", "completion progress and original film audio")
             try require(peak <= 32, "batch stays bounded")
             print("PASS: actual DownloadManager \(scenario), resolutions=\(DownloadHarness.generation), peakQueued=\(peak), files=\(manager!.records[0].filesCompleted)")
@@ -131,6 +147,8 @@ final class MediaRelay: @unchecked Sendable {
         try require(RemoteLog.entries.contains { $0.0 == "warning" && $0.1.contains("retry 1/3") }, "retry warning is logged")
         try require(RemoteLog.entries.contains { $0.0 == "warning" && $0.1.contains("expired link") }, "expired source refresh is logged")
         try require(RemoteLog.entries.contains { $0.0 == "error" && $0.2 != nil }, "terminal failure includes diagnostics")
+        try require(RemoteLog.entries.contains { $0.0 == "info" && $0.1.contains("resumed file9.ts from byte offset 376") }, "segment resume offset logged")
+        try require(RemoteLog.entries.contains { $0.0 == "info" && $0.1.contains("restarted file9.ts from byte offset 0") }, "full-body restart logged")
         print("PASS: early HEAD totals, legacy record decoding, exact completion, and RemoteLog diagnostics")
     }
 }
