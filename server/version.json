@@ -1,6 +1,6 @@
 {
-  "build": 204,
-  "version": "1.0.204",
-  "notes": "Log how tapped titles join a drag",
+  "build": 205,
+  "version": "1.0.205",
+  "notes": "Tapped titles fly to the drag; checkmark Done; pencil Rename",
   "ipa": "com.spotify.client.ipa"
 }

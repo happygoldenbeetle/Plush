@@ -71,8 +71,7 @@ struct MyListView: View {
                 if tab == .watchlist {
                     ToolbarItem(placement: .topBarTrailing) {
                         if editing {
-                            Button("Done") { withAnimation(.snappy) { editing = false } }
-                                .fontWeight(.semibold)
+                            Button("Done", systemImage: "checkmark") { withAnimation(.snappy) { editing = false } }
                         } else {
                             Button("New Folder", systemImage: "folder.badge.plus", action: newFolder)
                         }
@@ -267,7 +266,7 @@ struct FolderView: View {
         .navigationTitle(Binding { folder?.name ?? "" } set: { myList.rename(id, to: $0) })
         .navigationBarTitleDisplayMode(.inline)
         .toolbarTitleMenu {
-            RenameButton()
+            PencilRename()
             // Not red: the titles stay in My List.
             Button("Delete Folder", systemImage: "folder.badge.minus") {
                 myList.deleteFolder(id)
@@ -276,8 +275,8 @@ struct FolderView: View {
         .toolbar {
             if editing {
                 ToolbarItem(placement: .topBarTrailing) {
-                    Button("Done") { withAnimation(.snappy) { editing = false } }
-                        .fontWeight(.semibold)
+                    Button("Done", systemImage: "checkmark") { withAnimation(.snappy) { editing = false } }
+                        .labelStyle(.iconOnly)
                 }
             }
         }
@@ -286,6 +285,16 @@ struct FolderView: View {
         .onChange(of: items.isEmpty) { if items.isEmpty { editing = false } }
         // Deleted: back to My List.
         .onChange(of: folder == nil) { if folder == nil { dismiss() } }
+    }
+}
+
+/// The title menu's Rename, with a pencil (`RenameButton` has no icon). Starts editing the title in
+/// place, as `RenameButton` does.
+private struct PencilRename: View {
+    @Environment(\.rename) private var rename
+
+    var body: some View {
+        Button("Rename", systemImage: "pencil") { rename?() }
     }
 }
 
@@ -742,7 +751,6 @@ private struct DragSource: UIViewRepresentable {
             withTouchAt point: CGPoint
         ) -> [UIDragItem] {
             guard !session.items.contains(where: { $0.localObject as? String == parent.id }) else { return [] }
-            RemoteLog.info("arrange", "adding \(parent.id) to a drag of \(session.items.count)")
             let item = item(interaction)
             parent.join()
             return [item]
@@ -753,15 +761,29 @@ private struct DragSource: UIViewRepresentable {
             previewForLifting item: UIDragItem,
             session: any UIDragSession
         ) -> UITargetedDragPreview? {
-            RemoteLog.info("arrange", "lift preview for \(item.localObject as? String ?? "?"), drag of \(session.items.count), picture \(picture != nil)")
-            guard let view = interaction.view, let picture else { return nil }
+            guard let view = interaction.view, let window = view.window, let picture,
+                  let target = Self.spot(of: view) else { return nil }
             let parameters = UIDragPreviewParameters()
             parameters.backgroundColor = .clear
             parameters.visiblePath = UIBezierPath(roundedRect: CGRect(origin: .zero, size: picture.size), cornerRadius: 8)
-            // In the window rather than the tile: the tile is hidden to leave a gap, and the
-            // picture went with it until the finger moved.
-            guard let target = Self.spot(of: view) else { return nil }
-            return UITargetedDragPreview(view: Self.pictureView(picture), parameters: parameters, target: target)
+            // The picture is put on screen over the tile (in the window: the tile itself is hidden
+            // to leave a gap) and lifted from there. A picture that wasn't on screen lifted fine
+            // for the first tile, but tiles tapped into the drag had nowhere to fly from and
+            // appeared at the finger. It's taken away once the lift is done.
+            let stand = Self.pictureView(picture)
+            stand.center = target.center
+            stand.transform = target.transform
+            window.addSubview(stand)
+            standIns.append(stand)
+            return UITargetedDragPreview(view: stand, parameters: parameters)
+        }
+
+        /// Pictures on screen for lifts under way.
+        private var standIns: [UIView] = []
+
+        private func clearStandIns() {
+            standIns.forEach { $0.removeFromSuperview() }
+            standIns = []
         }
 
         /// Where the tile is in the window, tilted as far as its jiggle has it right now, so the
@@ -796,20 +818,12 @@ private struct DragSource: UIViewRepresentable {
             animator.addCompletion { [weak self] _ in self?.parent.land() }
         }
 
-        func dragInteraction(
-            _ interaction: UIDragInteraction,
-            session: any UIDragSession,
-            willAdd items: [UIDragItem],
-            for addingInteraction: UIDragInteraction
-        ) {
-            RemoteLog.info("arrange", "will add \(items.count) to a drag of \(session.items.count), same tile \(addingInteraction === interaction)")
-        }
-
         func dragInteraction(_ interaction: UIDragInteraction, willAnimateLiftWith animator: any UIDragAnimating, session: any UIDragSession) {
-            RemoteLog.info("arrange", "lift animation, drag of \(session.items.count)")
+            animator.addCompletion { [weak self] _ in self?.clearStandIns() }
         }
 
         func dragInteraction(_ interaction: UIDragInteraction, session: any UIDragSession, didEndWith operation: UIDropOperation) {
+            clearStandIns()
             parent.end()
         }
     }
