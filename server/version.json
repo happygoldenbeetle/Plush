@@ -1,6 +1,6 @@
 {
-  "build": 209,
-  "version": "1.0.209",
-  "notes": "Stack no longer fades when a title joins",
+  "build": 210,
+  "version": "1.0.210",
+  "notes": "My List back to Build 207",
   "ipa": "com.spotify.client.ipa"
 }
