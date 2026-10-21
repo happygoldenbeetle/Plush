@@ -416,7 +416,8 @@ private extension View {
                             .font(.system(size: 11, weight: .bold))
                             .foregroundStyle(.white)
                             .frame(width: 22, height: 22)
-                            .glassEffect(.regular.tint(.gray.opacity(0.6)), in: .circle)
+                            // Solid rather than glass, whose refraction swells and shrinks as it rocks.
+                            .background(Color(white: 0.32), in: .circle)
                     }
                     .buttonStyle(.plain)
                     .offset(x: -7, y: -7)
@@ -541,15 +542,35 @@ private struct DragSource: UIViewRepresentable {
 
         @objc func tapped() { parent.tap() }
 
-        private func item() -> UIDragItem {
+        /// The tile as it looks right now (this view is a clear layer over it), taken before it's
+        /// hidden to leave a gap, for the copy under the finger.
+        private var picture: UIImage?
+
+        private func item(_ interaction: UIDragInteraction) -> UIDragItem {
+            if let view = interaction.view, let window = view.window {
+                let frame = view.convert(view.bounds, to: window)
+                picture = UIGraphicsImageRenderer(bounds: frame).image { _ in
+                    window.drawHierarchy(in: window.bounds, afterScreenUpdates: false)
+                }
+            }
             let item = UIDragItem(itemProvider: NSItemProvider(object: parent.id as NSString))
             item.localObject = parent.id
+            if let picture {
+                item.previewProvider = { UIDragPreview(view: Self.pictureView(picture)) }
+            }
             return item
         }
 
+        private static func pictureView(_ picture: UIImage) -> UIImageView {
+            let view = UIImageView(image: picture)
+            view.frame = CGRect(origin: .zero, size: picture.size)
+            return view
+        }
+
         func dragInteraction(_ interaction: UIDragInteraction, itemsForBeginning session: any UIDragSession) -> [UIDragItem] {
+            let item = item(interaction)
             parent.join()
-            return [item()]
+            return [item]
         }
 
         func dragInteraction(
@@ -558,25 +579,22 @@ private struct DragSource: UIViewRepresentable {
             withTouchAt point: CGPoint
         ) -> [UIDragItem] {
             guard !session.items.contains(where: { $0.localObject as? String == parent.id }) else { return [] }
+            let item = item(interaction)
             parent.join()
-            return [item()]
+            return [item]
         }
 
-        /// The tile as it looks (this view is a clear layer over it).
         func dragInteraction(
             _ interaction: UIDragInteraction,
             previewForLifting item: UIDragItem,
             session: any UIDragSession
         ) -> UITargetedDragPreview? {
-            guard let view = interaction.view, let window = view.window,
-                  let snapshot = window.resizableSnapshotView(
-                    from: view.convert(view.bounds, to: window), afterScreenUpdates: false, withCapInsets: .zero
-                  ) else { return nil }
+            guard let view = interaction.view, let picture else { return nil }
             let parameters = UIDragPreviewParameters()
             parameters.backgroundColor = .clear
-            parameters.visiblePath = UIBezierPath(roundedRect: view.bounds, cornerRadius: 8)
             let centre = CGPoint(x: view.bounds.midX, y: view.bounds.midY)
-            return UITargetedDragPreview(view: snapshot, parameters: parameters, target: UIDragPreviewTarget(container: view, center: centre))
+            return UITargetedDragPreview(view: Self.pictureView(picture), parameters: parameters,
+                                         target: UIDragPreviewTarget(container: view, center: centre))
         }
 
         func dragInteraction(_ interaction: UIDragInteraction, session: any UIDragSession, didEndWith operation: UIDropOperation) {

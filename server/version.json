@@ -1,6 +1,6 @@
 {
-  "build": 195,
-  "version": "1.0.195",
-  "notes": "Smooth jiggle; dragged titles leave an empty gap",
+  "build": 196,
+  "version": "1.0.196",
+  "notes": "Dragged titles show under your finger; steady minus badge",
   "ipa": "com.spotify.client.ipa"
 }
