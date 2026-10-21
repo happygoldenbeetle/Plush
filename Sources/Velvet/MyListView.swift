@@ -28,6 +28,7 @@ struct MyListView: View {
     }
 
     var body: some View {
+        let _ = RedrawCount.myList += 1
         NavigationStack(path: $path) {
             ScrollView {
                 VStack(spacing: 20) {
@@ -269,6 +270,7 @@ private struct FolderTile: View {
     var highlighted = false
 
     var body: some View {
+        let _ = RedrawCount.folderTiles += 1
         Color.clear
             .aspectRatio(2 / 3, contentMode: .fit)
             .overlay {
