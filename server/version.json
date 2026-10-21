@@ -1,6 +1,6 @@
 {
-  "build": 216,
-  "version": "1.0.216",
-  "notes": "Folder stacks poster-sized and fanned out, names centred",
+  "build": 217,
+  "version": "1.0.217",
+  "notes": "Folders always show three cards; empty spots dashed",
   "ipa": "com.spotify.client.ipa"
 }

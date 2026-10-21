@@ -365,15 +365,15 @@ private enum FolderStack {
     static let radius: CGFloat = 8
     static let dash: [CGFloat] = [4, 3]
 
-    /// The cards shown, front first: the first three titles' posters, or, for an empty folder, a
-    /// full stack of dashed outlines.
+    /// The cards shown, front first: always the full stack, the first three titles' posters filling
+    /// it from the front and dashed outlines for the rest.
     static func shown(_ titles: Int) -> Range<Int> {
-        0..<(titles == 0 ? cards.count : min(titles, cards.count))
+        cards.indices
     }
 }
 
 /// A folder on the Watchlist, as in Panels: a loose stack of its first three posters, the front one
-/// a poster's size, with its name centred under it. An empty folder is a stack of dashed outlines.
+/// a poster's size, with its name centred under it. Spots without a title yet are dashed outlines.
 private struct FolderTile: View {
     let folder: ListFolder
     let items: [MediaItem]
