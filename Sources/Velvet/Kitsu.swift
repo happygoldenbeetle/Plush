@@ -1,4 +1,7 @@
 import Foundation
+#if canImport(FoundationNetworking)
+import FoundationNetworking
+#endif
 
 /// A manga, from Kitsu.
 struct Manga: Codable, Hashable, Identifiable, Sendable {
@@ -62,6 +65,8 @@ struct MangaDetails: Sendable {
     /// AniList couldn't be asked where to read it (it's down), as opposed to listing nowhere.
     let readersUnavailable: Bool
     let page: URL?
+    /// Pass this to MangaDex.shared.resolve when opening the reader. Metadata never waits on MangaDex.
+    let sourceQuery: MangaSourceQuery
 
     struct Reader: Hashable, Sendable {
         let site: String
@@ -125,8 +130,15 @@ enum Kitsu {
             recommendations: Array(await similar.prefix(18)),
             readers: foundReaders ?? [],
             readersUnavailable: foundReaders == nil,
-            page: full.shareURL
+            page: full.shareURL,
+            sourceQuery: document.sourceQuery(for: full)
         )
+    }
+
+    /// Reader entry points with only a catalog card can obtain the same source identity here.
+    static func sourceQuery(_ manga: Manga) async throws -> MangaSourceQuery {
+        let document = try await get("/manga/\(manga.id)?include=categories,mappings")
+        return document.sourceQuery(for: document.titles.first ?? manga)
     }
 
     private static func get(_ path: String) async throws -> Document {
@@ -153,10 +165,11 @@ enum Kitsu {
         init(from decoder: any Decoder) throws {
             let container = try decoder.container(keyedBy: Keys.self)
             // A list, or a single title.
-            if let list = try? container.decode([Resource].self, forKey: .data) {
-                data = list
+            let payload = try container.superDecoder(forKey: .data)
+            if (try? payload.unkeyedContainer()) != nil {
+                data = try [Resource](from: payload)
             } else {
-                data = [try container.decode(Resource.self, forKey: .data)]
+                data = [try Resource(from: payload)]
             }
             included = try container.decodeIfPresent([Resource].self, forKey: .included) ?? []
         }
@@ -171,13 +184,30 @@ enum Kitsu {
             // Kitsu keeps the "(Source: …)" note at the end.
             return Resource.trimSource(text)
         }
+
+        func sourceQuery(for manga: Manga) -> MangaSourceQuery {
+            let attributes = data.first?.attributes
+            // Search English, canonical, then romanized/native aliases. Keep Kitsu IDs separate.
+            let aliases = [manga.title, attributes?.canonicalTitle]
+                .compactMap { $0 } + (attributes?.titles?.values ?? [:]).sorted { $0.key < $1.key }.map(\.value)
+                + (attributes?.abbreviatedTitles ?? [])
+            var seen: Set<String> = []
+            let titles = aliases.filter { !$0.isEmpty && seen.insert($0).inserted }
+            let mal = included.first { $0.type == "mappings" && $0.attributes.externalSite == "myanimelist/manga" }?.attributes.externalId
+            return MangaSourceQuery(kitsuID: manga.id, kitsuSlug: manga.slug, titles: titles,
+                                    myAnimeListID: mal, year: manga.year)
+        }
     }
 
     private struct Resource: Decodable {
         struct Attributes: Decodable {
             struct Titles: Decodable {
-                let en: String?
-                let en_us: String?
+                let values: [String: String]
+                init(from decoder: any Decoder) throws {
+                    // Kitsu explicitly returns null for untranslated titles.
+                    values = try [String: String?](from: decoder).compactMapValues { $0 }
+                }
+                subscript(_ language: String) -> String? { values[language] }
             }
             struct Picture: Decodable {
                 let tiny: String?
@@ -188,6 +218,7 @@ enum Kitsu {
             // Titles
             let canonicalTitle: String?
             let titles: Titles?
+            let abbreviatedTitles: [String]?
             let slug: String?
             let synopsis: String?
             let posterImage: Picture?
@@ -220,7 +251,7 @@ enum Kitsu {
 
         func manga(genres: [String: String]) -> Manga? {
             guard type == "manga", attributes.ageRating != "R18",
-                  let name = attributes.titles?.en ?? attributes.titles?.en_us ?? attributes.canonicalTitle else { return nil }
+                  let name = attributes.titles?["en"] ?? attributes.titles?["en_us"] ?? attributes.canonicalTitle else { return nil }
             let synopsis = attributes.synopsis.map { Self.trimSource($0.trimmingCharacters(in: .whitespacesAndNewlines)) }
             return Manga(
                 id: id, slug: attributes.slug, title: name,

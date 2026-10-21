@@ -1,6 +1,6 @@
 {
-  "build": 220,
-  "version": "1.0.220",
-  "notes": "Books works like Home: same hero, hold menus, My List, Settings; manga in Search",
+  "build": 222,
+  "version": "1.0.222",
+  "notes": "MangaDex manga sourcing with Kitsu metadata, English chapter feeds and Data Saver page images. Backend ready for reader integration.",
   "ipa": "com.spotify.client.ipa"
 }
