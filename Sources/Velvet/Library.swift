@@ -155,18 +155,33 @@ final class MyList {
         arrange()
     }
 
-    /// Drag to rearrange: `slot` takes `target`'s place.
-    func moveSlot(_ slot: ListSlot, to target: ListSlot) {
-        guard let from = layout.firstIndex(of: slot), let to = layout.firstIndex(of: target), from != to else { return }
-        layout.move(fromOffsets: IndexSet(integer: from), toOffset: to > from ? to + 1 : to)
+    /// Drag to rearrange: the dragged tiles take `target`'s place (or go to the end, for nil).
+    func moveSlots(_ slots: [ListSlot], over target: ListSlot?) {
+        let moved = Self.rearranged(layout, moving: slots, over: target)
+        guard moved != layout else { return }
+        layout = moved
         storeArrangement()
     }
 
-    func moveInFolder(_ folderID: UUID, _ id: String, to target: String) {
-        guard let i = folders.firstIndex(where: { $0.id == folderID }),
-              let from = folders[i].itemIDs.firstIndex(of: id), let to = folders[i].itemIDs.firstIndex(of: target), from != to else { return }
-        folders[i].itemIDs.move(fromOffsets: IndexSet(integer: from), toOffset: to > from ? to + 1 : to)
+    func moveInFolder(_ folderID: UUID, _ ids: [String], over target: String?) {
+        guard let i = folders.firstIndex(where: { $0.id == folderID }) else { return }
+        let moved = Self.rearranged(folders[i].itemIDs, moving: ids, over: target)
+        guard moved != folders[i].itemIDs else { return }
+        folders[i].itemIDs = moved
         storeArrangement()
+    }
+
+    /// The dragged entries, together in the order they were picked up, take `target`'s place, as on
+    /// the Home Screen: just after it when they came from before it (the others shift back), just
+    /// before it when they came from after (the others shift on). With no target they go last.
+    static func rearranged<T: Equatable>(_ list: [T], moving: [T], over target: T?) -> [T] {
+        let group = moving.filter(list.contains)
+        guard let first = group.first else { return list }
+        var others = list.filter { !group.contains($0) }
+        guard let target, let spot = others.firstIndex(of: target),
+              let from = list.firstIndex(of: first), let to = list.firstIndex(of: target) else { return others + group }
+        others.insert(contentsOf: group, at: from < to ? spot + 1 : spot)
+        return others
     }
 
     /// Out of wherever it was and onto the end of the folder.

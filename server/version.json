@@ -1,6 +1,6 @@
 {
-  "build": 201,
-  "version": "1.0.201",
-  "notes": "Minus wiggles with its poster again",
+  "build": 202,
+  "version": "1.0.202",
+  "notes": "Home Screen-style rearranging; minus back as soon as a title lands",
   "ipa": "com.spotify.client.ipa"
 }
