@@ -1,6 +1,6 @@
 {
-  "build": 202,
-  "version": "1.0.202",
-  "notes": "Home Screen-style rearranging; minus back as soon as a title lands",
+  "build": 203,
+  "version": "1.0.203",
+  "notes": "Smooth lift; tapped titles fly to your finger",
   "ipa": "com.spotify.client.ipa"
 }

@@ -714,11 +714,11 @@ private struct DragSource: UIViewRepresentable {
 
         private func item(_ interaction: UIDragInteraction) -> UIDragItem {
             if let view = interaction.view { picture = parent.picture.draw(size: view.bounds.size) }
+            // No separate in-flight preview: the lifted picture is carried the whole way. Swapping to
+            // another made it jump as the drag started, and made tiles tapped into the drag appear
+            // at the finger instead of flying there.
             let item = UIDragItem(itemProvider: NSItemProvider(object: parent.id as NSString))
             item.localObject = parent.id
-            if let picture {
-                item.previewProvider = { UIDragPreview(view: Self.pictureView(picture)) }
-            }
             return item
         }
 
@@ -758,10 +758,19 @@ private struct DragSource: UIViewRepresentable {
             parameters.visiblePath = UIBezierPath(roundedRect: CGRect(origin: .zero, size: picture.size), cornerRadius: 8)
             // In the window rather than the tile: the tile is hidden to leave a gap, and the
             // picture went with it until the finger moved.
-            let container: UIView = view.window ?? view
-            let centre = view.convert(CGPoint(x: view.bounds.midX, y: view.bounds.midY), to: container)
-            return UITargetedDragPreview(view: Self.pictureView(picture), parameters: parameters,
-                                         target: UIDragPreviewTarget(container: container, center: centre))
+            guard let target = Self.spot(of: view) else { return nil }
+            return UITargetedDragPreview(view: Self.pictureView(picture), parameters: parameters, target: target)
+        }
+
+        /// Where the tile is in the window, tilted as far as its jiggle has it right now, so the
+        /// picture starts and ends exactly over it.
+        private static func spot(of view: UIView) -> UIDragPreviewTarget? {
+            guard let window = view.window else { return nil }
+            let centre = view.convert(CGPoint(x: view.bounds.midX, y: view.bounds.midY), to: window)
+            let left = view.convert(CGPoint(x: 0, y: view.bounds.midY), to: window)
+            let right = view.convert(CGPoint(x: view.bounds.width, y: view.bounds.midY), to: window)
+            let angle = atan2(right.y - left.y, right.x - left.x)
+            return UIDragPreviewTarget(container: window, center: centre, transform: CGAffineTransform(rotationAngle: angle))
         }
 
         /// Let go: the picture flies into the tile's spot (where it's been moved to) and the tile
@@ -771,9 +780,8 @@ private struct DragSource: UIViewRepresentable {
             previewForCancelling item: UIDragItem,
             withDefault defaultPreview: UITargetedDragPreview
         ) -> UITargetedDragPreview? {
-            guard let view = interaction.view, let window = view.window else { return defaultPreview }
-            let centre = view.convert(CGPoint(x: view.bounds.midX, y: view.bounds.midY), to: window)
-            return defaultPreview.retargetedPreview(with: UIDragPreviewTarget(container: window, center: centre))
+            guard let view = interaction.view, let target = Self.spot(of: view) else { return defaultPreview }
+            return defaultPreview.retargetedPreview(with: target)
         }
 
         /// The tile shows the moment its picture lands, rather than when the whole drag has wound up
