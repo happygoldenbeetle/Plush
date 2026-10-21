@@ -8,13 +8,32 @@ struct MangaDetailView: View {
     @State private var details: MangaDetails?
     @State private var error: String?
     @State private var expanded = false
+    @State private var shelf = MangaShelf.shared
+    @State private var listTaps = 0
 
     var body: some View {
         ScrollView {
             VStack(alignment: .leading, spacing: 24) {
                 header
-                read
-                    .padding(.horizontal)
+                HStack(spacing: 12) {
+                    read
+                    // My List, as the hero's +.
+                    Button {
+                        shelf.toggle(manga)
+                        listTaps += 1
+                    } label: {
+                        Image(systemName: shelf.contains(manga) ? "checkmark" : "plus")
+                            .font(.title3.bold())
+                            .contentTransition(.symbolEffect(.replace))
+                            .frame(width: 50, height: 50)
+                            .contentShape(.circle)
+                    }
+                    .buttonStyle(.plain)
+                    .glassEffect(.regular.interactive(), in: .circle)
+                    .sensoryFeedback(.success, trigger: listTaps)
+                    .accessibilityLabel(shelf.contains(manga) ? "Remove from My List" : "Add to My List")
+                }
+                .padding(.horizontal)
                 if let details {
                     about(details)
                 } else if let error {
@@ -165,8 +184,7 @@ struct MangaDetailView: View {
                 SectionHeader(title: "More Like This")
                 LazyVGrid(columns: Array(repeating: GridItem(.flexible(), spacing: 8), count: 3), spacing: 8) {
                     ForEach(details.recommendations) { other in
-                        NavigationLink(value: other) { MangaGridCover(manga: other) }
-                            .buttonStyle(.plain)
+                        MangaHoldCard(manga: other) { MangaGridCover(manga: other) }
                     }
                 }
                 .padding(.horizontal)

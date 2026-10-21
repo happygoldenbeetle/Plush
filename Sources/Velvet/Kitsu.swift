@@ -14,11 +14,19 @@ enum MangaKind: String, CaseIterable, Identifiable, Sendable {
 }
 
 /// A manga (or manhwa, manhua, light novel), from Kitsu.
-struct Manga: Hashable, Identifiable, Sendable {
+struct Manga: Codable, Hashable, Identifiable, Sendable {
     let id: String
     let slug: String?
     let title: String
+    /// The cover at card size.
     let cover: URL?
+    /// The cover at full size, for the hero.
+    let art: URL?
+    /// A tiny cover, for the hero's glow while the rest loads.
+    let thumb: URL?
+    /// A wide banner, when there is one (the hold preview's picture).
+    let banner: URL?
+    let synopsis: String?
     let genres: [String]
     /// Out of 100.
     let score: Double?
@@ -42,6 +50,10 @@ struct Manga: Hashable, Identifiable, Sendable {
 
     /// Out of 10, like the films' ratings.
     var rating: String? { score.map { String(format: "%.1f", $0 / 10) } }
+
+    var shareURL: URL {
+        URL(string: "https://kitsu.app/manga/\(slug ?? id)")!
+    }
 
     var statusLabel: String? {
         switch status {
@@ -88,31 +100,6 @@ enum BooksError: LocalizedError {
 
 /// Kitsu's public API (no key needed): lists, search and each title's details.
 enum Kitsu {
-    /// One row: Kitsu's list filters, e.g. `filter[status]=current&sort=-userCount`.
-    struct RowQuery: Sendable {
-        let title: String
-        var ranked = false
-        let path: String
-    }
-
-    /// Fills the rows, a few at a time, in the order given. Rows that come back empty are left out.
-    static func rows(_ rows: [RowQuery]) async throws -> [(RowQuery, [Manga])] {
-        var filled: [(RowQuery, [Manga])] = []
-        for start in stride(from: 0, to: rows.count, by: 5) {
-            let batch = Array(rows[start..<min(start + 5, rows.count)])
-            let results = try await withThrowingTaskGroup(of: (Int, [Manga]).self) { group in
-                for (index, row) in batch.enumerated() {
-                    group.addTask { (index, try await list(row.path)) }
-                }
-                var results = [[Manga]](repeating: [], count: batch.count)
-                for try await (index, items) in group { results[index] = items }
-                return results
-            }
-            filled += zip(batch, results).map { ($0, $1) }
-        }
-        return filled.filter { !$0.1.isEmpty }
-    }
-
     /// A list page (`/manga?…` or `/trending/manga`), with each title's genres.
     static func list(_ path: String) async throws -> [Manga] {
         let joiner = path.contains("?") ? "&" : "?"
@@ -151,7 +138,7 @@ enum Kitsu {
             recommendations: Array(await similar.prefix(18)),
             readers: foundReaders ?? [],
             readersUnavailable: foundReaders == nil,
-            page: full.slug.flatMap { URL(string: "https://kitsu.app/manga/\($0)") }
+            page: full.shareURL
         )
     }
 
@@ -195,7 +182,7 @@ enum Kitsu {
         var description: String? {
             guard let text = data.first?.attributes.synopsis?.trimmingCharacters(in: .whitespacesAndNewlines), !text.isEmpty else { return nil }
             // Kitsu keeps the "(Source: …)" note at the end.
-            return text.replacingOccurrences(of: #"\s*\((Source|source):[^)]*\)\s*$"#, with: "", options: .regularExpression)
+            return Resource.trimSource(text)
         }
     }
 
@@ -205,14 +192,19 @@ enum Kitsu {
                 let en: String?
                 let en_us: String?
             }
-            struct Poster: Decodable { let large: String? }
+            struct Picture: Decodable {
+                let tiny: String?
+                let large: String?
+                let original: String?
+            }
 
             // Titles
             let canonicalTitle: String?
             let titles: Titles?
             let slug: String?
             let synopsis: String?
-            let posterImage: Poster?
+            let posterImage: Picture?
+            let coverImage: Picture?
             let averageRating: String?
             let chapterCount: Int?
             let volumeCount: Int?
@@ -242,15 +234,25 @@ enum Kitsu {
         func manga(genres: [String: String]) -> Manga? {
             guard type == "manga", attributes.ageRating != "R18",
                   let name = attributes.titles?.en ?? attributes.titles?.en_us ?? attributes.canonicalTitle else { return nil }
+            let synopsis = attributes.synopsis.map { Self.trimSource($0.trimmingCharacters(in: .whitespacesAndNewlines)) }
             return Manga(
                 id: id, slug: attributes.slug, title: name,
                 cover: attributes.posterImage?.large.flatMap(URL.init(string:)),
+                art: (attributes.posterImage?.original ?? attributes.posterImage?.large).flatMap(URL.init(string:)),
+                thumb: attributes.posterImage?.tiny.flatMap(URL.init(string:)),
+                banner: attributes.coverImage?.large.flatMap(URL.init(string:)),
+                synopsis: synopsis?.isEmpty == false ? synopsis : nil,
                 genres: (relationships?.categories?.data ?? []).compactMap { genres[$0.id] }.filter { !$0.isEmpty },
                 score: attributes.averageRating.flatMap(Double.init),
                 chapters: attributes.chapterCount, volumes: attributes.volumeCount,
                 status: attributes.status, subtype: attributes.subtype,
                 year: attributes.startDate.flatMap { Int($0.prefix(4)) }
             )
+        }
+
+        /// Kitsu keeps a "(Source: …)" note at the end.
+        static func trimSource(_ text: String) -> String {
+            text.replacingOccurrences(of: #"\s*\((Source|source):[^)]*\)\s*$"#, with: "", options: .regularExpression)
         }
     }
 }

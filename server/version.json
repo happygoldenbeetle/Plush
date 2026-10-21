@@ -1,6 +1,6 @@
 {
-  "build": 219,
-  "version": "1.0.219",
-  "notes": "Books tab: manga, manhwa and manhua laid out like Home",
+  "build": 220,
+  "version": "1.0.220",
+  "notes": "Books works like Home: same hero, hold menus, My List, Settings; manga in Search",
   "ipa": "com.spotify.client.ipa"
 }

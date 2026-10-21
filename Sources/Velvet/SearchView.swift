@@ -7,6 +7,8 @@ struct SearchView: View {
     @FocusState private var searchFieldFocused: Bool
     @State private var query = ""
     @State private var results: [MediaItem] = []
+    /// Manga, manhwa and manhua by that name (from the Books tab's source), under the films and shows.
+    @State private var manga: [Manga] = []
     @State private var topSearches: [MediaItem] = []
     /// The query the current results (or error) are for. Until it matches what's typed, the
     /// search is still on its way, so the skeleton shows rather than "No results".
@@ -24,7 +26,7 @@ struct SearchView: View {
                         if !recents.items.isEmpty { recentList }
                         topSearchList
                     }
-                } else if searchedQuery != trimmedQuery && results.isEmpty {
+                } else if searchedQuery != trimmedQuery && results.isEmpty && manga.isEmpty {
                     LazyVGrid(columns: columns, spacing: 8) {
                         ForEach(0..<9, id: \.self) { _ in
                             Color.clear
@@ -38,17 +40,32 @@ struct SearchView: View {
                 } else if let error, searchedQuery == trimmedQuery {
                     ContentUnavailableView("Search failed", systemImage: "wifi.exclamationmark", description: Text(error))
                         .padding(.top, 80)
-                } else if results.isEmpty {
+                } else if results.isEmpty && manga.isEmpty {
                     ContentUnavailableView.search(text: query)
                         .padding(.top, 80)
                 } else {
-                    LazyVGrid(columns: columns, spacing: 8) {
-                        ForEach(results) { item in
-                            Button { open(item, remember: true) } label: { GridPoster(item: item) }
-                                .buttonStyle(.plain)
+                    VStack(alignment: .leading, spacing: 28) {
+                        if !results.isEmpty {
+                            LazyVGrid(columns: columns, spacing: 8) {
+                                ForEach(results) { item in
+                                    Button { open(item, remember: true) } label: { GridPoster(item: item) }
+                                        .buttonStyle(.plain)
+                                }
+                            }
+                            .padding(.horizontal)
+                        }
+                        if !manga.isEmpty {
+                            VStack(alignment: .leading, spacing: 10) {
+                                SectionHeader(title: "Books")
+                                LazyVGrid(columns: columns, spacing: 8) {
+                                    ForEach(manga) { title in
+                                        MangaHoldCard(manga: title) { MangaGridCover(manga: title) }
+                                    }
+                                }
+                                .padding(.horizontal)
+                            }
                         }
                     }
-                    .padding(.horizontal)
                 }
             }
             .scrollDismissesKeyboard(.immediately)
@@ -56,10 +73,15 @@ struct SearchView: View {
             .scrollEdgeEffectStyle(.soft, for: .all)
             .pageTitle("Search")
             // The system field, with its Liquid Glass look and dictation microphone.
-            .searchable(text: $query, placement: .navigationBarDrawer(displayMode: .always), prompt: "Movies, shows, anime…")
+            .searchable(text: $query, placement: .navigationBarDrawer(displayMode: .always), prompt: "Movies, shows, anime, manga…")
             .searchFocused($searchFieldFocused)
             .onSubmit(of: .search) { searchFieldFocused = false }
             .navigationDestination(for: MediaItem.self) { DetailView(item: $0) }
+            .navigationDestination(for: Manga.self) { MangaDetailView(manga: $0) }
+            .environment(\.openManga) { manga in
+                searchFieldFocused = false
+                path.append(manga)
+            }
             .task(id: query) { await search() }
             .task { await loadTopSearches() }
         }
@@ -169,6 +191,7 @@ struct SearchView: View {
         let text = query.trimmingCharacters(in: .whitespaces)
         guard !text.isEmpty else {
             results = []
+            manga = []
             error = nil
             searchedQuery = nil
             return
@@ -176,10 +199,14 @@ struct SearchView: View {
         // Debounce: .task(id:) cancels this when the query changes again.
         try? await Task.sleep(for: .milliseconds(350))
         guard !Task.isCancelled else { return }
+        // Books alongside; if that search fails, the films and shows still show.
+        async let books = try? Kitsu.search(text)
         do {
             let found = try await TMDB.search(text)
+            let foundBooks = await books ?? []
             guard !Task.isCancelled else { return }
             results = found.filter { $0.posterPath != nil }
+            manga = foundBooks.filter { $0.cover != nil }
             error = nil
             searchedQuery = text
         } catch is CancellationError {

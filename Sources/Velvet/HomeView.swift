@@ -112,8 +112,12 @@ private struct HeroSection: View {
         // by category, not by first title, so the first title arriving doesn't swap the whole
         // carousel, which cross-faded the shimmer out and the hero in and dipped to black between.)
         ZStack {
-            HeroCarousel(heroes: heroes, glow: glow, loading: loading, stillLoading: stillLoading,
-                         topInset: topInset, stretch: stretch, holdingButton: $holdingButton)
+            HeroCarousel(heroes: heroes, placeholders: BrowseFeed.heroCount, glow: glow, loading: loading,
+                         stillLoading: stillLoading, stretch: stretch, holdingButton: $holdingButton) { hero in
+                HeroPage(hero: hero, topInset: topInset, holdingButton: $holdingButton)
+            } actions: { hero in
+                HeroActions(item: hero.item, holdingButton: $holdingButton)
+            }
                 // Settles its own layout before fading in, rather than its contents flying into place.
                 .geometryGroup()
                 .id(category)
@@ -123,17 +127,43 @@ private struct HeroSection: View {
     }
 }
 
-private struct HeroCarousel: View {
-    let heroes: [BrowseFeed.Hero]
+/// What a hero page shows: a title with its artwork, downloaded before it appears. Home's films and
+/// shows, and the Books page's manga.
+protocol HeroContent: Identifiable where ID == String {
+    var art: LoadedArt { get }
+}
+
+extension BrowseFeed.Hero: HeroContent {}
+
+/// The swipeable hero, shared by Home and Books; each says what goes on a page and which buttons
+/// float over it.
+struct HeroCarousel<Hero: HeroContent, Page: View, Actions: View>: View {
+    let heroes: [Hero]
+    /// How many pages there are while titles are still on their way.
+    let placeholders: Int
     /// Thumbnail glow shown while the first title's full artwork loads.
     let glow: UIImage?
     /// No hero yet but one is on its way: show the shimmering backdrop placeholder.
     let loading: Bool
     /// More titles are still on their way.
     let stillLoading: Bool
-    let topInset: CGFloat
     let stretch: CGFloat
     @Binding var holdingButton: Bool
+    private let pageContent: (Hero) -> Page
+    private let actions: (Hero) -> Actions
+
+    init(heroes: [Hero], placeholders: Int, glow: UIImage?, loading: Bool, stillLoading: Bool, stretch: CGFloat,
+         holdingButton: Binding<Bool>, @ViewBuilder page: @escaping (Hero) -> Page, @ViewBuilder actions: @escaping (Hero) -> Actions) {
+        self.heroes = heroes
+        self.placeholders = placeholders
+        self.glow = glow
+        self.loading = loading
+        self.stillLoading = stillLoading
+        self.stretch = stretch
+        _holdingButton = holdingButton
+        pageContent = page
+        self.actions = actions
+    }
     /// The page in view, by position. Pinned to the first so the pager stays put as titles arrive.
     @State private var page: Int? = 0
     /// How far through the pages the swipe is (1.5 = halfway from the second to the third),
@@ -146,14 +176,14 @@ private struct HeroCarousel: View {
 
     /// One page per title, counting the ones still on their way.
     private var pageCount: Int {
-        stillLoading ? max(BrowseFeed.heroCount, heroes.count) : heroes.count
+        stillLoading ? max(placeholders, heroes.count) : heroes.count
     }
 
     private var currentIndex: Int {
         min(max(page ?? 0, 0), max(pageCount - 1, 0))
     }
 
-    private var current: BrowseFeed.Hero? {
+    private var current: Hero? {
         heroes.indices.contains(currentIndex) ? heroes[currentIndex] : nil
     }
 
@@ -168,7 +198,7 @@ private struct HeroCarousel: View {
             // The buttons sit outside the swipeable pages, so pressing and dragging one only wobbles
             // its glass instead of also dragging the carousel. They cross-fade to each title's own.
             if let current {
-                HeroActions(item: current.item, holdingButton: $holdingButton)
+                actions(current)
                     .id(current.id)
                     .transition(.opacity)
                     .padding(.bottom, HeroActions.bottomInset)
@@ -270,7 +300,7 @@ private struct HeroCarousel: View {
                 ForEach(0..<pageCount, id: \.self) { index in
                     Group {
                         if heroes.indices.contains(index) {
-                            HeroPage(hero: heroes[index], topInset: topInset, holdingButton: $holdingButton)
+                            pageContent(heroes[index])
                                 .id(heroes[index].id)
                                 .transition(.opacity)
                         } else {
@@ -376,7 +406,7 @@ private struct HeroPage: View {
 }
 
 /// The hero's round Info / Play / My List buttons for the title in view.
-private struct HeroActions: View {
+struct HeroActions: View {
     @Environment(MyList.self) private var myList
     @Environment(\.openURL) private var openURL
     let item: MediaItem
@@ -439,7 +469,7 @@ private struct HeroActions: View {
 
 
 /// Plain button style that reports when it's held, so the page can stop scrolling meanwhile.
-private struct PressReporting: ButtonStyle {
+struct PressReporting: ButtonStyle {
     @Binding var isPressed: Bool
 
     func makeBody(configuration: Configuration) -> some View {

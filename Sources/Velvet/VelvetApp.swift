@@ -7,6 +7,7 @@ struct VelvetApp: App {
     @State private var updates = UpdateService()
     @State private var myList = MyList.shared
     @State private var homeFeeds = HomeFeeds()
+    @State private var mangaFeeds = MangaFeeds()
     @Environment(\.scenePhase) private var scenePhase
 
     init() {
@@ -33,6 +34,7 @@ struct VelvetApp: App {
                 .environment(updates)
                 .environment(myList)
                 .environment(homeFeeds)
+                .environment(mangaFeeds)
                 .preferredColorScheme(.dark)
                 .onChange(of: scenePhase, initial: true) { _, phase in
                     // Send waiting logs before iOS suspends the app.
@@ -98,7 +100,7 @@ struct RootView: View {
     var body: some View {
         TabView(selection: tabSelection) {
             Tab(value: .home) { HomeView(showSettings: $showSettings, reselected: homeReselected) } label: { tabLabel("Home", image: Image(uiImage: TabIcon.home)) }
-            Tab(value: .books) { BooksView(reselected: booksReselected) } label: { tabLabel("Books", image: Image(uiImage: TabIcon.books)) }
+            Tab(value: .books) { BooksView(showSettings: $showSettings, reselected: booksReselected) } label: { tabLabel("Books", image: Image(uiImage: TabIcon.books)) }
             Tab(value: .myList) { MyListView() } label: { tabLabel("My List", image: Image(uiImage: TabIcon.myList)) }
             Tab(value: .downloads) { DownloadsView() } label: { tabLabel("Downloads", image: Image(uiImage: TabIcon.downloads)) }
                 // How many are still on their way.

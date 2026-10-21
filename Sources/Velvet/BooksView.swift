@@ -1,76 +1,88 @@
 import SwiftUI
 
-/// Manga, manhwa and manhua from Kitsu, laid out like Home: featured titles at the top you can
-/// swipe through, then rows. The drop-down picks where they're from, as Home's picks films or shows.
+/// Manga, manhwa and manhua from Kitsu, as Home is for films and shows: the same hero to swipe
+/// through, rows of covers with the same hold menu, the drop-down for which kind, and Settings.
 struct BooksView: View {
-    /// Bumped when the Books tab is tapped while already on it.
+    @Environment(UpdateService.self) private var updates
+    @Environment(MangaFeeds.self) private var feeds
+    /// Owned by RootView so the sheet survives the tab bar being rebuilt.
+    @Binding var showSettings: Bool
+    /// Bumped when the Books tab is tapped while already on Books.
     let reselected: Int
-    @State private var kind: MangaKind = .all
-    @State private var feeds = MangaFeeds()
-    @State private var path = NavigationPath()
     @State private var scrollPosition = ScrollPosition(edge: .top)
+    @State private var kind: MangaKind = .all
     @State private var atTop = true
+    @State private var stretch: CGFloat = 0
+    @State private var holdingButton = false
+    @State private var path = NavigationPath()
 
     private var feed: MangaFeed { feeds.feed(for: kind) }
+
+    private var updateBadge: Int {
+        if case .available = updates.status { 1 } else { 0 }
+    }
 
     var body: some View {
         NavigationStack(path: $path) {
             GeometryReader { geo in
-                ScrollView {
-                    VStack(alignment: .leading, spacing: 28) {
-                        MangaHero(items: feed.featured, loading: feed.rows.isEmpty && feed.error == nil, topInset: geo.safeAreaInsets.top)
-                            .id(kind)
-                            .transition(.opacity)
+            ScrollView {
+                VStack(alignment: .leading, spacing: 28) {
+                    // A fresh carousel per kind, cross-fading in, as Home's per category.
+                    ZStack {
+                        HeroCarousel(heroes: feed.heroes, placeholders: MangaFeed.heroCount, glow: feed.heroGlow,
+                                     loading: feed.heroes.isEmpty && feed.error == nil, stillLoading: feed.isLoadingHero,
+                                     stretch: stretch, holdingButton: $holdingButton) { hero in
+                            MangaHeroPage(manga: hero.manga, topInset: geo.safeAreaInsets.top)
+                        } actions: { hero in
+                            MangaHeroActions(manga: hero.manga, holdingButton: $holdingButton)
+                        }
+                        .geometryGroup()
+                        .id(kind)
+                        .transition(.opacity)
+                    }
+                    .animation(.easeInOut(duration: 0.35), value: kind)
 
-                        if let error = feed.error, feed.rows.isEmpty {
-                            ErrorState(message: error) { await feed.load() }
-                        } else if feed.rows.isEmpty {
-                            SkeletonRows()
-                        } else {
-                            ForEach(feed.rows) { row in
-                                MangaRow(title: row.title, items: row.items, ranked: row.ranked)
-                            }
+                    if let error = feed.error, feed.rows.isEmpty {
+                        ErrorState(message: error) { await feed.load() }
+                    } else if feed.rows.isEmpty {
+                        SkeletonRows()
+                    } else {
+                        ForEach(feed.rows) { row in
+                            MangaRow(title: row.title, items: row.items, ranked: row.ranked)
                         }
                     }
-                    .padding(.bottom, 24)
-                    .animation(.easeInOut(duration: 0.35), value: kind)
                 }
-                .scrollPosition($scrollPosition)
-                .scrollEdgeEffectStyle(.soft, for: .all)
-                .scrollEdgeEffectHidden(atTop, for: .top)
-                .onScrollGeometryChange(for: Bool.self) { $0.contentOffset.y + $0.contentInsets.top < 12 } action: { _, top in
-                    withAnimation(.easeOut(duration: 0.2)) { atTop = top }
-                }
-                .ignoresSafeArea(edges: .top)
+                .padding(.bottom, 24)
+            }
+            .scrollPosition($scrollPosition)
+            .scrollEdgeEffectStyle(.soft, for: .all)
+            .scrollEdgeEffectHidden(atTop, for: .top)
+            .scrollDisabled(holdingButton)
+            .onScrollGeometryChange(for: Bool.self) { $0.contentOffset.y + $0.contentInsets.top < 12 } action: { _, top in
+                withAnimation(.easeOut(duration: 0.2)) { atTop = top }
+            }
+            .onScrollGeometryChange(for: CGFloat.self) { max(0, -($0.contentOffset.y + $0.contentInsets.top)) } action: { _, pull in
+                stretch = pull
+            }
+            .ignoresSafeArea(edges: .top)
             }
             .background(Color.velvetBackground)
             .task(id: kind) { await feed.loadIfNeeded() }
             .toolbar {
                 ToolbarItem(placement: .topBarLeading) {
-                    Menu {
-                        Picker("Kind", selection: $kind.animation(.snappy)) {
-                            ForEach(MangaKind.allCases) { Text($0.rawValue).tag($0) }
-                        }
-                    } label: {
-                        DropdownLabel(title: kind == .all ? "Books" : kind.rawValue)
-                            .padding(.horizontal, 6)
-                    }
-                    .sensoryFeedback(.selection, trigger: kind)
+                    KindMenu(selection: $kind)
                 }
                 ToolbarItem(placement: .topBarTrailing) {
-                    NavigationLink(value: MangaSearchRoute()) {
-                        Image(systemName: "magnifyingglass")
-                    }
-                    .tint(.white)
-                    .accessibilityLabel("Search Books")
+                    Button("Settings", systemImage: "gearshape.fill") { showSettings = true }
+                        .tint(.white)
+                        .badge(updateBadge)
                 }
             }
             .navigationBarTitleDisplayMode(.inline)
             .navigationDestination(for: Manga.self) { MangaDetailView(manga: $0) }
-            .navigationDestination(for: MangaSearchRoute.self) { _ in MangaSearchView() }
             .environment(\.openManga) { path.append($0) }
         }
-        // Tapping Books again: back out of a page first, then scroll to the top.
+        // Tapping Books again, as Home: back out of a page first, then scroll to the top.
         .onChange(of: reselected) {
             if !path.isEmpty {
                 path = NavigationPath()
@@ -81,200 +93,68 @@ struct BooksView: View {
     }
 }
 
-extension EnvironmentValues {
-    /// Opens a manga's page on the Books stack (from the hero's Read when there's nowhere to read it).
-    @Entry var openManga: (@MainActor (Manga) -> Void)? = nil
-}
+/// All / Manga / Manhwa / Manhua as a drop-down in the top bar, as Home's categories.
+private struct KindMenu: View {
+    @Binding var selection: MangaKind
 
-// MARK: - Feed
-
-/// Each kind's page, loaded once and kept while the app runs, as Home's are.
-@MainActor
-@Observable
-final class MangaFeeds {
-    private var feeds: [MangaKind: MangaFeed] = [:]
-
-    func feed(for kind: MangaKind) -> MangaFeed {
-        if let feed = feeds[kind] { return feed }
-        let feed = MangaFeed(kind: kind)
-        feeds[kind] = feed
-        return feed
-    }
-}
-
-@MainActor
-@Observable
-final class MangaFeed {
-    struct Row: Identifiable {
-        let title: String
-        let items: [Manga]
-        let ranked: Bool
-        var id: String { title }
-    }
-
-    let kind: MangaKind
-    private(set) var rows: [Row] = []
-    /// The hero's titles: the top of what's trending, the ones with a cover.
-    private(set) var featured: [Manga] = []
-    private(set) var error: String?
-    private var loading = false
-
-    static let featuredCount = 6
-
-    init(kind: MangaKind) { self.kind = kind }
-
-    func loadIfNeeded() async {
-        guard rows.isEmpty, !loading else { return }
-        await load()
-    }
-
-    func load() async {
-        loading = true
-        defer { loading = false }
-        error = nil
-        do {
-            let filled = try await Kitsu.rows(Self.rows(for: kind))
-            withAnimation(.easeOut(duration: 0.3)) {
-                rows = filled.map { query, items in
-                    Row(title: query.title, items: query.ranked ? Array(items.prefix(10)) : items, ranked: query.ranked)
-                }
-                featured = Array((filled.first?.1 ?? []).filter { $0.cover != nil }.prefix(Self.featuredCount))
+    var body: some View {
+        Menu {
+            Picker("Kind", selection: $selection.animation(.snappy)) {
+                ForEach(MangaKind.allCases) { Text($0.rawValue).tag($0) }
             }
-        } catch {
-            self.error = error.localizedDescription
+        } label: {
+            DropdownLabel(title: selection == .all ? "Books" : selection.rawValue)
+                .padding(.horizontal, 6)
         }
-    }
-
-    /// The rows, in order; the first (what's trending) also gives the hero its titles.
-    private static func rows(for kind: MangaKind) -> [Kitsu.RowQuery] {
-        let noun = kind == .all ? "Manga" : kind.rawValue
-        // Every list is of this kind, and 20 long (Kitsu's most).
-        let only = (kind.subtype.map { "filter[subtype]=\($0)&" } ?? "") + "page[limit]=20"
-        let lastYear = Calendar.current.component(.year, from: .now) - 1
-        var rows: [Kitsu.RowQuery] = [
-            // Kitsu's trending list can't be narrowed to a kind; for one, it's what's most read now.
-            .init(title: "Top 10 \(noun) Today", ranked: true,
-                  path: kind == .all ? "/trending/manga?limit=20" : "/manga?\(only)&filter[status]=current&sort=-userCount"),
-            .init(title: "Popular Right Now", path: "/manga?\(only)&filter[status]=current&sort=-userCount"),
-            .init(title: "All-Time Favourites", path: "/manga?\(only)&sort=-favoritesCount"),
-            .init(title: "Highly Rated", path: "/manga?\(only)&filter[averageRating]=82..&sort=-userCount"),
-        ]
-        if kind == .all {
-            rows.append(.init(title: "Popular Manhwa", path: "/manga?filter[subtype]=manhwa&page[limit]=20&sort=-userCount"))
-        }
-        rows.append(.init(title: "New This Year", path: "/manga?\(only)&filter[year]=\(lastYear)..&sort=-userCount"))
-        for genre in ["Action", "Romance", "Fantasy", "Comedy", "Slice of Life", "Psychological", "Horror", "Sports", "Isekai"] {
-            let slug = genre.lowercased().replacingOccurrences(of: " ", with: "-")
-            rows.append(.init(title: genre, path: "/manga?\(only)&filter[categories]=\(slug)&sort=-userCount"))
-        }
-        rows.append(.init(title: "Completed Series", path: "/manga?\(only)&filter[status]=finished&sort=-userCount"))
-        return rows
+        .sensoryFeedback(.selection, trigger: selection)
     }
 }
 
 // MARK: - Hero
 
-/// The featured titles, swiped through like Home's: each one's cover large in the middle over a
-/// blurred wash of itself, with its name, kind and genres, and Info / Read under it.
-private struct MangaHero: View {
-    let items: [Manga]
-    let loading: Bool
-    let topInset: CGFloat
-    @State private var page: Int? = 0
-    @State private var swiping = false
-
-    private var current: Int { min(max(page ?? 0, 0), max(items.count - 1, 0)) }
-
-    var body: some View {
-        ZStack(alignment: .bottom) {
-            if items.isEmpty {
-                Color.velvetCard
-                    .shimmer()
-                    .mask { HeroBackdropFade() }
-                    .opacity(loading ? 1 : 0)
-            } else {
-                ScrollView(.horizontal) {
-                    HStack(spacing: 0) {
-                        ForEach(Array(items.enumerated()), id: \.element.id) { index, manga in
-                            MangaHeroPage(manga: manga, topInset: topInset)
-                                .containerRelativeFrame(.horizontal)
-                                .id(index)
-                        }
-                    }
-                    .scrollTargetLayout()
-                }
-                .scrollTargetBehavior(.paging)
-                .scrollPosition(id: $page)
-                .scrollIndicators(.hidden)
-                .onScrollPhaseChange { _, phase in swiping = phase.isScrolling }
-                .transaction { $0.animation = nil }
-
-                if items.count > 1 {
-                    PageDots(count: items.count, current: current)
-                        .padding(.bottom, 8)
-                }
-            }
-        }
-        .frame(maxWidth: .infinity)
-        .containerRelativeFrame(.vertical) { height, _ in height * 0.72 }
-        .sensoryFeedback(trigger: page) { _, _ in swiping ? .selection : nil }
-    }
-}
-
+/// One featured title's name and genres, as Home's `HeroPage` (manga have no logo art, so the name
+/// is set in Home's fallback type). The cover is drawn behind by the carousel.
 private struct MangaHeroPage: View {
     let manga: Manga
     let topInset: CGFloat
 
     var body: some View {
-        VStack(spacing: 12) {
-            Spacer(minLength: topInset + 8)
+        VStack(spacing: 14) {
+            Spacer(minLength: 0)
             NavigationLink(value: manga) {
-                RemoteImage(url: manga.cover, fallbackText: manga.title)
-                    .frame(width: 176, height: 264)
-                    .clipShape(.rect(cornerRadius: 10))
-                    .shadow(color: .black.opacity(0.5), radius: 18, y: 8)
+                Text(manga.title)
+                    .font(.largeTitle.weight(.black))
+                    .multilineTextAlignment(.center)
+                    .lineLimit(2)
+                    .minimumScaleFactor(0.6)
+                    .frame(maxWidth: 300)
+                    .shadow(color: .black.opacity(0.35), radius: 12)
             }
             .buttonStyle(.plain)
-            .padding(.bottom, 4)
-
-            Text(manga.title)
-                .font(.title2.weight(.bold))
-                .multilineTextAlignment(.center)
-                .lineLimit(2)
-                .minimumScaleFactor(0.7)
-                .padding(.horizontal, 24)
 
             // Kitsu's trending list comes without genres; the year stands in then.
             Text(([manga.kindLabel] + (manga.genres.isEmpty ? [manga.year.map(String.init)].compactMap { $0 } : Array(manga.genres.prefix(2))))
                 .joined(separator: " · "))
                 .font(.footnote.weight(.semibold))
                 .foregroundStyle(.white.opacity(0.85))
-
-            MangaHeroActions(manga: manga)
-                .padding(.top, 4)
         }
-        // Room for the page dots underneath.
-        .padding(.bottom, 34)
+        .padding(.horizontal)
+        .padding(.top, topInset + 4)
+        // Room for the buttons and page dots underneath.
+        .padding(.bottom, HeroActions.bottomInset + HeroActions.height + 14)
         .frame(maxWidth: .infinity, maxHeight: .infinity)
         .foregroundStyle(.white)
-        .background {
-            // The cover itself, blurred and dimmed, fading into the page.
-            RemoteImage(url: manga.cover)
-                .frame(maxWidth: .infinity, maxHeight: .infinity)
-                .blur(radius: 40, opaque: true)
-                .overlay(Color.black.opacity(0.35))
-                .clipped()
-                .mask { HeroBackdropFade() }
-        }
     }
 }
 
-/// Info and Read, round like Home's. Read opens the title where it's officially published (MANGA
-/// Plus, Webtoon…), or its page here when nowhere is known.
+/// Home's round buttons for a manga: Info, Read (where Home has Play) and My List.
 private struct MangaHeroActions: View {
     let manga: Manga
+    @Binding var holdingButton: Bool
     @Environment(\.openURL) private var openURL
     @Environment(\.openManga) private var openManga
+    @State private var shelf = MangaShelf.shared
+    @State private var listTaps = 0
     @State private var finding = false
 
     var body: some View {
@@ -284,11 +164,17 @@ private struct MangaHeroActions: View {
                     .frame(width: 54, height: 54)
                     .contentShape(.circle)
             }
-            .buttonStyle(.plain)
+            .buttonStyle(PressReporting(isPressed: $holdingButton))
             .glassEffect(.regular.interactive(), in: .circle)
-            .accessibilityLabel("About \(manga.title)")
 
-            Button(action: read) {
+            Button {
+                guard !finding else { return }
+                finding = true
+                Task {
+                    await MangaReading.read(manga, openURL: openURL, open: openManga)
+                    finding = false
+                }
+            } label: {
                 Group {
                     if finding {
                         ProgressView().tint(.black)
@@ -300,32 +186,32 @@ private struct MangaHeroActions: View {
                 .frame(width: 78, height: 78)
                 .contentShape(.circle)
             }
-            .buttonStyle(.plain)
+            .buttonStyle(PressReporting(isPressed: $holdingButton))
             .glassEffect(.regular.tint(.white).interactive(), in: .circle)
             .accessibilityLabel("Read \(manga.title)")
 
-            // Balances Info, so Read stays centred.
-            Color.clear.frame(width: 54, height: 54)
-        }
-    }
-
-    private func read() {
-        guard !finding else { return }
-        finding = true
-        Task {
-            defer { finding = false }
-            if let details = try? await Kitsu.details(manga), let link = details.bestReader {
-                openURL(link.url)
-            } else {
-                openManga?(manga)
+            Button {
+                shelf.toggle(manga)
+                listTaps += 1
+            } label: {
+                Image(systemName: shelf.contains(manga) ? "checkmark" : "plus")
+                    .font(.title3.bold())
+                    .contentTransition(.symbolEffect(.replace))
+                    .frame(width: 54, height: 54)
+                    .contentShape(.circle)
             }
+            .buttonStyle(PressReporting(isPressed: $holdingButton))
+            .glassEffect(.regular.interactive(), in: .circle)
+            .sensoryFeedback(.success, trigger: listTaps)
         }
+        .padding(.top, 6)
+        .foregroundStyle(.white)
     }
 }
 
 // MARK: - Rows and cards
 
-/// A titled row of covers, as on Home; each opens the title's page.
+/// A titled row of covers, as Home's `MediaRow`: tap to open, hold for the preview and menu.
 private struct MangaRow: View {
     let title: String
     let items: [Manga]
@@ -337,19 +223,19 @@ private struct MangaRow: View {
             ScrollView(.horizontal) {
                 LazyHStack(spacing: 10) {
                     ForEach(Array(items.enumerated()), id: \.element.id) { index, manga in
-                        NavigationLink(value: manga) {
+                        MangaHoldCard(manga: manga) {
                             if ranked {
                                 RankedMangaCard(manga: manga, rank: index + 1)
                             } else {
                                 MangaCover(manga: manga, width: PosterCard.rowWidth)
                             }
                         }
-                        .buttonStyle(.plain)
                     }
                 }
                 .padding(.horizontal)
             }
             .scrollIndicators(.hidden)
+            // Let a held card grow past the row's edges while it lifts, instead of being cut off.
             .scrollClipDisabled()
         }
     }
@@ -369,7 +255,7 @@ struct MangaCover: View {
     }
 }
 
-/// A cover filling its grid cell (search, More Like This).
+/// A cover filling its grid cell (My List, search, More Like This).
 struct MangaGridCover: View {
     let manga: Manga
 
@@ -405,60 +291,244 @@ private struct RankedMangaCard: View {
     }
 }
 
-// MARK: - Search
+// MARK: - Feed
 
-struct MangaSearchRoute: Hashable {}
+/// One MangaFeed per kind, owned by the app so loaded rows survive view rebuilds, as `HomeFeeds`.
+@MainActor
+@Observable
+final class MangaFeeds {
+    private let feeds = Dictionary(uniqueKeysWithValues: MangaKind.allCases.map { ($0, MangaFeed(kind: $0)) })
 
-/// Search Kitsu's manga by name.
-private struct MangaSearchView: View {
-    @State private var text = ""
-    @State private var results: [Manga] = []
-    @State private var searching = false
-    @State private var error: String?
+    func feed(for kind: MangaKind) -> MangaFeed { feeds[kind]! }
+}
 
-    var body: some View {
-        ScrollView {
-            if let error, results.isEmpty {
-                ContentUnavailableView("Couldn't Search", systemImage: "wifi.exclamationmark", description: Text(error))
-                    .padding(.top, 80)
-            } else if !text.isEmpty, !searching, results.isEmpty {
-                ContentUnavailableView.search(text: text)
-                    .padding(.top, 80)
-            } else {
-                LazyVGrid(columns: Array(repeating: GridItem(.flexible(), spacing: 8), count: 3), spacing: 8) {
-                    ForEach(results) { manga in
-                        NavigationLink(value: manga) { MangaGridCover(manga: manga) }
-                            .buttonStyle(.plain)
-                    }
+/// A kind's hero and rows, loaded as Home's `BrowseFeed` loads a category's: last launch's rows
+/// show at once (refreshed quietly when old), the hero and rows load side by side, failed rows
+/// retry until they arrive, and each featured title only appears once its artwork has.
+@MainActor
+@Observable
+final class MangaFeed {
+    struct Row: Identifiable {
+        let id: Int
+        let title: String
+        let ranked: Bool
+        let items: [Manga]
+    }
+
+    struct RowSpec {
+        let title: String
+        var ranked = false
+        let path: String
+    }
+
+    /// A featured title with its artwork, downloaded before it appears.
+    struct Hero: HeroContent {
+        let manga: Manga
+        let art: LoadedArt
+        var id: String { manga.id }
+    }
+
+    let kind: MangaKind
+    static let heroCount = 3
+    private(set) var heroes: [Hero] = []
+    private(set) var rows: [Row] = []
+    private(set) var isLoading = false
+    private(set) var error: String?
+    private(set) var isLoadingHero = false
+    /// A tiny cover of the upcoming hero, its glow while the full artwork downloads.
+    private(set) var heroGlow: UIImage?
+    private var failedRows: Set<Int> = []
+    private var isRetryingRows = false
+    /// What's trending, with artwork, that the hero is picked from.
+    private var heroPool: [Manga] = []
+    private var restored = false
+
+    init(kind: MangaKind) { self.kind = kind }
+
+    private var specs: [RowSpec] { Self.rows(for: kind) }
+
+    func loadIfNeeded() async {
+        if rows.isEmpty, !isLoading, !restored {
+            restored = true
+            if let snapshot = await MangaFeedStore.read(kind), snapshot.age < FeedStore.maxAge {
+                let specs = specs
+                rows = snapshot.rows.keys.sorted().compactMap { index in
+                    guard specs.indices.contains(index), let items = snapshot.rows[index] else { return nil }
+                    return Self.row(index, specs[index], items)
                 }
-                .padding(.horizontal)
-                .padding(.top, 8)
+                if heroPool.isEmpty { heroPool = snapshot.heroPool }
+                if !rows.isEmpty {
+                    if snapshot.age > FeedStore.refreshAge { await load() } else { await loadHero() }
+                    return
+                }
             }
         }
-        .background(Color.velvetBackground)
-        .navigationTitle("Search Books")
-        .navigationBarTitleDisplayMode(.inline)
-        .searchable(text: $text, placement: .navigationBarDrawer(displayMode: .always), prompt: "Manga, manhwa, manhua")
-        .task(id: text) {
-            let query = text.trimmingCharacters(in: .whitespaces)
-            guard !query.isEmpty else {
-                results = []
-                error = nil
+        if rows.isEmpty {
+            guard !isLoading else { return }
+            await load()
+        } else {
+            async let hero: Void = loadHero()
+            async let missing: Void = retryFailedRows(waitFirst: false)
+            _ = await (hero, missing)
+        }
+    }
+
+    func load() async {
+        isLoading = true
+        error = nil
+        defer { isLoading = false }
+        async let rowsLoaded: Void = loadRows()
+        async let heroLoaded: Void = loadHero()
+        _ = await (rowsLoaded, heroLoaded)
+    }
+
+    private func loadRows() async {
+        let specs = specs
+        let loaded = await withTaskGroup(of: (Int, [Manga]?).self) { group in
+            for (index, spec) in specs.enumerated() {
+                group.addTask { (index, try? await Kitsu.list(spec.path)) }
+            }
+            var results = [Int: [Manga]]()
+            for await (index, items) in group { results[index] = items }
+            return results
+        }
+        let newRows = specs.indices.compactMap { index in loaded[index].flatMap { Self.row(index, specs[index], $0) } }
+        if newRows.isEmpty {
+            error = "Couldn't load titles. Check your internet connection and try again."
+            return
+        }
+        rows = newRows
+        failedRows = Set(specs.indices.filter { loaded[$0] == nil })
+        save()
+        await retryFailedRows(waitFirst: true)
+    }
+
+    private func retryFailedRows(waitFirst: Bool) async {
+        guard !failedRows.isEmpty, !isRetryingRows else { return }
+        isRetryingRows = true
+        defer { isRetryingRows = false }
+        let specs = specs
+        var pause = 2.0
+        if waitFirst { try? await Task.sleep(for: .seconds(pause)) }
+        while !failedRows.isEmpty, !Task.isCancelled {
+            for index in failedRows.sorted() {
+                guard let items = try? await Kitsu.list(specs[index].path) else { continue }
+                failedRows.remove(index)
+                if let row = Self.row(index, specs[index], items) {
+                    withAnimation {
+                        rows.append(row)
+                        rows.sort { $0.id < $1.id }
+                    }
+                }
+            }
+            if failedRows.isEmpty { return }
+            pause = min(pause * 2, 15)
+            try? await Task.sleep(for: .seconds(pause))
+        }
+    }
+
+    private static func row(_ index: Int, _ spec: RowSpec, _ items: [Manga]) -> Row? {
+        let items = items.filter { $0.cover != nil }
+        return items.isEmpty ? nil : Row(id: index, title: spec.title, ranked: spec.ranked, items: spec.ranked ? Array(items.prefix(10)) : items)
+    }
+
+    /// As Home's: picks titles from what's trending and adds each once its artwork has arrived,
+    /// trying another with growing pauses if one fails, so the hero never sits empty.
+    func loadHero() async {
+        guard heroes.count < Self.heroCount, !isLoadingHero else { return }
+        isLoadingHero = true
+        defer { isLoadingHero = false }
+
+        var pause = 2.0
+        while heroes.count < Self.heroCount, !Task.isCancelled {
+            if heroPool.isEmpty {
+                heroPool = Array(((try? await Kitsu.list(specs[0].path)) ?? []).filter { $0.art != nil }.prefix(10))
+                if !heroPool.isEmpty { save() }
+            }
+            let shown = Set(heroes.map(\.id))
+            guard let pick = heroPool.filter({ !shown.contains($0.id) }).randomElement() else {
+                if heroPool.isEmpty { try? await Task.sleep(for: .seconds(pause)); pause = min(pause * 2, 15); continue }
                 return
             }
-            // Waits for a pause in typing, so each letter isn't a request.
-            try? await Task.sleep(for: .milliseconds(400))
-            guard !Task.isCancelled else { return }
-            searching = true
-            defer { searching = false }
-            do {
-                let found = try await Kitsu.search(query)
-                guard !Task.isCancelled else { return }
-                results = found
-                error = nil
-            } catch {
-                if !Task.isCancelled { self.error = error.localizedDescription }
+            if heroes.isEmpty, let glow = await LoadedArt.image(pick.thumb ?? pick.cover, maxPixel: 64) {
+                withAnimation(.easeInOut(duration: 0.4)) { heroGlow = glow }
             }
+            let art = await LoadedArt.load(artwork: pick.art, logo: nil)
+            if art.artwork != nil {
+                guard !Task.isCancelled else { return }
+                withAnimation(.easeInOut(duration: 0.35)) { heroes.append(Hero(manga: pick, art: art)) }
+                pause = 2
+            } else {
+                try? await Task.sleep(for: .seconds(pause))
+                pause = min(pause * 2, 15)
+            }
+        }
+    }
+
+    private func save() {
+        MangaFeedStore.write(MangaFeedStore.Snapshot(
+            saved: .now,
+            rows: Dictionary(uniqueKeysWithValues: rows.map { ($0.id, $0.items) }),
+            heroPool: heroPool
+        ), for: kind)
+    }
+
+    /// The rows, in order; the first (what's trending) also gives the hero its titles.
+    private static func rows(for kind: MangaKind) -> [RowSpec] {
+        let noun = kind == .all ? "Manga" : kind.rawValue
+        // Every list is of this kind, and 20 long (Kitsu's most).
+        let only = (kind.subtype.map { "filter[subtype]=\($0)&" } ?? "") + "page[limit]=20"
+        let lastYear = Calendar.current.component(.year, from: .now) - 1
+        var rows: [RowSpec] = [
+            // Kitsu's trending list can't be narrowed to a kind; for one, it's what's most read now.
+            .init(title: "Top 10 \(noun) Today", ranked: true,
+                  path: kind == .all ? "/trending/manga?limit=20" : "/manga?\(only)&filter[status]=current&sort=-userCount"),
+            .init(title: "Popular Right Now", path: "/manga?\(only)&filter[status]=current&sort=-userCount"),
+            .init(title: "All-Time Favourites", path: "/manga?\(only)&sort=-favoritesCount"),
+            .init(title: "Highly Rated", path: "/manga?\(only)&filter[averageRating]=82..&sort=-userCount"),
+        ]
+        if kind == .all {
+            rows.append(.init(title: "Popular Manhwa", path: "/manga?filter[subtype]=manhwa&page[limit]=20&sort=-userCount"))
+        }
+        rows.append(.init(title: "New This Year", path: "/manga?\(only)&filter[year]=\(lastYear)..&sort=-userCount"))
+        for genre in ["Action", "Romance", "Fantasy", "Comedy", "Slice of Life", "Psychological", "Horror", "Sports", "Isekai"] {
+            let slug = genre.lowercased().replacingOccurrences(of: " ", with: "-")
+            rows.append(.init(title: genre, path: "/manga?\(only)&filter[categories]=\(slug)&sort=-userCount"))
+        }
+        rows.append(.init(title: "Completed Series", path: "/manga?\(only)&filter[status]=finished&sort=-userCount"))
+        return rows
+    }
+}
+
+/// Each kind's rows as last loaded, saved in Caches, as Home's `FeedStore`.
+enum MangaFeedStore {
+    struct Snapshot: Codable, Sendable {
+        let saved: Date
+        let rows: [Int: [Manga]]
+        let heroPool: [Manga]
+        var age: TimeInterval { Date.now.timeIntervalSince(saved) }
+    }
+
+    private static func file(_ kind: MangaKind) -> URL {
+        FileManager.default.urls(for: .cachesDirectory, in: .userDomainMask)[0]
+            .appending(path: "Feeds", directoryHint: .isDirectory)
+            .appending(path: "Books-\(kind.rawValue).json")
+    }
+
+    static func read(_ kind: MangaKind) async -> Snapshot? {
+        let url = file(kind)
+        return await Task.detached(priority: .userInitiated) {
+            guard let data = try? Data(contentsOf: url) else { return nil }
+            return try? JSONDecoder().decode(Snapshot.self, from: data)
+        }.value
+    }
+
+    static func write(_ snapshot: Snapshot, for kind: MangaKind) {
+        let url = file(kind)
+        Task.detached(priority: .utility) {
+            guard let data = try? JSONEncoder().encode(snapshot) else { return }
+            try? FileManager.default.createDirectory(at: url.deletingLastPathComponent(), withIntermediateDirectories: true)
+            try? data.write(to: url, options: .atomic)
         }
     }
 }
