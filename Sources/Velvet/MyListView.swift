@@ -19,7 +19,6 @@ struct MyListView: View {
     @State private var creating = false
     @State private var dragging: ListSlot?
     @State private var folderTarget: UUID?
-    @State private var pageHeight: CGFloat = 0
 
     private var isEmpty: Bool {
         switch tab {
@@ -47,11 +46,7 @@ struct MyListView: View {
                     }
                 }
                 .padding(.bottom, 24)
-                // Fills the page, so all of the empty space below the titles can be held.
-                .frame(maxWidth: .infinity, minHeight: pageHeight, alignment: .top)
-                .background {
-                    if tab == .watchlist && !isEmpty { EditSpace(editing: $editing) }
-                }
+                .fillsPage(editing: $editing, holdable: tab == .watchlist && !isEmpty)
                 // A drag let go of somewhere other than a title ends here.
                 .onDrop(of: [.text], isTargeted: nil) { _ in
                     dragging = nil
@@ -59,7 +54,6 @@ struct MyListView: View {
                     return true
                 }
             }
-            .onGeometryChange(for: CGFloat.self) { $0.size.height } action: { pageHeight = $0 }
             // Empty: centred on the page, as on the Downloads page.
             .overlay {
                 if isEmpty { empty.allowsHitTesting(false) }
@@ -191,7 +185,6 @@ struct FolderView: View {
     @State private var dragging: String?
     @State private var renaming = false
     @State private var newName = ""
-    @State private var pageHeight: CGFloat = 0
 
     private var folder: ListFolder? { myList.folder(id) }
     private var items: [MediaItem] { folder.map(myList.items(in:)) ?? [] }
@@ -220,16 +213,12 @@ struct FolderView: View {
             .padding(.horizontal)
             .padding(.top, 8)
             .padding(.bottom, 24)
-            .frame(maxWidth: .infinity, minHeight: pageHeight, alignment: .top)
-            .background {
-                if !items.isEmpty { EditSpace(editing: $editing) }
-            }
+            .fillsPage(editing: $editing, holdable: !items.isEmpty)
             .onDrop(of: [.text], isTargeted: nil) { _ in
                 dragging = nil
                 return true
             }
         }
-        .onGeometryChange(for: CGFloat.self) { $0.size.height } action: { pageHeight = $0 }
         .overlay {
             if items.isEmpty {
                 ContentUnavailableView("Empty Folder", systemImage: "folder",
@@ -411,6 +400,19 @@ private struct EditSpace: View {
 }
 
 private extension View {
+    /// At least as tall as the page, so all of the empty space below the titles can be held. The
+    /// page's height comes from the scroll view rather than being measured, which could feed back
+    /// into the layout.
+    func fillsPage(editing: Binding<Bool>, holdable: Bool) -> some View {
+        ZStack(alignment: .top) {
+            Color.clear.containerRelativeFrame(.vertical)
+            frame(maxWidth: .infinity)
+        }
+        .background {
+            if holdable { EditSpace(editing: editing) }
+        }
+    }
+
     /// While arranging: a jiggle, a minus to take the tile away, and faded while it's being dragged.
     func editable(editing: Bool, seed: Int, dimmed: Bool, remove: @escaping () -> Void) -> some View {
         modifier(Jiggle(active: editing, seed: seed))
