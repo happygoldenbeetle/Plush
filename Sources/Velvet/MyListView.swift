@@ -118,13 +118,10 @@ struct MyListView: View {
         switch slot {
         case .title(let id):
             if let item = myList.item(withID: id) {
-                if editing {
-                    GridPoster(item: item)
-                } else {
-                    // Same hold preview and menu as Home (white items): My List,
-                    // Mark as Watched/Unwatched, Play Trailer, Share. Tap to open.
-                    HoldMenuCard(item: item) { GridPoster(item: item) }
-                }
+                // Same hold preview and menu as Home (white items): My List, Mark as
+                // Watched/Unwatched, Play Trailer, Share. Tap to open. Kept while arranging, so the
+                // poster isn't redrawn (a flash); the drag layer over it takes the touches then.
+                HoldMenuCard(item: item) { GridPoster(item: item) }
             }
         case .folder(let id):
             if let folder = myList.folder(id) {
@@ -219,13 +216,7 @@ struct FolderView: View {
         ScrollView {
             LazyVGrid(columns: listColumns, spacing: 8) {
                 ForEach(Array(items.enumerated()), id: \.element.id) { index, item in
-                    Group {
-                        if editing {
-                            GridPoster(item: item)
-                        } else {
-                            HoldMenuCard(item: item) { GridPoster(item: item) }
-                        }
-                    }
+                    HoldMenuCard(item: item) { GridPoster(item: item) }
                     .overlay {
                         if editing {
                             DragSource(id: item.id, picture: AnyView(GridPoster(item: item))) {
@@ -432,28 +423,26 @@ private struct Jiggle: ViewModifier {
     @State private var size: CGSize = .zero
 
     func body(content: Content) -> some View {
-        if active {
-            let period = 0.25 + Double(seed % 3) * 0.02
-            let phase = Double(seed) * 1.9
-            TimelineView(.animation) { context in
-                let t = context.date.timeIntervalSinceReferenceDate * 2 * .pi
-                let angle = 1.6 * sin(t / period + phase) * .pi / 180
-                let bob = 0.6 * sin(t / (period * 1.3) + phase)
-                // Where the top-left corner goes when the tile turns about its centre.
-                let x = -size.width / 2, y = -size.height / 2
-                let shiftX = x * cos(angle) - y * sin(angle) - x
-                let shiftY = x * sin(angle) + y * cos(angle) - y + bob
-                content
-                    .rotationEffect(.radians(angle))
-                    .offset(y: bob)
-                    .overlay(alignment: .topLeading) {
-                        minus.offset(x: shiftX - 7, y: shiftY - 7)
-                    }
-            }
-            .onGeometryChange(for: CGSize.self) { $0.size } action: { size = $0 }
-        } else {
+        let period = 0.25 + Double(seed % 3) * 0.02
+        let phase = Double(seed) * 1.9
+        // Always the same view, paused and still when not arranging: swapping views when it started
+        // or stopped redrew the tile, which flashed.
+        TimelineView(.animation(paused: !active)) { context in
+            let t = context.date.timeIntervalSinceReferenceDate * 2 * .pi
+            let angle = active ? 1.6 * sin(t / period + phase) * .pi / 180 : 0
+            let bob = active ? 0.6 * sin(t / (period * 1.3) + phase) : 0
+            // Where the top-left corner goes when the tile turns about its centre.
+            let x = -size.width / 2, y = -size.height / 2
+            let shiftX = x * cos(angle) - y * sin(angle) - x
+            let shiftY = x * sin(angle) + y * cos(angle) - y + bob
             content
+                .rotationEffect(.radians(angle))
+                .offset(y: bob)
+                .overlay(alignment: .topLeading) {
+                    if active { minus.offset(x: shiftX - 7, y: shiftY - 7) }
+                }
         }
+        .onGeometryChange(for: CGSize.self) { $0.size } action: { size = $0 }
     }
 
     private var minus: some View {
@@ -626,9 +615,12 @@ private struct DragSource: UIViewRepresentable {
             let parameters = UIDragPreviewParameters()
             parameters.backgroundColor = .clear
             parameters.visiblePath = UIBezierPath(roundedRect: CGRect(origin: .zero, size: picture.size), cornerRadius: 8)
-            let centre = CGPoint(x: view.bounds.midX, y: view.bounds.midY)
+            // In the window rather than the tile: the tile is hidden to leave a gap, and the
+            // picture went with it until the finger moved.
+            let container: UIView = view.window ?? view
+            let centre = view.convert(CGPoint(x: view.bounds.midX, y: view.bounds.midY), to: container)
             return UITargetedDragPreview(view: Self.pictureView(picture), parameters: parameters,
-                                         target: UIDragPreviewTarget(container: view, center: centre))
+                                         target: UIDragPreviewTarget(container: container, center: centre))
         }
 
         func dragInteraction(_ interaction: UIDragInteraction, session: any UIDragSession, didEndWith operation: UIDropOperation) {

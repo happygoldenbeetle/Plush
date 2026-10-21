@@ -1,6 +1,6 @@
 {
-  "build": 197,
-  "version": "1.0.197",
-  "notes": "Glass minus stays steady; upright drag picture; no plus",
+  "build": 198,
+  "version": "1.0.198",
+  "notes": "No flash entering or leaving arranging; picked-up title shows straight away",
   "ipa": "com.spotify.client.ipa"
 }
