@@ -46,7 +46,7 @@ struct MyListView: View {
                     }
                 }
                 .padding(.bottom, 24)
-                .fillsPage(editing: $editing, holdable: tab == .watchlist && !isEmpty)
+                .fillsPage(editing: $editing, holdable: tab == .watchlist && !isEmpty, dragging: !arranger.dragging.isEmpty)
                 .coordinateSpace(.named(arrangeSpace))
                 // The whole page is one drop target, so where the finger is decides what moves:
                 // between tiles, past the last one or below them all too.
@@ -72,6 +72,7 @@ struct MyListView: View {
                     ToolbarItem(placement: .topBarTrailing) {
                         if editing {
                             Button("Done", systemImage: "checkmark") { withAnimation(.snappy) { editing = false } }
+                                .disabled(!arranger.dragging.isEmpty)
                         } else {
                             Button("New Folder", systemImage: "folder.badge.plus", action: newFolder)
                         }
@@ -243,7 +244,7 @@ struct FolderView: View {
             .padding(.horizontal)
             .padding(.top, 8)
             .padding(.bottom, 24)
-            .fillsPage(editing: $editing, holdable: !items.isEmpty)
+            .fillsPage(editing: $editing, holdable: !items.isEmpty, dragging: !arranger.dragging.isEmpty)
             .coordinateSpace(.named(arrangeSpace))
             .onDrop(of: [.text], delegate: ArrangeDrop(arranger: arranger, order: folder?.itemIDs ?? []) { _ in
                 nil
@@ -277,6 +278,7 @@ struct FolderView: View {
                 ToolbarItem(placement: .topBarTrailing) {
                     Button("Done", systemImage: "checkmark") { withAnimation(.snappy) { editing = false } }
                         .labelStyle(.iconOnly)
+                        .disabled(!arranger.dragging.isEmpty)
                 }
             }
         }
@@ -400,6 +402,8 @@ private struct FolderNameField: View {
 /// The page's empty space: hold it to start arranging, tap it to stop.
 private struct EditSpace: View {
     @Binding var editing: Bool
+    /// Titles are being dragged: arranging can't end until they've landed.
+    var dragging = false
 
     var body: some View {
         Color.clear
@@ -407,7 +411,7 @@ private struct EditSpace: View {
             .onTapGesture {
                 // Also finishes a folder name being typed.
                 UIApplication.shared.sendAction(#selector(UIResponder.resignFirstResponder), to: nil, from: nil, for: nil)
-                if editing { withAnimation(.snappy) { editing = false } }
+                if editing && !dragging { withAnimation(.snappy) { editing = false } }
             }
             .onLongPressGesture(minimumDuration: 0.4) {
                 withAnimation(.snappy) { editing = true }
@@ -419,13 +423,13 @@ private extension View {
     /// At least as tall as the page, so all of the empty space below the titles can be held. The
     /// page's height comes from the scroll view rather than being measured, which could feed back
     /// into the layout.
-    func fillsPage(editing: Binding<Bool>, holdable: Bool) -> some View {
+    func fillsPage(editing: Binding<Bool>, holdable: Bool, dragging: Bool) -> some View {
         ZStack(alignment: .top) {
             Color.clear.containerRelativeFrame(.vertical)
             frame(maxWidth: .infinity)
         }
         .background {
-            if holdable { EditSpace(editing: editing) }
+            if holdable { EditSpace(editing: editing, dragging: dragging) }
         }
     }
 
@@ -433,7 +437,7 @@ private extension View {
     /// empty gap, as on the Home Screen, until it's let go.
     func editable(editing: Bool, seed: Int, dimmed: Bool, remove: @escaping () -> Void) -> some View {
         modifier(Jiggle(active: editing, seed: seed, remove: remove))
-            .opacity(editing && dimmed ? 0 : 1)
+            .opacity(dimmed ? 0 : 1)
     }
 }
 
@@ -731,13 +735,9 @@ private struct DragSource: UIViewRepresentable {
             return item
         }
 
-        /// How big titles tapped into a drag are carried, against their size in the grid.
-        private static let carriedScale: CGFloat = 0.6
-
-        private static func pictureView(_ picture: UIImage, size: CGSize? = nil) -> UIImageView {
+        private static func pictureView(_ picture: UIImage) -> UIImageView {
             let view = UIImageView(image: picture)
-            view.contentMode = .scaleAspectFill
-            view.frame = CGRect(origin: .zero, size: size ?? picture.size)
+            view.frame = CGRect(origin: .zero, size: picture.size)
             view.layer.cornerRadius = 8
             view.clipsToBounds = true
             return view
@@ -765,22 +765,29 @@ private struct DragSource: UIViewRepresentable {
             // ours: the picture flies from the tile to the finger, and its copy in the drag (blank
             // until then) shows as it arrives.
             if let view = interaction.view, let window = view.window, let picture, let start = Self.spot(of: view) {
-                item.previewProvider = { UIDragPreview(view: Self.blank(picture.size)) }
+                // Its copy in the drag is this picture, hidden until the flight lands and then
+                // shown in place. Swapping in a new picture instead made UIKit rebuild the whole
+                // stack, fading every title in it out and back in.
+                let copy = Self.pictureView(picture)
+                copy.alpha = 0
+                item.previewProvider = { UIDragPreview(view: copy) }
                 let flyer = Self.pictureView(picture)
                 flyer.center = start.center
                 flyer.transform = start.transform
                 window.addSubview(flyer)
                 let finger = session.location(in: window)
-                // Shrinks to the size titles are carried at on the way, so it arrives that size
-                // (arriving full size, it sat there big while UIKit shrank its copy afterwards).
-                let carried = CGSize(width: picture.size.width * Self.carriedScale, height: picture.size.height * Self.carriedScale)
                 UIView.animate(springDuration: 0.38, bounce: 0.12) {
                     flyer.center = finger
-                    flyer.transform = CGAffineTransform(scaleX: Self.carriedScale, y: Self.carriedScale)
+                    // The size UIKit carries pictures at (about 0.81 of the tile in recordings), so
+                    // it arrives already small rather than shrinking after.
+                    flyer.transform = CGAffineTransform(scaleX: 0.81, y: 0.81)
                 } completion: { _ in
-                    item.previewProvider = { UIDragPreview(view: Self.pictureView(picture, size: carried)) }
-                    // Fades as UIKit's copy takes over, so there's no blank moment between them.
-                    UIView.animate(withDuration: 0.2) { flyer.alpha = 0 } completion: { _ in flyer.removeFromSuperview() }
+                    UIView.animate(withDuration: 0.12) {
+                        copy.alpha = 1
+                        flyer.alpha = 0
+                    } completion: { _ in
+                        flyer.removeFromSuperview()
+                    }
                 }
             }
             parent.join()
