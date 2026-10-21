@@ -741,9 +741,13 @@ private struct DragSource: UIViewRepresentable {
 
         func dragInteraction(_ interaction: UIDragInteraction, itemsForBeginning session: any UIDragSession) -> [UIDragItem] {
             let item = item(interaction)
+            joinedLater = false
             parent.join()
             return [item]
         }
+
+        /// Tapped into a drag already going, rather than picked up.
+        private var joinedLater = false
 
         func dragInteraction(
             _ interaction: UIDragInteraction,
@@ -752,8 +756,33 @@ private struct DragSource: UIViewRepresentable {
         ) -> [UIDragItem] {
             guard !session.items.contains(where: { $0.localObject as? String == parent.id }) else { return [] }
             let item = item(interaction)
+            joinedLater = true
+            // UIKit puts a tile tapped into a drag straight at the finger, so the flight there is
+            // ours: the picture flies from the tile to the finger, and its copy in the drag (blank
+            // until then) shows as it arrives.
+            if let view = interaction.view, let window = view.window, let picture, let start = Self.spot(of: view) {
+                item.previewProvider = { UIDragPreview(view: Self.blank(picture.size)) }
+                let flyer = Self.pictureView(picture)
+                flyer.center = start.center
+                flyer.transform = start.transform
+                window.addSubview(flyer)
+                let finger = session.location(in: window)
+                UIView.animate(springDuration: 0.38, bounce: 0.12) {
+                    flyer.center = finger
+                    flyer.transform = .identity
+                } completion: { _ in
+                    item.previewProvider = { UIDragPreview(view: Self.pictureView(picture)) }
+                    flyer.removeFromSuperview()
+                }
+            }
             parent.join()
             return [item]
+        }
+
+        private static func blank(_ size: CGSize) -> UIView {
+            let view = UIView(frame: CGRect(origin: .zero, size: size))
+            view.backgroundColor = .clear
+            return view
         }
 
         func dragInteraction(
@@ -765,11 +794,13 @@ private struct DragSource: UIViewRepresentable {
                   let target = Self.spot(of: view) else { return nil }
             let parameters = UIDragPreviewParameters()
             parameters.backgroundColor = .clear
+            // A tile tapped into the drag makes its own flight (above): nothing to lift.
+            if joinedLater {
+                return UITargetedDragPreview(view: Self.blank(picture.size), parameters: parameters, target: target)
+            }
             parameters.visiblePath = UIBezierPath(roundedRect: CGRect(origin: .zero, size: picture.size), cornerRadius: 8)
             // The picture is put on screen over the tile (in the window: the tile itself is hidden
-            // to leave a gap) and lifted from there. A picture that wasn't on screen lifted fine
-            // for the first tile, but tiles tapped into the drag had nowhere to fly from and
-            // appeared at the finger. It's taken away once the lift is done.
+            // to leave a gap) and lifted from there; it's taken away once the lift is done.
             let stand = Self.pictureView(picture)
             stand.center = target.center
             stand.transform = target.transform

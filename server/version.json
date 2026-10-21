@@ -1,6 +1,6 @@
 {
-  "build": 205,
-  "version": "1.0.205",
-  "notes": "Tapped titles fly to the drag; checkmark Done; pencil Rename",
+  "build": 206,
+  "version": "1.0.206",
+  "notes": "Tapped titles fly to your finger",
   "ipa": "com.spotify.client.ipa"
 }
