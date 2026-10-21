@@ -1,6 +1,27 @@
 import SwiftUI
 import UIKit
 
+/// A named group of saved titles on the Watchlist, like a Home Screen folder.
+struct ListFolder: Codable, Identifiable, Hashable, Sendable {
+    var id = UUID()
+    var name: String
+    /// Saved titles' ids (`MediaItem.id`), in the folder's own order.
+    var itemIDs: [String] = []
+}
+
+/// One spot on the Watchlist grid: a saved title or a folder.
+enum ListSlot: Codable, Hashable, Identifiable, Sendable {
+    case title(String)
+    case folder(UUID)
+
+    var id: String {
+        switch self {
+        case .title(let id): "title-" + id
+        case .folder(let id): "folder-" + id.uuidString
+        }
+    }
+}
+
 /// The user's saved titles ("My List") and the ones they've watched, persisted on the phone.
 /// Marking a title watched moves it out of the saved list, so each title is in one place.
 @MainActor
@@ -9,12 +30,21 @@ final class MyList {
     static let shared = MyList()
     private(set) var items: [MediaItem] = []
     private(set) var watched: [MediaItem] = []
+    /// The Watchlist's folders, each holding saved titles.
+    private(set) var folders: [ListFolder] = []
+    /// The Watchlist as arranged by hand: titles outside folders, and the folders. New titles go first.
+    private(set) var layout: [ListSlot] = []
     private static let key = "VelvetMyList"
     private static let watchedKey = "VelvetWatched"
+    private static let foldersKey = "VelvetListFolders"
+    private static let layoutKey = "VelvetListLayout"
 
     init() {
         items = Self.read(Self.key)
         watched = Self.read(Self.watchedKey)
+        folders = Self.decode([ListFolder].self, Self.foldersKey) ?? []
+        layout = Self.decode([ListSlot].self, Self.layoutKey) ?? []
+        tidy()
     }
 
 
@@ -37,6 +67,7 @@ final class MyList {
             save()
         }
         Self.write(watched, Self.watchedKey)
+        arrange()
     }
 
     private static func read(_ key: String) -> [MediaItem] {
@@ -64,10 +95,122 @@ final class MyList {
             if isWatched(item) { toggleWatched(item) }
         }
         save()
+        arrange()
     }
 
     private func save() {
         Self.write(items, Self.key)
+    }
+
+    // MARK: Arranging the Watchlist
+
+    func item(withID id: String) -> MediaItem? { items.first { $0.id == id } }
+
+    func folder(_ id: UUID) -> ListFolder? { folders.first { $0.id == id } }
+
+    func items(in folder: ListFolder) -> [MediaItem] { folder.itemIDs.compactMap(item(withID:)) }
+
+    /// A new folder where the first chosen title was (else first), holding the chosen titles.
+    @discardableResult
+    func createFolder(named name: String, with ids: [String]) -> UUID {
+        let trimmed = name.trimmingCharacters(in: .whitespacesAndNewlines)
+        let folder = ListFolder(name: trimmed.isEmpty ? "New Folder" : trimmed)
+        let spot = ids.lazy.compactMap { self.layout.firstIndex(of: .title($0)) }.first ?? 0
+        folders.append(folder)
+        layout.insert(.folder(folder.id), at: min(spot, layout.count))
+        for id in ids { place(id, in: folder.id) }
+        arrange()
+        return folder.id
+    }
+
+    func rename(_ folderID: UUID, to name: String) {
+        let trimmed = name.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !trimmed.isEmpty, let i = folders.firstIndex(where: { $0.id == folderID }) else { return }
+        folders[i].name = trimmed
+        arrange()
+    }
+
+    /// The folder goes; its titles stay on the Watchlist where it was.
+    func deleteFolder(_ folderID: UUID) {
+        guard let i = folders.firstIndex(where: { $0.id == folderID }) else { return }
+        let ids = folders[i].itemIDs
+        folders.remove(at: i)
+        let spot = layout.firstIndex(of: .folder(folderID)) ?? 0
+        layout.removeAll { $0 == .folder(folderID) }
+        layout.insert(contentsOf: ids.map(ListSlot.title), at: min(spot, layout.count))
+        arrange()
+    }
+
+    func move(_ id: String, into folderID: UUID) {
+        place(id, in: folderID)
+        arrange()
+    }
+
+    /// Back onto the Watchlist, just after its folder.
+    func takeOut(_ id: String, of folderID: UUID) {
+        guard let i = folders.firstIndex(where: { $0.id == folderID }) else { return }
+        folders[i].itemIDs.removeAll { $0 == id }
+        let spot = layout.firstIndex(of: .folder(folderID)).map { $0 + 1 } ?? 0
+        layout.insert(.title(id), at: min(spot, layout.count))
+        arrange()
+    }
+
+    /// Drag to rearrange: `slot` takes `target`'s place.
+    func moveSlot(_ slot: ListSlot, to target: ListSlot) {
+        guard let from = layout.firstIndex(of: slot), let to = layout.firstIndex(of: target), from != to else { return }
+        layout.move(fromOffsets: IndexSet(integer: from), toOffset: to > from ? to + 1 : to)
+        storeArrangement()
+    }
+
+    func moveInFolder(_ folderID: UUID, _ id: String, to target: String) {
+        guard let i = folders.firstIndex(where: { $0.id == folderID }),
+              let from = folders[i].itemIDs.firstIndex(of: id), let to = folders[i].itemIDs.firstIndex(of: target), from != to else { return }
+        folders[i].itemIDs.move(fromOffsets: IndexSet(integer: from), toOffset: to > from ? to + 1 : to)
+        storeArrangement()
+    }
+
+    /// Out of wherever it was and onto the end of the folder.
+    private func place(_ id: String, in folderID: UUID) {
+        for i in folders.indices { folders[i].itemIDs.removeAll { $0 == id } }
+        layout.removeAll { $0 == .title(id) }
+        if let i = folders.firstIndex(where: { $0.id == folderID }) { folders[i].itemIDs.append(id) }
+    }
+
+    private func arrange() {
+        tidy()
+        storeArrangement()
+    }
+
+    /// Keeps folders and the layout in step with the saved titles: removed titles drop out, each
+    /// title is in one place, and newly saved ones go first.
+    private func tidy() {
+        let saved = Set(items.map(\.id))
+        var inFolders = Set<String>()
+        for i in folders.indices {
+            folders[i].itemIDs = folders[i].itemIDs.filter { saved.contains($0) && inFolders.insert($0).inserted }
+        }
+        let folderIDs = Set(folders.map(\.id))
+        var seen = Set<ListSlot>()
+        var arranged = layout.filter { slot in
+            guard seen.insert(slot).inserted else { return false }
+            switch slot {
+            case .title(let id): return saved.contains(id) && !inFolders.contains(id)
+            case .folder(let id): return folderIDs.contains(id)
+            }
+        }
+        let newcomers = items.map(\.id).filter { !inFolders.contains($0) && !seen.contains(.title($0)) }
+        arranged.insert(contentsOf: newcomers.map(ListSlot.title), at: 0)
+        arranged += folders.map { ListSlot.folder($0.id) }.filter { !seen.contains($0) }
+        layout = arranged
+    }
+
+    private func storeArrangement() {
+        if let data = try? JSONEncoder().encode(folders) { UserDefaults.standard.set(data, forKey: Self.foldersKey) }
+        if let data = try? JSONEncoder().encode(layout) { UserDefaults.standard.set(data, forKey: Self.layoutKey) }
+    }
+
+    private static func decode<T: Decodable>(_ type: T.Type, _ key: String) -> T? {
+        UserDefaults.standard.data(forKey: key).flatMap { try? JSONDecoder().decode(type, from: $0) }
     }
 }
 
