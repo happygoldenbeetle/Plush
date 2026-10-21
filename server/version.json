@@ -1,6 +1,6 @@
 {
-  "build": 203,
-  "version": "1.0.203",
-  "notes": "Smooth lift; tapped titles fly to your finger",
+  "build": 204,
+  "version": "1.0.204",
+  "notes": "Log how tapped titles join a drag",
   "ipa": "com.spotify.client.ipa"
 }

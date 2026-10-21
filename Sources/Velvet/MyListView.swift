@@ -742,6 +742,7 @@ private struct DragSource: UIViewRepresentable {
             withTouchAt point: CGPoint
         ) -> [UIDragItem] {
             guard !session.items.contains(where: { $0.localObject as? String == parent.id }) else { return [] }
+            RemoteLog.info("arrange", "adding \(parent.id) to a drag of \(session.items.count)")
             let item = item(interaction)
             parent.join()
             return [item]
@@ -752,6 +753,7 @@ private struct DragSource: UIViewRepresentable {
             previewForLifting item: UIDragItem,
             session: any UIDragSession
         ) -> UITargetedDragPreview? {
+            RemoteLog.info("arrange", "lift preview for \(item.localObject as? String ?? "?"), drag of \(session.items.count), picture \(picture != nil)")
             guard let view = interaction.view, let picture else { return nil }
             let parameters = UIDragPreviewParameters()
             parameters.backgroundColor = .clear
@@ -792,6 +794,19 @@ private struct DragSource: UIViewRepresentable {
             willAnimateCancelWith animator: any UIDragAnimating
         ) {
             animator.addCompletion { [weak self] _ in self?.parent.land() }
+        }
+
+        func dragInteraction(
+            _ interaction: UIDragInteraction,
+            session: any UIDragSession,
+            willAdd items: [UIDragItem],
+            for addingInteraction: UIDragInteraction
+        ) {
+            RemoteLog.info("arrange", "will add \(items.count) to a drag of \(session.items.count), same tile \(addingInteraction === interaction)")
+        }
+
+        func dragInteraction(_ interaction: UIDragInteraction, willAnimateLiftWith animator: any UIDragAnimating, session: any UIDragSession) {
+            RemoteLog.info("arrange", "lift animation, drag of \(session.items.count)")
         }
 
         func dragInteraction(_ interaction: UIDragInteraction, session: any UIDragSession, didEndWith operation: UIDropOperation) {
