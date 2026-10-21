@@ -50,10 +50,7 @@ struct MyListView: View {
                 .padding(.bottom, 24)
                 .fillsPage(editing: $editing, holdable: tab == .watchlist && !isEmpty)
                 // A drag let go of somewhere other than a title ends here.
-                .onDrop(of: [.text], delegate: EndDrop {
-                    dragging = []
-                    folderTarget = nil
-                })
+                .onDrop(of: [.text], delegate: EndDrop())
             }
             // Empty: centred on the page, as on the Downloads page.
             .overlay {
@@ -237,7 +234,7 @@ struct FolderView: View {
             .padding(.top, 8)
             .padding(.bottom, 24)
             .fillsPage(editing: $editing, holdable: !items.isEmpty)
-            .onDrop(of: [.text], delegate: EndDrop { dragging = [] })
+            .onDrop(of: [.text], delegate: EndDrop())
         }
         .overlay {
             if items.isEmpty {
@@ -441,7 +438,14 @@ private struct Jiggle: ViewModifier {
                 .rotationEffect(.radians(angle))
                 .offset(y: bob)
                 .overlay(alignment: .topLeading) {
-                    if active { minus.offset(x: shiftX - 11, y: shiftY - 11) }
+                    if active {
+                        // Placed by layout rather than an offset, so it grows and shrinks about its
+                        // own centre on the corner (an offset one scaled about a point inside).
+                        minus
+                            .alignmentGuide(.leading) { $0.width / 2 - shiftX }
+                            .alignmentGuide(.top) { $0.height / 2 - shiftY }
+                            .transition(.scale.combined(with: .opacity))
+                    }
                 }
         }
         .onGeometryChange(for: CGSize.self) { $0.size } action: { size = $0 }
@@ -457,20 +461,15 @@ private struct Jiggle: ViewModifier {
         }
         .buttonStyle(.plain)
         .accessibilityLabel("Remove")
-        .transition(.scale.combined(with: .opacity))
     }
 }
 
-/// Letting go of a drag anywhere else on the page: put back, as a move (a copy shows a green plus).
+/// Letting go anywhere else on the page. Not a drop (no green plus): the picture flies back into the
+/// title's spot (`DragSource`).
 private struct EndDrop: DropDelegate {
-    let end: () -> Void
+    func dropUpdated(info: DropInfo) -> DropProposal? { DropProposal(operation: .cancel) }
 
-    func dropUpdated(info: DropInfo) -> DropProposal? { DropProposal(operation: .move) }
-
-    func performDrop(info: DropInfo) -> Bool {
-        end()
-        return true
-    }
+    func performDrop(info: DropInfo) -> Bool { false }
 }
 
 /// Dragging over a Watchlist tile: one tile swaps places with it, and titles held over a folder go
@@ -498,7 +497,12 @@ private struct SlotDrop: DropDelegate {
         if case .folder(let id) = slot, folderTarget == id { folderTarget = nil }
     }
 
-    func dropUpdated(info: DropInfo) -> DropProposal? { DropProposal(operation: .move) }
+    /// Only into a folder is a drop; anywhere else the titles were already moved as the finger went,
+    /// and letting go flies the picture into its spot.
+    func dropUpdated(info: DropInfo) -> DropProposal? {
+        if case .folder(let id) = slot, folderTarget == id { return DropProposal(operation: .move) }
+        return DropProposal(operation: .cancel)
+    }
 
     func performDrop(info: DropInfo) -> Bool {
         if case .folder(let id) = slot, folderTarget == id {
@@ -522,12 +526,10 @@ private struct FolderItemDrop: DropDelegate {
         withAnimation(.snappy) { list.moveInFolder(folderID, dragging[0], to: itemID) }
     }
 
-    func dropUpdated(info: DropInfo) -> DropProposal? { DropProposal(operation: .move) }
+    /// Moved already as the finger went; letting go flies the picture into its spot.
+    func dropUpdated(info: DropInfo) -> DropProposal? { DropProposal(operation: .cancel) }
 
-    func performDrop(info: DropInfo) -> Bool {
-        dragging = []
-        return true
-    }
+    func performDrop(info: DropInfo) -> Bool { false }
 }
 
 /// A tile drawn for the drag, with UIKit (SwiftUI's `ImageRenderer` left the posters out, a grey card).
@@ -673,6 +675,18 @@ private struct DragSource: UIViewRepresentable {
             let centre = view.convert(CGPoint(x: view.bounds.midX, y: view.bounds.midY), to: container)
             return UITargetedDragPreview(view: Self.pictureView(picture), parameters: parameters,
                                          target: UIDragPreviewTarget(container: container, center: centre))
+        }
+
+        /// Let go: the picture flies into the tile's spot (where it's been moved to) and the tile
+        /// shows again as it lands.
+        func dragInteraction(
+            _ interaction: UIDragInteraction,
+            previewForCancelling item: UIDragItem,
+            withDefault defaultPreview: UITargetedDragPreview
+        ) -> UITargetedDragPreview? {
+            guard let view = interaction.view, let window = view.window else { return defaultPreview }
+            let centre = view.convert(CGPoint(x: view.bounds.midX, y: view.bounds.midY), to: window)
+            return defaultPreview.retargetedPreview(with: UIDragPreviewTarget(container: window, center: centre))
         }
 
         func dragInteraction(_ interaction: UIDragInteraction, session: any UIDragSession, didEndWith operation: UIDropOperation) {

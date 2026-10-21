@@ -1,6 +1,6 @@
 {
-  "build": 199,
-  "version": "1.0.199",
-  "notes": "Minus on the corner; dragged titles show their poster",
+  "build": 200,
+  "version": "1.0.200",
+  "notes": "Minus shrinks on the corner; dropped titles fly into place",
   "ipa": "com.spotify.client.ipa"
 }
