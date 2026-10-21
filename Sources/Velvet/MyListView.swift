@@ -685,42 +685,6 @@ private extension UIFont {
     }
 }
 
-/// Keeps a picture over the finger while it fades out, then removes it.
-@MainActor
-private final class FingerFollower: NSObject {
-    private let view: UIView
-    private let session: any UIDragSession
-    private weak var window: UIWindow?
-    private var link: CADisplayLink?
-    private let started = CACurrentMediaTime()
-    private static let fade: CFTimeInterval = 0.8
-    /// Each one keeps itself alive until it's done.
-    private static var running: Set<FingerFollower> = []
-
-    init(_ view: UIView, session: any UIDragSession, window: UIWindow) {
-        self.view = view
-        self.session = session
-        self.window = window
-    }
-
-    func start() {
-        Self.running.insert(self)
-        let link = CADisplayLink(target: self, selector: #selector(step))
-        link.add(to: .main, forMode: .common)
-        self.link = link
-    }
-
-    @objc private func step() {
-        let progress = min((CACurrentMediaTime() - started) / Self.fade, 1)
-        if let window { view.center = session.location(in: window) }
-        view.alpha = 1 - progress * progress
-        guard progress >= 1 else { return }
-        link?.invalidate()
-        view.removeFromSuperview()
-        Self.running.remove(self)
-    }
-}
-
 /// Picks a tile up while arranging. UIKit's drag rather than SwiftUI's `onDrag`, so that, as on the
 /// Home Screen, tapping other tiles mid-drag gathers them under the finger.
 private struct DragSource: UIViewRepresentable {
@@ -771,13 +735,9 @@ private struct DragSource: UIViewRepresentable {
             return item
         }
 
-        /// How big titles tapped into a drag are carried, against their size in the grid.
-        private static let carriedScale: CGFloat = 0.6
-
-        private static func pictureView(_ picture: UIImage, size: CGSize? = nil) -> UIImageView {
+        private static func pictureView(_ picture: UIImage) -> UIImageView {
             let view = UIImageView(image: picture)
-            view.contentMode = .scaleAspectFill
-            view.frame = CGRect(origin: .zero, size: size ?? picture.size)
+            view.frame = CGRect(origin: .zero, size: picture.size)
             view.layer.cornerRadius = 8
             view.clipsToBounds = true
             return view
@@ -805,23 +765,27 @@ private struct DragSource: UIViewRepresentable {
             // ours: the picture flies from the tile to the finger, and its copy in the drag (blank
             // until then) shows as it arrives.
             if let view = interaction.view, let window = view.window, let picture, let start = Self.spot(of: view) {
-                item.previewProvider = { UIDragPreview(view: Self.blank(picture.size)) }
+                // Its copy in the drag is this picture, hidden until the flight lands and then
+                // shown in place. Swapping in a new picture instead made UIKit rebuild the whole
+                // stack, fading every title in it out and back in.
+                let copy = Self.pictureView(picture)
+                copy.alpha = 0
+                item.previewProvider = { UIDragPreview(view: copy) }
                 let flyer = Self.pictureView(picture)
                 flyer.center = start.center
                 flyer.transform = start.transform
                 window.addSubview(flyer)
                 let finger = session.location(in: window)
-                // Shrinks to the size titles are carried at on the way, so it arrives that size
-                // (arriving full size, it sat there big while UIKit shrank its copy afterwards).
-                let carried = CGSize(width: picture.size.width * Self.carriedScale, height: picture.size.height * Self.carriedScale)
                 UIView.animate(springDuration: 0.38, bounce: 0.12) {
                     flyer.center = finger
-                    flyer.transform = CGAffineTransform(scaleX: Self.carriedScale, y: Self.carriedScale)
+                    flyer.transform = .identity
                 } completion: { _ in
-                    item.previewProvider = { UIDragPreview(view: Self.pictureView(picture, size: carried)) }
-                    // UIKit fades its copy in slowly (it showed as a ghost for most of a second), so
-                    // the picture stays over the finger and fades out at the same pace.
-                    FingerFollower(flyer, session: session, window: window).start()
+                    UIView.animate(withDuration: 0.12) {
+                        copy.alpha = 1
+                        flyer.alpha = 0
+                    } completion: { _ in
+                        flyer.removeFromSuperview()
+                    }
                 }
             }
             parent.join()

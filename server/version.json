@@ -1,6 +1,6 @@
 {
-  "build": 208,
-  "version": "1.0.208",
-  "notes": "Tapped titles stay solid as they join; no early tiles when finishing",
+  "build": 209,
+  "version": "1.0.209",
+  "notes": "Stack no longer fades when a title joins",
   "ipa": "com.spotify.client.ipa"
 }
