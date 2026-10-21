@@ -731,9 +731,13 @@ private struct DragSource: UIViewRepresentable {
             return item
         }
 
-        private static func pictureView(_ picture: UIImage) -> UIImageView {
+        /// How big titles tapped into a drag are carried, against their size in the grid.
+        private static let carriedScale: CGFloat = 0.6
+
+        private static func pictureView(_ picture: UIImage, size: CGSize? = nil) -> UIImageView {
             let view = UIImageView(image: picture)
-            view.frame = CGRect(origin: .zero, size: picture.size)
+            view.contentMode = .scaleAspectFill
+            view.frame = CGRect(origin: .zero, size: size ?? picture.size)
             view.layer.cornerRadius = 8
             view.clipsToBounds = true
             return view
@@ -767,12 +771,16 @@ private struct DragSource: UIViewRepresentable {
                 flyer.transform = start.transform
                 window.addSubview(flyer)
                 let finger = session.location(in: window)
+                // Shrinks to the size titles are carried at on the way, so it arrives that size
+                // (arriving full size, it sat there big while UIKit shrank its copy afterwards).
+                let carried = CGSize(width: picture.size.width * Self.carriedScale, height: picture.size.height * Self.carriedScale)
                 UIView.animate(springDuration: 0.38, bounce: 0.12) {
                     flyer.center = finger
-                    flyer.transform = .identity
+                    flyer.transform = CGAffineTransform(scaleX: Self.carriedScale, y: Self.carriedScale)
                 } completion: { _ in
-                    item.previewProvider = { UIDragPreview(view: Self.pictureView(picture)) }
-                    flyer.removeFromSuperview()
+                    item.previewProvider = { UIDragPreview(view: Self.pictureView(picture, size: carried)) }
+                    // Fades as UIKit's copy takes over, so there's no blank moment between them.
+                    UIView.animate(withDuration: 0.2) { flyer.alpha = 0 } completion: { _ in flyer.removeFromSuperview() }
                 }
             }
             parent.join()
