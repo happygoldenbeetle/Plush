@@ -70,6 +70,7 @@ struct RootView: View {
     /// Build the user already answered the alert for, so it doesn't pop up again on every check.
     @State private var dismissedBuild: Int?
     @State private var showSettings = false
+    @State private var reading = MangaReading.shared
     /// Bumped when the already-selected tab is tapped again (Home scrolls up, Search focuses its field).
     @State private var homeReselected = 0
     @State private var searchReselected = 0
@@ -112,6 +113,8 @@ struct RootView: View {
         .id(showTabLabels)
         .tint(TabBarColor.decode(tabBarColor) ?? .velvetRed)
         .tabBarMinimizeBehavior(.never)
+        // Every Read, from any tab.
+        .fullScreenCover(item: $reading.chapter) { MangaReaderView(chapter: $0) }
         .overlay(alignment: .bottom) {
             // Debug readout (Settings → App), floating just above the tab bar on every tab.
             if showMemoryMeter {

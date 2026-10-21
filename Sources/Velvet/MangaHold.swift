@@ -31,15 +31,43 @@ extension EnvironmentValues {
     @Entry var openManga: (@MainActor (Manga) -> Void)? = nil
 }
 
-/// Opens a manga where it's officially published, else its page here.
+/// The chapter open in the reader, over every tab; each Read sets it.
 @MainActor
-enum MangaReading {
-    static func read(_ manga: Manga, openURL: OpenURLAction, open: ((Manga) -> Void)?) async {
-        if let reader = try? await Kitsu.details(manga).bestReader {
-            openURL(reader.url)
-        } else {
-            open?(manga)
+@Observable
+final class MangaReading {
+    static let shared = MangaReading()
+    var chapter: ReaderChapter?
+
+    /// For now every Read opens the sample comic, until a source is connected.
+    static func read(_ manga: Manga) {
+        shared.chapter = SampleComic.chapter()
+    }
+}
+
+/// Pepper&Carrot by David Revoy (CC BY 4.0, peppercarrot.com), a free comic with plain page
+/// addresses: what every Read opens while the reader is worked on. Three episodes, one after
+/// another, so Next Chapter has somewhere to go.
+enum SampleComic {
+    private static let episodes: [(number: Int, folder: String, name: String, pages: Int)] = [
+        (2, "ep02_Rainbow-potions", "Rainbow Potions", 7),
+        (3, "ep03_The-secret-ingredients", "The Secret Ingredients", 9),
+        (6, "ep06_The-Potion-Contest", "The Potion Contest", 11),
+    ]
+
+    static func chapter(_ index: Int = 0) -> ReaderChapter {
+        let episode = episodes[index]
+        let number = String(format: "%02d", episode.number)
+        let urls = (0..<episode.pages).compactMap { page in
+            URL(string: "https://www.peppercarrot.com/0_sources/\(episode.folder)/low-res/en_Pepper-and-Carrot_by-David-Revoy_E\(number)P\(String(format: "%02d", page)).jpg")
         }
+        let following = index + 1 < episodes.count ? index + 1 : nil
+        return ReaderChapter(
+            id: "sample-\(number)",
+            title: "Episode \(episode.number): \(episode.name)",
+            subtitle: "Pepper&Carrot by David Revoy (CC BY)",
+            pages: { _ in urls },
+            next: following.map { following in { @Sendable in chapter(following) } }
+        )
     }
 }
 
@@ -52,7 +80,6 @@ struct MangaHoldCard<Card: View>: UIViewRepresentable {
     var remove: (@MainActor () -> Void)?
     @ViewBuilder let card: () -> Card
 
-    @Environment(\.openURL) private var openURL
     @Environment(\.openManga) private var openManga
 
     init(manga: Manga, remove: (@MainActor () -> Void)? = nil, @ViewBuilder card: @escaping () -> Card) {
@@ -164,8 +191,7 @@ struct MangaHoldCard<Card: View>: UIViewRepresentable {
             let saved = shelf.contains(manga)
             let read = UIAction(title: "Read", image: UIImage(systemName: "book.fill")) { [weak self] _ in
                 guard let self else { return }
-                let manga = manga, openURL = parent.openURL, open = parent.openManga
-                Task { await MangaReading.read(manga, openURL: openURL, open: open) }
+                MangaReading.read(manga)
             }
             let toggle = UIAction(
                 title: saved ? "Remove from My List" : "Add to My List",

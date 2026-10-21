@@ -1,10 +1,9 @@
 import SwiftUI
 
-/// A manga's page: its cover over a blurred wash of itself, Read (where it's officially published),
+/// A manga's page: its cover over a blurred wash of itself, Read,
 /// what it's about, its facts, and More Like This.
 struct MangaDetailView: View {
     let manga: Manga
-    @Environment(\.openURL) private var openURL
     @State private var details: MangaDetails?
     @State private var error: String?
     @State private var expanded = false
@@ -109,38 +108,17 @@ struct MangaDetailView: View {
 
     // MARK: Read
 
-    /// To where it's officially published: one button for one place, a menu for several.
-    @ViewBuilder
+    /// Opens the reader, as the hero's Read.
     private var read: some View {
-        if let details {
-            let readers = details.readers
-            if readers.count > 1 {
-                Menu {
-                    ForEach(readers, id: \.self) { link in
-                        Button(link.language.map { "\(link.site) (\($0))" } ?? link.site) { openURL(link.url) }
-                    }
-                } label: {
-                    readLabel("Read", icon: "book.fill")
-                }
-            } else if let link = readers.first {
-                Button { openURL(link.url) } label: { readLabel("Read on \(link.site)", icon: "book.fill") }
-            } else {
-                // Where to read comes from AniList, which is sometimes switched off.
-                readLabel(details.readersUnavailable ? "Reading Links Unavailable" : "No Official Reader Listed",
-                          icon: "book.closed", muted: true)
-            }
-        } else {
-            readLabel("Read", icon: "book.fill").redacted(reason: .placeholder).shimmer()
+        Button { MangaReading.read(manga) } label: {
+            Label("Read", systemImage: "book.fill")
+                .font(.headline)
+                .foregroundStyle(.black)
+                .frame(maxWidth: .infinity)
+                .frame(height: 50)
+                .background(.white, in: .capsule)
         }
-    }
-
-    private func readLabel(_ title: String, icon: String, muted: Bool = false) -> some View {
-        Label(title, systemImage: icon)
-            .font(.headline)
-            .foregroundStyle(muted ? .secondary : Color.black)
-            .frame(maxWidth: .infinity)
-            .frame(height: 50)
-            .background(muted ? Color.velvetFill : .white, in: .capsule)
+        .buttonStyle(.plain)
     }
 
     // MARK: About

@@ -130,11 +130,8 @@ private struct MangaHeroPage: View {
 private struct MangaHeroActions: View {
     let manga: Manga
     @Binding var holdingButton: Bool
-    @Environment(\.openURL) private var openURL
-    @Environment(\.openManga) private var openManga
     @State private var shelf = MangaShelf.shared
     @State private var listTaps = 0
-    @State private var finding = false
 
     var body: some View {
         HStack(spacing: 30) {
@@ -147,21 +144,11 @@ private struct MangaHeroActions: View {
             .glassEffect(.regular.interactive(), in: .circle)
 
             Button {
-                guard !finding else { return }
-                finding = true
-                Task {
-                    await MangaReading.read(manga, openURL: openURL, open: openManga)
-                    finding = false
-                }
+                MangaReading.read(manga)
             } label: {
-                Group {
-                    if finding {
-                        ProgressView().tint(.black)
-                    } else {
-                        Image(systemName: "book.fill").font(.title.bold())
-                    }
-                }
-                .foregroundStyle(.black)
+                Image(systemName: "book.fill")
+                    .font(.title.bold())
+                    .foregroundStyle(.black)
                 .frame(width: 78, height: 78)
                 .contentShape(.circle)
             }
