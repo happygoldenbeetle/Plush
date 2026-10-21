@@ -33,9 +33,7 @@ struct MyListView: View {
                     .padding(.horizontal)
                     .sensoryFeedback(.selection, trigger: tab)
 
-                    if items.isEmpty {
-                        empty.padding(.top, 60)
-                    } else {
+                    if !items.isEmpty {
                         LazyVGrid(columns: columns, spacing: 8) {
                             // Same hold preview and menu as Home (white items): My List,
                             // Mark as Watched/Unwatched, Play Trailer, Share. Tap to open.
@@ -48,6 +46,10 @@ struct MyListView: View {
                     }
                 }
                 .padding(.bottom, 24)
+            }
+            // Empty: centred on the page, as on the Downloads page.
+            .overlay {
+                if items.isEmpty { empty.allowsHitTesting(false) }
             }
             .background(Color.velvetBackground)
             .scrollEdgeEffectStyle(.soft, for: .all)

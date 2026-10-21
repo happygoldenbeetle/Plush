@@ -1,6 +1,6 @@
 {
-  "build": 187,
-  "version": "1.0.187",
-  "notes": "Books icon in the tab bar",
+  "build": 188,
+  "version": "1.0.188",
+  "notes": "White Try Again buttons; My List empty state centred",
   "ipa": "com.spotify.client.ipa"
 }

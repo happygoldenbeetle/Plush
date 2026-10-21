@@ -120,7 +120,7 @@ struct PlaybackScreen: View {
                         Button("Close", action: close)
                             .buttonStyle(.bordered).tint(.white)
                         Button("Try Again") { attempt += 1 }
-                            .buttonStyle(.borderedProminent).tint(.velvetRed)
+                            .buttonStyle(.borderedProminent).tint(.white).foregroundStyle(.black)
                     }
                 }
                 .padding(28)

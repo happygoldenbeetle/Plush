@@ -440,9 +440,11 @@ struct ErrorState: View {
         } description: {
             Text(message)
         } actions: {
+            // White, like the player's buttons, rather than the accent red.
             Button("Try Again") { Task { await retry() } }
                 .buttonStyle(.borderedProminent)
-                .tint(.velvetRed)
+                .tint(.white)
+                .foregroundStyle(.black)
         }
     }
 }
