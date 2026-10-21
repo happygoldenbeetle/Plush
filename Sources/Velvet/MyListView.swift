@@ -50,7 +50,7 @@ struct MyListView: View {
                 .coordinateSpace(.named(arrangeSpace))
                 // The whole page is one drop target, so where the finger is decides what moves:
                 // between tiles, past the last one or below them all too.
-                .onDrop(of: [.text], delegate: ArrangeDrop(arranger: arranger, order: myList.layout) { slot in
+                .onDrop(of: [.text], delegate: ArrangeDrop(arranger: arranger, screen: listScreen, order: myList.layout) { slot in
                     if case .folder(let id) = slot { id } else { nil }
                 } canFile: { slot in
                     if case .title = slot { true } else { false }
@@ -58,6 +58,10 @@ struct MyListView: View {
                     myList.moveSlots(slots, over: target)
                 } file: { slots, folderID in
                     for case .title(let id) in slots { myList.move(id, into: folderID) }
+                } open: { folderID, slots in
+                    // Held over a folder: it opens with the titles in it, still under the finger.
+                    withAnimation(.snappy) { for case .title(let id) in slots { myList.move(id, into: folderID) } }
+                    path.append(FolderRoute(id: folderID))
                 })
             }
             // Empty: centred on the page, as on the Downloads page.
@@ -85,7 +89,8 @@ struct MyListView: View {
             .onChange(of: tab) { editing = false }
             .onChange(of: isEmpty) { if isEmpty { editing = false } }
             .navigationDestination(for: MediaItem.self) { DetailView(item: $0) }
-            .navigationDestination(for: FolderRoute.self) { FolderView(id: $0.id) }
+            // Arranging is one state across the Watchlist and its folders, and so is a drag.
+            .navigationDestination(for: FolderRoute.self) { FolderView(id: $0.id, editing: $editing, arranger: arranger) }
         }
         // On the stack, so titles in folders open too.
         .environment(\.openTitle) { path.append($0) }
@@ -100,6 +105,8 @@ struct MyListView: View {
                         if editing {
                             DragSource(id: slot.id, picture: still(slot)) {
                                 arranger.join(slot)
+                            } letGo: {
+                                arranger.letGo()
                             } land: {
                                 arranger.land(slot)
                             } end: {
@@ -114,7 +121,7 @@ struct MyListView: View {
                     }
             }
         }
-        .onGeometryChange(for: CGRect.self) { $0.frame(in: .named(arrangeSpace)) } action: { arranger.grid = $0 }
+        .onGeometryChange(for: CGRect.self) { $0.frame(in: .named(arrangeSpace)) } action: { arranger.grids[listScreen] = $0 }
         .padding(.horizontal)
     }
 
@@ -201,19 +208,24 @@ struct MyListView: View {
 
 private let listColumns = Array(repeating: GridItem(.flexible(), spacing: 8), count: 3)
 
+/// The Watchlist's own grid, for `Arranger.grids` (folders' grids go by their ids).
+private let listScreen = "watchlist"
+
 /// Opens a folder of the Watchlist.
 struct FolderRoute: Hashable {
     let id: UUID
 }
 
 /// One folder's titles. Hold on empty space to arrange them; the minus takes a title back out
-/// onto the Watchlist.
+/// onto the Watchlist, and so does dragging it off the page (up to the bar), which closes the folder
+/// with the title still under the finger. Arranging here is arranging on the Watchlist too.
 struct FolderView: View {
     let id: UUID
+    @Binding var editing: Bool
+    /// The Watchlist's, so a drag carries on across opening and closing the folder.
+    let arranger: Arranger<ListSlot>
     @Environment(MyList.self) private var myList
     @Environment(\.dismiss) private var dismiss
-    @State private var editing = false
-    @State private var arranger = Arranger<String>()
 
     private var folder: ListFolder? { myList.folder(id) }
     private var items: [MediaItem] { folder.map(myList.items(in:)) ?? [] }
@@ -222,36 +234,49 @@ struct FolderView: View {
         ScrollView {
             LazyVGrid(columns: listColumns, spacing: 8) {
                 ForEach(Array(items.enumerated()), id: \.element.id) { index, item in
+                    let slot = ListSlot.title(item.id)
                     HoldMenuCard(item: item) { GridPoster(item: item) }
                         .overlay {
                             if editing {
-                                DragSource(id: item.id, picture: .poster(item.posterURL)) {
-                                    arranger.join(item.id)
+                                DragSource(id: slot.id, picture: .poster(item.posterURL)) {
+                                    arranger.join(slot)
+                                } letGo: {
+                                    arranger.letGo()
                                 } land: {
-                                    arranger.land(item.id)
+                                    arranger.land(slot)
                                 } end: {
                                     arranger.end()
                                 } tap: {}
                             }
                         }
-                        .editable(editing: editing, seed: index, dimmed: arranger.dragging.contains(item.id)) {
+                        .editable(editing: editing, seed: index, dimmed: arranger.dragging.contains(slot)) {
                             withAnimation(.snappy) { myList.takeOut(item.id, of: id) }
                         }
                 }
             }
-            .onGeometryChange(for: CGRect.self) { $0.frame(in: .named(arrangeSpace)) } action: { arranger.grid = $0 }
+            .onGeometryChange(for: CGRect.self) { $0.frame(in: .named(arrangeSpace)) } action: { arranger.grids[id] = $0 }
             .padding(.horizontal)
             .padding(.top, 8)
             .padding(.bottom, 24)
             .fillsPage(editing: $editing, holdable: !items.isEmpty)
             .coordinateSpace(.named(arrangeSpace))
-            .onDrop(of: [.text], delegate: ArrangeDrop(arranger: arranger, order: folder?.itemIDs ?? []) { _ in
+            .onDrop(of: [.text], delegate: ArrangeDrop(
+                arranger: arranger, screen: id, order: (folder?.itemIDs ?? []).map(ListSlot.title)
+            ) { _ in
                 nil
             } canFile: { _ in
                 false
-            } move: { ids, target in
-                myList.moveInFolder(id, ids, over: target)
-            } file: { _, _ in })
+            } move: { slots, target in
+                myList.moveInFolder(id, Self.titles(slots), over: target.flatMap { Self.titles([$0]).first })
+            } file: { _, _ in
+            } leave: { slots in
+                // Only those still here: the page can report leaving again as it closes.
+                let ids = Self.titles(slots).filter { folder?.itemIDs.contains($0) == true }
+                guard !ids.isEmpty else { return }
+                // Reversed, as each goes just after the folder: they keep their order.
+                withAnimation(.snappy) { for title in ids.reversed() { myList.takeOut(title, of: id) } }
+                dismiss()
+            })
         }
         .overlay {
             if items.isEmpty {
@@ -281,10 +306,12 @@ struct FolderView: View {
             }
         }
         .tint(.white)
-        .sensoryFeedback(.impact(weight: .medium), trigger: editing) { _, now in now }
-        .onChange(of: items.isEmpty) { if items.isEmpty { editing = false } }
         // Deleted: back to My List.
         .onChange(of: folder == nil) { if folder == nil { dismiss() } }
+    }
+
+    private static func titles(_ slots: [ListSlot]) -> [String] {
+        slots.compactMap { if case .title(let id) = $0 { id } else { nil } }
     }
 }
 
@@ -502,6 +529,8 @@ private let arrangeSpace = "arrange"
 /// - past the last tile, or below them all, the dragged tiles go to the end;
 /// - above the grid (the tabs), nothing moves.
 /// Several tiles gathered into one drag move together, in the order they were picked up.
+/// Across screens, as on the Home Screen: titles held over a folder for a moment open it and go in,
+/// and titles dragged off a folder's page close it and come back out, still under the finger.
 @MainActor
 @Observable
 final class Arranger<Item: Hashable> {
@@ -509,17 +538,33 @@ final class Arranger<Item: Hashable> {
     private(set) var dragging: [Item] = []
     /// The folder the titles go into if let go now.
     var folderTarget: UUID?
-    /// Where the grid is on the page, to tell which tile the finger is over.
-    @ObservationIgnored var grid: CGRect = .zero
+    /// Where each screen's grid is on its page, to tell which tile the finger is over.
+    @ObservationIgnored var grids: [AnyHashable: CGRect] = [:]
+    /// Let go: the pictures are flying home, so nothing more moves or opens.
+    @ObservationIgnored private var released = false
     @ObservationIgnored private var waiting: (spot: Int, task: Task<Void, Never>)?
+    @ObservationIgnored private var springing: Task<Void, Never>?
+    @ObservationIgnored private var leaving: Task<Void, Never>?
 
     private static var columns: Int { 3 }
     private static var spacing: CGFloat { 8 }
     /// How long the finger rests over a spot before the tiles move.
     private static var dwell: Duration { .milliseconds(180) }
+    /// How long titles rest over a folder before it opens.
+    private static var springDelay: Duration { .milliseconds(650) }
+    /// How long the finger stays off a folder's page before it closes (going back on keeps it open).
+    private static var leaveDelay: Duration { .milliseconds(300) }
 
     func join(_ item: Item) {
+        if dragging.isEmpty { released = false }
         if !dragging.contains(item) { dragging.append(item) }
+    }
+
+    func letGo() {
+        released = true
+        settle()
+        springing?.cancel()
+        leaving?.cancel()
     }
 
     /// Its picture has flown back into its spot: show the tile.
@@ -530,7 +575,10 @@ final class Arranger<Item: Hashable> {
     func end() {
         dragging = []
         folderTarget = nil
+        released = false
         settle()
+        springing?.cancel()
+        leaving?.cancel()
     }
 
     func settle() {
@@ -538,11 +586,38 @@ final class Arranger<Item: Hashable> {
         waiting = nil
     }
 
+    /// No folder is lit any more, and none opens.
+    func unmarkFolder() {
+        springing?.cancel()
+        springing = nil
+        if folderTarget != nil { withAnimation(.snappy) { folderTarget = nil } }
+    }
+
+    /// The finger left a folder's page: unless it comes back, the folder closes.
+    func leaveSoon(_ leave: @escaping ([Item]) -> Void) {
+        guard !dragging.isEmpty, !released else { return }
+        leaving?.cancel()
+        leaving = Task { [weak self] in
+            try? await Task.sleep(for: Self.leaveDelay)
+            guard let self, !Task.isCancelled, !self.dragging.isEmpty, !self.released else { return }
+            self.leaving = nil
+            self.settle()
+            leave(self.dragging)
+        }
+    }
+
+    /// The finger is on a page.
+    func stay() {
+        leaving?.cancel()
+        leaving = nil
+    }
+
     func hover(
-        at point: CGPoint, order: [Item], folder: (Item) -> UUID?, canFile: (Item) -> Bool,
-        move: @escaping ([Item], Item?) -> Void
+        at point: CGPoint, on screen: AnyHashable, order: [Item], folder: (Item) -> UUID?, canFile: (Item) -> Bool,
+        move: @escaping ([Item], Item?) -> Void, open: ((UUID, [Item]) -> Void)?
     ) {
-        guard !dragging.isEmpty, grid.width > 0 else { return }
+        let grid = grids[screen] ?? .zero
+        guard !dragging.isEmpty, !released, grid.width > 0 else { return }
         let spacing = Self.spacing, columns = Self.columns
         let width = (grid.width - spacing * CGFloat(columns - 1)) / CGFloat(columns)
         let rows = max(1, (order.count + columns - 1) / columns)
@@ -550,7 +625,7 @@ final class Arranger<Item: Hashable> {
         let x = point.x - grid.minX, y = point.y - grid.minY
         // Above the grid: leave everything where it is.
         guard y >= -spacing else {
-            folderTarget = nil
+            unmarkFolder()
             settle()
             return
         }
@@ -559,28 +634,45 @@ final class Arranger<Item: Hashable> {
         let spot = row * columns + column
         // Past the last tile or below them all: to the end.
         guard spot < order.count else {
-            folderTarget = nil
+            unmarkFolder()
             wait(at: Int.max) { move($0, nil) }
             return
         }
         let target = order[spot]
         // Over the gap the dragged tiles left: they're already there.
         guard !dragging.contains(target) else {
-            folderTarget = nil
+            unmarkFolder()
             settle()
             return
         }
-        // Over a folder's middle: into it on letting go.
+        // Over a folder's middle: into it on letting go, or, after a moment, it opens with them in
+        // it (only titles go in folders, so only a drag of nothing but titles opens one).
         let across = (x - CGFloat(column) * (width + spacing)) / width
         let down = (y - CGFloat(row) * (height + spacing)) / height
         if let id = folder(target), dragging.contains(where: canFile),
            (0.2...0.8).contains(across), (0.15...0.85).contains(down) {
             settle()
-            if folderTarget != id { withAnimation(.snappy) { folderTarget = id } }
+            if folderTarget != id {
+                withAnimation(.snappy) { folderTarget = id }
+                springing?.cancel()
+                springing = nil
+                if let open, dragging.allSatisfy(canFile) { spring(into: id, open) }
+            }
             return
         }
-        if folderTarget != nil { withAnimation(.snappy) { folderTarget = nil } }
+        unmarkFolder()
         wait(at: spot) { move($0, target) }
+    }
+
+    private func spring(into id: UUID, _ open: @escaping (UUID, [Item]) -> Void) {
+        springing = Task { [weak self] in
+            try? await Task.sleep(for: Self.springDelay)
+            guard let self, !Task.isCancelled, self.folderTarget == id, !self.dragging.isEmpty, !self.released else { return }
+            self.springing = nil
+            self.folderTarget = nil
+            self.settle()
+            open(id, self.dragging)
+        }
     }
 
     /// Moves the tiles once the finger has rested on the same spot for a moment.
@@ -602,20 +694,32 @@ final class Arranger<Item: Hashable> {
 /// Only letting go over a folder is a real drop, the titles shrinking into it.
 private struct ArrangeDrop<Item: Hashable>: DropDelegate {
     let arranger: Arranger<Item>
+    /// Which grid this page is, in `Arranger.grids`.
+    let screen: AnyHashable
     let order: [Item]
     let folder: (Item) -> UUID?
     let canFile: (Item) -> Bool
     let move: ([Item], Item?) -> Void
     let file: ([Item], UUID) -> Void
+    /// Titles held over a folder: open it with them in it.
+    var open: ((UUID, [Item]) -> Void)?
+    /// The finger stayed off the page (a folder's): take the titles out and close it.
+    var leave: (([Item]) -> Void)?
+
+    func dropEntered(info: DropInfo) {
+        arranger.stay()
+    }
 
     func dropUpdated(info: DropInfo) -> DropProposal? {
-        arranger.hover(at: info.location, order: order, folder: folder, canFile: canFile, move: move)
+        arranger.stay()
+        arranger.hover(at: info.location, on: screen, order: order, folder: folder, canFile: canFile, move: move, open: open)
         return DropProposal(operation: arranger.folderTarget == nil ? .cancel : .move)
     }
 
     func dropExited(info: DropInfo) {
         arranger.settle()
-        arranger.folderTarget = nil
+        arranger.unmarkFolder()
+        if let leave { arranger.leaveSoon(leave) }
     }
 
     func performDrop(info: DropInfo) -> Bool {
@@ -689,6 +793,8 @@ private struct DragSource: UIViewRepresentable {
     let picture: DragPicture
     /// The tile was picked up, or tapped into a drag already going.
     let join: () -> Void
+    /// The finger let go; the picture is about to fly home.
+    let letGo: () -> Void
     /// Its picture has flown back into its spot.
     let land: () -> Void
     let end: () -> Void
@@ -703,11 +809,13 @@ private struct DragSource: UIViewRepresentable {
         drag.isEnabled = true  // off by default on iPhone
         view.addInteraction(drag)
         view.addGestureRecognizer(UITapGestureRecognizer(target: context.coordinator, action: #selector(Coordinator.tapped)))
+        Coordinator.tiles.setObject(view, forKey: id as NSString)
         return view
     }
 
     func updateUIView(_ view: UIView, context: Context) {
         context.coordinator.parent = self
+        Coordinator.tiles.setObject(view, forKey: id as NSString)
     }
 
     @MainActor
@@ -715,6 +823,22 @@ private struct DragSource: UIViewRepresentable {
         var parent: DragSource
 
         init(parent: DragSource) { self.parent = parent }
+
+        /// Each tile's drag layer by id, so a picture flies home to its tile wherever that is now: a
+        /// title dragged into or out of a folder has a new tile on the other page, the one it was
+        /// picked up from gone.
+        static let tiles = NSMapTable<NSString, UIView>.strongToWeakObjects()
+
+        /// The layers with titles in the drag, kept until it ends: a tile picked up in a folder and
+        /// carried out (or the other way) is gone from the page, but its layer still hears how the
+        /// drag ends and lands its picture.
+        private static var carrying: Set<Coordinator> = []
+        private var held: UIView?
+
+        private func carry(_ interaction: UIDragInteraction) {
+            held = interaction.view
+            Self.carrying.insert(self)
+        }
 
         @objc func tapped() { parent.tap() }
 
@@ -741,6 +865,7 @@ private struct DragSource: UIViewRepresentable {
 
         func dragInteraction(_ interaction: UIDragInteraction, itemsForBeginning session: any UIDragSession) -> [UIDragItem] {
             let item = item(interaction)
+            carry(interaction)
             parent.join()
             return [item]
         }
@@ -752,6 +877,7 @@ private struct DragSource: UIViewRepresentable {
         ) -> [UIDragItem] {
             guard !session.items.contains(where: { $0.localObject as? String == parent.id }) else { return [] }
             let item = item(interaction)
+            carry(interaction)
             parent.join()
             return [item]
         }
@@ -804,7 +930,10 @@ private struct DragSource: UIViewRepresentable {
             previewForCancelling item: UIDragItem,
             withDefault defaultPreview: UITargetedDragPreview
         ) -> UITargetedDragPreview? {
-            guard let view = interaction.view, let target = Self.spot(of: view) else { return defaultPreview }
+            let home = (item.localObject as? String)
+                .flatMap { Self.tiles.object(forKey: $0 as NSString) }
+                .flatMap { $0.window == nil ? nil : $0 } ?? interaction.view
+            guard let home, let target = Self.spot(of: home) else { return defaultPreview }
             return defaultPreview.retargetedPreview(with: target)
         }
 
@@ -815,6 +944,7 @@ private struct DragSource: UIViewRepresentable {
             item: UIDragItem,
             willAnimateCancelWith animator: any UIDragAnimating
         ) {
+            parent.letGo()
             animator.addCompletion { [weak self] _ in self?.parent.land() }
         }
 
@@ -825,6 +955,11 @@ private struct DragSource: UIViewRepresentable {
         func dragInteraction(_ interaction: UIDragInteraction, session: any UIDragSession, didEndWith operation: UIDropOperation) {
             clearStandIns()
             parent.end()
+            // Next turn, so pictures still landing finish first.
+            DispatchQueue.main.async {
+                Self.carrying.forEach { $0.held = nil }
+                Self.carrying = []
+            }
         }
     }
 }
