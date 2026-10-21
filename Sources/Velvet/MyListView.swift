@@ -3,8 +3,8 @@ import UniformTypeIdentifiers
 
 /// Saved titles in two tabs: what's to watch and what's been watched. Hold a poster for its preview
 /// and actions. The Watchlist can be sorted into folders, and arranged by hand: hold on empty space
-/// and the titles jiggle, as on the Home Screen, so they can be dragged around (onto a folder to
-/// put them in it).
+/// and the titles jiggle, as on the Home Screen, so they can be dragged around: onto a folder to put
+/// them in it, tapping others while dragging to take them along.
 struct MyListView: View {
     enum Tab: String, CaseIterable, Identifiable {
         case watchlist = "Watchlist"
@@ -16,9 +16,11 @@ struct MyListView: View {
     @State private var tab: Tab = .watchlist
     @State private var path = NavigationPath()
     @State private var editing = false
-    @State private var creating = false
-    @State private var dragging: ListSlot?
+    /// What's being dragged: the tile picked up, then any tapped while dragging.
+    @State private var dragging: [ListSlot] = []
     @State private var folderTarget: UUID?
+    /// The new folder whose name is being typed.
+    @State private var naming: UUID?
 
     private var isEmpty: Bool {
         switch tab {
@@ -28,7 +30,6 @@ struct MyListView: View {
     }
 
     var body: some View {
-        let _ = RedrawCount.myList += 1
         NavigationStack(path: $path) {
             ScrollView {
                 VStack(spacing: 20) {
@@ -50,7 +51,7 @@ struct MyListView: View {
                 .fillsPage(editing: $editing, holdable: tab == .watchlist && !isEmpty)
                 // A drag let go of somewhere other than a title ends here.
                 .onDrop(of: [.text], isTargeted: nil) { _ in
-                    dragging = nil
+                    dragging = []
                     folderTarget = nil
                     return true
                 }
@@ -69,14 +70,13 @@ struct MyListView: View {
                             Button("Done") { withAnimation(.snappy) { editing = false } }
                                 .fontWeight(.semibold)
                         } else {
-                            Button("New Folder", systemImage: "folder.badge.plus") { creating = true }
+                            Button("New Folder", systemImage: "folder.badge.plus", action: newFolder)
                         }
                     }
                 }
             }
             .labelStyle(.iconOnly)
             .tint(.white)
-            .sheet(isPresented: $creating) { NewFolderSheet() }
             .sensoryFeedback(.impact(weight: .medium), trigger: editing) { _, now in now }
             .sensoryFeedback(.selection, trigger: folderTarget) { _, now in now != nil }
             .onChange(of: tab) { editing = false }
@@ -93,12 +93,20 @@ struct MyListView: View {
         LazyVGrid(columns: listColumns, spacing: 8) {
             ForEach(Array(myList.layout.enumerated()), id: \.element) { index, slot in
                 tile(slot)
-                    .editable(editing: editing, seed: index, dimmed: dragging == slot) {
-                        withAnimation(.snappy) { remove(slot) }
+                    .overlay {
+                        if editing {
+                            DragSource(id: slot.id) {
+                                if !dragging.contains(slot) { dragging.append(slot) }
+                            } end: {
+                                dragging = []
+                                folderTarget = nil
+                            } tap: {
+                                if case .folder(let id) = slot, dragging.isEmpty { path.append(FolderRoute(id: id)) }
+                            }
+                        }
                     }
-                    .onDrag(if: editing) {
-                        dragging = slot
-                        return NSItemProvider(object: slot.id as NSString)
+                    .editable(editing: editing, seed: index, dimmed: dragging.contains(slot)) {
+                        withAnimation(.snappy) { remove(slot) }
                     }
                     .onDrop(of: [.text], delegate: SlotDrop(slot: slot, list: myList, dragging: $dragging, folderTarget: $folderTarget))
             }
@@ -121,10 +129,19 @@ struct MyListView: View {
             }
         case .folder(let id):
             if let folder = myList.folder(id) {
-                FolderTile(folder: folder, items: myList.items(in: folder), highlighted: folderTarget == id)
-                    .onTapGesture { path.append(FolderRoute(id: id)) }
+                FolderTile(folder: folder, items: myList.items(in: folder), highlighted: folderTarget == id,
+                           naming: naming == id) { name in
+                    myList.rename(id, to: name)
+                    naming = nil
+                }
+                .onTapGesture { if naming != id { path.append(FolderRoute(id: id)) } }
             }
         }
+    }
+
+    /// As in Files: the folder appears first with its name ready to type over.
+    private func newFolder() {
+        withAnimation(.snappy) { naming = myList.createFolder(named: "New Folder", with: []) }
     }
 
     /// A title leaves My List; a folder goes and its titles stay where it was.
@@ -183,9 +200,7 @@ struct FolderView: View {
     @Environment(MyList.self) private var myList
     @Environment(\.dismiss) private var dismiss
     @State private var editing = false
-    @State private var dragging: String?
-    @State private var renaming = false
-    @State private var newName = ""
+    @State private var dragging: [String] = []
 
     private var folder: ListFolder? { myList.folder(id) }
     private var items: [MediaItem] { folder.map(myList.items(in:)) ?? [] }
@@ -201,12 +216,17 @@ struct FolderView: View {
                             HoldMenuCard(item: item) { GridPoster(item: item) }
                         }
                     }
-                    .editable(editing: editing, seed: index, dimmed: dragging == item.id) {
-                        withAnimation(.snappy) { myList.takeOut(item.id, of: id) }
+                    .overlay {
+                        if editing {
+                            DragSource(id: item.id) {
+                                if !dragging.contains(item.id) { dragging.append(item.id) }
+                            } end: {
+                                dragging = []
+                            } tap: {}
+                        }
                     }
-                    .onDrag(if: editing) {
-                        dragging = item.id
-                        return NSItemProvider(object: item.id as NSString)
+                    .editable(editing: editing, seed: index, dimmed: dragging.contains(item.id)) {
+                        withAnimation(.snappy) { myList.takeOut(item.id, of: id) }
                     }
                     .onDrop(of: [.text], delegate: FolderItemDrop(folderID: id, itemID: item.id, list: myList, dragging: $dragging))
                 }
@@ -216,7 +236,7 @@ struct FolderView: View {
             .padding(.bottom, 24)
             .fillsPage(editing: $editing, holdable: !items.isEmpty)
             .onDrop(of: [.text], isTargeted: nil) { _ in
-                dragging = nil
+                dragging = []
                 return true
             }
         }
@@ -229,33 +249,25 @@ struct FolderView: View {
         }
         .background(Color.velvetBackground)
         .scrollEdgeEffectStyle(.soft, for: .all)
-        .navigationTitle(folder?.name ?? "")
+        // Renamed in place from the title's menu, as in Files.
+        .navigationTitle(Binding { folder?.name ?? "" } set: { myList.rename(id, to: $0) })
+        .navigationBarTitleDisplayMode(.inline)
+        .toolbarTitleMenu {
+            RenameButton()
+            // Not red: the titles stay in My List.
+            Button("Delete Folder", systemImage: "folder.badge.minus") {
+                myList.deleteFolder(id)
+            }
+        }
         .toolbar {
-            ToolbarItem(placement: .topBarTrailing) {
-                if editing {
+            if editing {
+                ToolbarItem(placement: .topBarTrailing) {
                     Button("Done") { withAnimation(.snappy) { editing = false } }
                         .fontWeight(.semibold)
-                } else {
-                    Menu("Folder", systemImage: "ellipsis") {
-                        Button("Rename", systemImage: "pencil") {
-                            newName = folder?.name ?? ""
-                            renaming = true
-                        }
-                        // Not red: the titles stay in My List.
-                        Button("Delete Folder", systemImage: "folder.badge.minus") {
-                            myList.deleteFolder(id)
-                        }
-                    }
                 }
             }
         }
-        .labelStyle(.iconOnly)
         .tint(.white)
-        .alert("Rename Folder", isPresented: $renaming) {
-            TextField("Name", text: $newName)
-            Button("Cancel", role: .cancel) {}
-            Button("Save") { myList.rename(id, to: newName) }
-        }
         .sensoryFeedback(.impact(weight: .medium), trigger: editing) { _, now in now }
         .onChange(of: items.isEmpty) { if items.isEmpty { editing = false } }
         // Deleted: back to My List.
@@ -268,9 +280,11 @@ private struct FolderTile: View {
     let folder: ListFolder
     let items: [MediaItem]
     var highlighted = false
+    /// Just made: the name is a field, ready to type.
+    var naming = false
+    var named: (String) -> Void = { _ in }
 
     var body: some View {
-        let _ = RedrawCount.folderTiles += 1
         Color.clear
             .aspectRatio(2 / 3, contentMode: .fit)
             .overlay {
@@ -283,9 +297,13 @@ private struct FolderTile: View {
             }
             .overlay(alignment: .bottomLeading) {
                 VStack(alignment: .leading, spacing: 1) {
-                    Text(folder.name)
-                        .font(.caption.weight(.semibold))
-                        .foregroundStyle(.white)
+                    if naming {
+                        FolderNameField(name: folder.name, done: named)
+                    } else {
+                        Text(folder.name)
+                            .font(.caption.weight(.semibold))
+                            .foregroundStyle(.white)
+                    }
                     Text(items.count == 1 ? "1 title" : "\(items.count) titles")
                         .font(.caption2)
                         .foregroundStyle(.secondary)
@@ -298,7 +316,7 @@ private struct FolderTile: View {
             .scaleEffect(highlighted ? 1.06 : 1)
             .animation(.snappy, value: highlighted)
             .contentShape(.rect)
-            .accessibilityElement(children: .ignore)
+            .accessibilityElement(children: naming ? .contain : .ignore)
             .accessibilityLabel("\(folder.name), folder, \(items.count) titles")
             .accessibilityAddTraits(.isButton)
     }
@@ -315,73 +333,44 @@ private struct FolderTile: View {
     }
 }
 
-/// Folder name and the titles to put in it.
-private struct NewFolderSheet: View {
-    @Environment(MyList.self) private var myList
-    @Environment(\.dismiss) private var dismiss
-    @State private var name = ""
-    @State private var chosen: [String] = []
-    @FocusState private var naming: Bool
+/// A new folder's name, all selected so typing replaces it, as in Files. Done, or tapping away,
+/// keeps it.
+private struct FolderNameField: View {
+    let done: (String) -> Void
+    @State private var text: String
+    @State private var selection: TextSelection?
+    @State private var finished = false
+    @FocusState private var focused: Bool
+
+    init(name: String, done: @escaping (String) -> Void) {
+        _text = State(initialValue: name)
+        self.done = done
+    }
 
     var body: some View {
-        NavigationStack {
-            ScrollView {
-                VStack(alignment: .leading, spacing: 20) {
-                    TextField("Folder Name", text: $name)
-                        .font(.title3.weight(.semibold))
-                        .padding(14)
-                        .background(.white.opacity(0.08), in: .rect(cornerRadius: 12))
-                        .focused($naming)
-                        .submitLabel(.done)
+        TextField("Folder Name", text: $text, selection: $selection)
+            .font(.caption.weight(.semibold))
+            .foregroundStyle(.white)
+            .padding(.horizontal, 3)
+            .background(.white.opacity(0.14), in: .rect(cornerRadius: 4))
+            .padding(.horizontal, -3)
+            .submitLabel(.done)
+            .autocorrectionDisabled()
+            .focused($focused)
+            .onSubmit(finish)
+            .onChange(of: focused) { if !focused { finish() } }
+            .onDisappear(perform: finish)
+            .task {
+                focused = true
+                try? await Task.sleep(for: .milliseconds(80))
+                selection = TextSelection(range: text.startIndex..<text.endIndex)
+            }
+    }
 
-                    if !myList.items.isEmpty {
-                        Text("Add Titles")
-                            .font(.headline)
-                        LazyVGrid(columns: listColumns, spacing: 8) {
-                            ForEach(myList.items) { item in
-                                let picked = chosen.contains(item.id)
-                                Button {
-                                    if picked { chosen.removeAll { $0 == item.id } } else { chosen.append(item.id) }
-                                } label: {
-                                    GridPoster(item: item)
-                                        .opacity(picked ? 0.55 : 1)
-                                        .overlay(alignment: .bottomTrailing) {
-                                            Image(systemName: picked ? "checkmark.circle.fill" : "circle")
-                                                .font(.title3)
-                                                .symbolRenderingMode(.palette)
-                                                .foregroundStyle(picked ? .black : .white, .white)
-                                                .shadow(radius: 2)
-                                                .padding(6)
-                                        }
-                                }
-                                .buttonStyle(.plain)
-                                .accessibilityLabel(item.title)
-                                .accessibilityAddTraits(picked ? .isSelected : [])
-                            }
-                        }
-                        .sensoryFeedback(.selection, trigger: chosen)
-                    }
-                }
-                .padding()
-            }
-            .background(Color.velvetBackground)
-            .navigationTitle("New Folder")
-            .navigationBarTitleDisplayMode(.inline)
-            .toolbar {
-                ToolbarItem(placement: .cancellationAction) {
-                    Button("Cancel", systemImage: "xmark", role: .cancel) { dismiss() }
-                }
-                ToolbarItem(placement: .confirmationAction) {
-                    Button("Create", systemImage: "checkmark") {
-                        myList.createFolder(named: name, with: chosen)
-                        dismiss()
-                    }
-                }
-            }
-            .labelStyle(.iconOnly)
-            .tint(.white)
-            .onAppear { naming = true }
-        }
+    private func finish() {
+        guard !finished else { return }
+        finished = true
+        done(text)
     }
 }
 
@@ -393,6 +382,8 @@ private struct EditSpace: View {
         Color.clear
             .contentShape(.rect)
             .onTapGesture {
+                // Also finishes a folder name being typed.
+                UIApplication.shared.sendAction(#selector(UIResponder.resignFirstResponder), to: nil, from: nil, for: nil)
                 if editing { withAnimation(.snappy) { editing = false } }
             }
             .onLongPressGesture(minimumDuration: 0.4) {
@@ -435,11 +426,6 @@ private extension View {
                 }
             }
     }
-
-    @ViewBuilder
-    func onDrag(if active: Bool, _ data: @escaping () -> NSItemProvider) -> some View {
-        if active { onDrag(data) } else { self }
-    }
 }
 
 /// The Home Screen wobble, each tile a little out of step with its neighbours.
@@ -460,20 +446,24 @@ private struct Jiggle: ViewModifier {
     }
 }
 
-/// Dragging over a Watchlist tile: titles and folders swap places, and a title held over a folder
-/// goes into it when let go.
+/// Dragging over a Watchlist tile: one tile swaps places with it, and titles held over a folder go
+/// into it when let go.
 private struct SlotDrop: DropDelegate {
     let slot: ListSlot
     let list: MyList
-    @Binding var dragging: ListSlot?
+    @Binding var dragging: [ListSlot]
     @Binding var folderTarget: UUID?
 
+    private var titles: [String] {
+        dragging.compactMap { if case .title(let id) = $0 { id } else { nil } }
+    }
+
     func dropEntered(info: DropInfo) {
-        guard let dragging, dragging != slot else { return }
-        if case .folder(let id) = slot, case .title = dragging {
+        guard !dragging.isEmpty, !dragging.contains(slot) else { return }
+        if case .folder(let id) = slot, !titles.isEmpty {
             folderTarget = id
-        } else {
-            withAnimation(.snappy) { list.moveSlot(dragging, to: slot) }
+        } else if dragging.count == 1 {
+            withAnimation(.snappy) { list.moveSlot(dragging[0], to: slot) }
         }
     }
 
@@ -484,10 +474,10 @@ private struct SlotDrop: DropDelegate {
     func dropUpdated(info: DropInfo) -> DropProposal? { DropProposal(operation: .move) }
 
     func performDrop(info: DropInfo) -> Bool {
-        if case .folder(let id) = slot, folderTarget == id, case .title(let title) = dragging {
-            withAnimation(.snappy) { list.move(title, into: id) }
+        if case .folder(let id) = slot, folderTarget == id {
+            withAnimation(.snappy) { for title in titles { list.move(title, into: id) } }
         }
-        dragging = nil
+        dragging = []
         folderTarget = nil
         return true
     }
@@ -498,17 +488,94 @@ private struct FolderItemDrop: DropDelegate {
     let folderID: UUID
     let itemID: String
     let list: MyList
-    @Binding var dragging: String?
+    @Binding var dragging: [String]
 
     func dropEntered(info: DropInfo) {
-        guard let dragging, dragging != itemID else { return }
-        withAnimation(.snappy) { list.moveInFolder(folderID, dragging, to: itemID) }
+        guard dragging.count == 1, dragging[0] != itemID else { return }
+        withAnimation(.snappy) { list.moveInFolder(folderID, dragging[0], to: itemID) }
     }
 
     func dropUpdated(info: DropInfo) -> DropProposal? { DropProposal(operation: .move) }
 
     func performDrop(info: DropInfo) -> Bool {
-        dragging = nil
+        dragging = []
         return true
+    }
+}
+
+/// Picks a tile up while arranging. UIKit's drag rather than SwiftUI's `onDrag`, so that, as on the
+/// Home Screen, tapping other tiles mid-drag gathers them under the finger.
+private struct DragSource: UIViewRepresentable {
+    let id: String
+    /// The tile was picked up, or tapped into a drag already going.
+    let join: () -> Void
+    let end: () -> Void
+    let tap: () -> Void
+
+    func makeCoordinator() -> Coordinator { Coordinator(parent: self) }
+
+    func makeUIView(context: Context) -> UIView {
+        let view = UIView()
+        view.backgroundColor = .clear
+        let drag = UIDragInteraction(delegate: context.coordinator)
+        drag.isEnabled = true  // off by default on iPhone
+        view.addInteraction(drag)
+        view.addGestureRecognizer(UITapGestureRecognizer(target: context.coordinator, action: #selector(Coordinator.tapped)))
+        return view
+    }
+
+    func updateUIView(_ view: UIView, context: Context) {
+        context.coordinator.parent = self
+    }
+
+    @MainActor
+    final class Coordinator: NSObject, UIDragInteractionDelegate {
+        var parent: DragSource
+
+        init(parent: DragSource) { self.parent = parent }
+
+        @objc func tapped() { parent.tap() }
+
+        private func item() -> UIDragItem {
+            let item = UIDragItem(itemProvider: NSItemProvider(object: parent.id as NSString))
+            item.localObject = parent.id
+            return item
+        }
+
+        func dragInteraction(_ interaction: UIDragInteraction, itemsForBeginning session: any UIDragSession) -> [UIDragItem] {
+            parent.join()
+            return [item()]
+        }
+
+        func dragInteraction(
+            _ interaction: UIDragInteraction,
+            itemsForAddingTo session: any UIDragSession,
+            withTouchAt point: CGPoint
+        ) -> [UIDragItem] {
+            guard !session.items.contains(where: { $0.localObject as? String == parent.id }) else { return [] }
+            parent.join()
+            return [item()]
+        }
+
+        /// The tile as it looks (this view is a clear layer over it).
+        func dragInteraction(
+            _ interaction: UIDragInteraction,
+            previewForLifting item: UIDragItem,
+            session: any UIDragSession
+        ) -> UITargetedDragPreview? {
+            guard let view = interaction.view, let window = view.window,
+                  let snapshot = window.resizableSnapshotView(
+                    from: view.convert(view.bounds, to: window), afterScreenUpdates: false, withCapInsets: .zero
+                  ) else { return nil }
+            let parameters = UIDragPreviewParameters()
+            parameters.backgroundColor = .clear
+            parameters.visiblePath = UIBezierPath(roundedRect: view.bounds, cornerRadius: 8)
+            let centre = CGPoint(x: view.bounds.midX, y: view.bounds.midY)
+            return UITargetedDragPreview(view: snapshot, parameters: parameters, target: UIDragPreviewTarget(container: view, center: centre))
+        }
+
+        func dragInteraction(_ interaction: UIDragInteraction, session: any UIDragSession, didEndWith operation: UIDropOperation) {
+            parent.end()
+        }
     }
 }

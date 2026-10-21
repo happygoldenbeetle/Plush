@@ -97,17 +97,7 @@ import UIKit
         DownloadLog.start()
         CrashReports.shared.start()
         HangWatch.start()
-        Task {
-            try? await Task.sleep(for: .seconds(15))
-            Self.info("app", "Redraws in the first 15 s: My List \(RedrawCount.myList), folder tiles \(RedrawCount.folderTiles)")
-        }
     }
-}
-
-/// Counts how often views redraw, to spot one stuck redrawing.
-@MainActor enum RedrawCount {
-    static var myList = 0
-    static var folderTiles = 0
 }
 
 /// Notices the main thread freezing (the app not answering touches) and logs how long for.

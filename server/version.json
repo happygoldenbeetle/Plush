@@ -1,6 +1,6 @@
 {
-  "build": 193,
-  "version": "1.0.193",
-  "notes": "Downloads back in app storage (Files storage removed)",
+  "build": 194,
+  "version": "1.0.194",
+  "notes": "Name new folders in place; tap titles mid-drag to gather them",
   "ipa": "com.spotify.client.ipa"
 }
