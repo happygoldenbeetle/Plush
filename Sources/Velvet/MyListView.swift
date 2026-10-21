@@ -350,15 +350,17 @@ private struct PencilRename: View {
     }
 }
 
-/// How a folder's stack is laid out, shared by its tile and its drag picture. The front card is a
-/// poster's full size; the ones behind are a little smaller and fanned out to either side, so they
-/// show past it (just into the gap between tiles).
+/// How a folder's stack is laid out, shared by its tile and its drag picture. The whole stack stays
+/// within a poster's spot (fanned past it, the cards were covered by whatever was next to them): the
+/// front card sits at the bottom, a little smaller than a poster, and the ones behind are tilted to
+/// either side and raised, showing above it and at its sides.
 private enum FolderStack {
-    /// Each card, front first: its tilt (degrees), how far it's moved (points), and its size.
+    /// Each card, front first: its tilt (degrees), how far it's moved from the spot's centre (as a
+    /// share of the spot's width), and its size (of a poster's).
     static let cards: [(tilt: Double, shift: CGSize, scale: CGFloat)] = [
-        (0, .zero, 1),
-        (4.5, CGSize(width: 5, height: -3), 0.94),
-        (-4.5, CGSize(width: -5, height: -3), 0.94),
+        (0, CGSize(width: 0, height: 0.09), 0.88),
+        (4, CGSize(width: 0.015, height: 0.02), 0.88),
+        (-4, CGSize(width: -0.015, height: 0.02), 0.88),
     ]
     /// Room under the stack for the name. The grid allows for it in rows with a folder.
     static let label: CGFloat = 22
@@ -372,8 +374,8 @@ private enum FolderStack {
     }
 }
 
-/// A folder on the Watchlist, as in Panels: a loose stack of its first three posters, the front one
-/// a poster's size, with its name centred under it. Spots without a title yet are dashed outlines.
+/// A folder on the Watchlist, as in Panels: a loose stack of its first three posters, in a poster's
+/// spot, with its name centred under it. Spots without a title yet are dashed outlines.
 private struct FolderTile: View {
     let folder: ListFolder
     let items: [MediaItem]
@@ -387,14 +389,18 @@ private struct FolderTile: View {
             Color.clear
                 .aspectRatio(2 / 3, contentMode: .fit)
                 .overlay {
-                    ZStack {
-                        ForEach(FolderStack.shown(items.count).reversed(), id: \.self) { index in
-                            let card = FolderStack.cards[index]
-                            self.card(index)
-                                .scaleEffect(card.scale)
-                                .rotationEffect(.degrees(card.tilt))
-                                .offset(card.shift)
+                    GeometryReader { proxy in
+                        let width = proxy.size.width
+                        ZStack {
+                            ForEach(FolderStack.shown(items.count).reversed(), id: \.self) { index in
+                                let card = FolderStack.cards[index]
+                                self.card(index)
+                                    .scaleEffect(card.scale)
+                                    .rotationEffect(.degrees(card.tilt))
+                                    .offset(x: card.shift.width * width, y: card.shift.height * width)
+                            }
                         }
+                        .frame(width: proxy.size.width, height: proxy.size.height)
                     }
                 }
                 .scaleEffect(highlighted ? 1.06 : 1)
@@ -746,8 +752,7 @@ enum DragPicture {
             case .poster(let url):
                 Self.fill(url, in: bounds, radius: 8)
             case .folder(let name, let posters):
-                // As `FolderTile`: the fanned cards, back first, over the name. A little smaller, so
-                // the cards fanned out past the front one aren't cut off at the picture's edges.
+                // As `FolderTile`: the fanned cards, back first, over the name.
                 let width = size.width
                 let card = CGRect(x: -width / 2, y: -width * 3 / 4, width: width, height: width * 3 / 2)
                 for index in FolderStack.shown(posters.count).reversed() {
@@ -755,8 +760,7 @@ enum DragPicture {
                     let layout = FolderStack.cards[index]
                     context.saveGState()
                     context.translateBy(x: width / 2, y: width * 3 / 4)
-                    context.scaleBy(x: 0.9, y: 0.9)
-                    context.translateBy(x: layout.shift.width, y: layout.shift.height)
+                    context.translateBy(x: layout.shift.width * width, y: layout.shift.height * width)
                     context.rotate(by: layout.tilt * .pi / 180)
                     context.scaleBy(x: layout.scale, y: layout.scale)
                     let outline = UIBezierPath(roundedRect: card.insetBy(dx: 0.5, dy: 0.5), cornerRadius: FolderStack.radius)

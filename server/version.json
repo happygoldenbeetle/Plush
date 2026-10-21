@@ -1,6 +1,6 @@
 {
-  "build": 217,
-  "version": "1.0.217",
-  "notes": "Folders always show three cards; empty spots dashed",
+  "build": 218,
+  "version": "1.0.218",
+  "notes": "Folder stacks stay inside their spot, no overlap with neighbours",
   "ipa": "com.spotify.client.ipa"
 }
