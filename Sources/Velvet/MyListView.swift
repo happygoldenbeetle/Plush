@@ -50,11 +50,10 @@ struct MyListView: View {
                 .padding(.bottom, 24)
                 .fillsPage(editing: $editing, holdable: tab == .watchlist && !isEmpty)
                 // A drag let go of somewhere other than a title ends here.
-                .onDrop(of: [.text], isTargeted: nil) { _ in
+                .onDrop(of: [.text], delegate: EndDrop {
                     dragging = []
                     folderTarget = nil
-                    return true
-                }
+                })
             }
             // Empty: centred on the page, as on the Downloads page.
             .overlay {
@@ -95,7 +94,7 @@ struct MyListView: View {
                 tile(slot)
                     .overlay {
                         if editing {
-                            DragSource(id: slot.id) {
+                            DragSource(id: slot.id, picture: AnyView(still(slot))) {
                                 if !dragging.contains(slot) { dragging.append(slot) }
                             } end: {
                                 dragging = []
@@ -136,6 +135,17 @@ struct MyListView: View {
                 }
                 .onTapGesture { if naming != id { path.append(FolderRoute(id: id)) } }
             }
+        }
+    }
+
+    /// The tile as the finger carries it: upright, without its minus.
+    @ViewBuilder
+    private func still(_ slot: ListSlot) -> some View {
+        switch slot {
+        case .title(let id):
+            if let item = myList.item(withID: id) { GridPoster(item: item) }
+        case .folder(let id):
+            if let folder = myList.folder(id) { FolderTile(folder: folder, items: myList.items(in: folder)) }
         }
     }
 
@@ -218,7 +228,7 @@ struct FolderView: View {
                     }
                     .overlay {
                         if editing {
-                            DragSource(id: item.id) {
+                            DragSource(id: item.id, picture: AnyView(GridPoster(item: item))) {
                                 if !dragging.contains(item.id) { dragging.append(item.id) }
                             } end: {
                                 dragging = []
@@ -235,10 +245,7 @@ struct FolderView: View {
             .padding(.top, 8)
             .padding(.bottom, 24)
             .fillsPage(editing: $editing, holdable: !items.isEmpty)
-            .onDrop(of: [.text], isTargeted: nil) { _ in
-                dragging = []
-                return true
-            }
+            .onDrop(of: [.text], delegate: EndDrop { dragging = [] })
         }
         .overlay {
             if items.isEmpty {
@@ -406,35 +413,23 @@ private extension View {
         }
     }
 
-    /// While arranging: a minus to take the tile away and a jiggle (the minus jiggles with it). A tile
-    /// being dragged leaves an empty gap, as on the Home Screen, until it's let go.
+    /// While arranging: a jiggle and a minus to take the tile away. A tile being dragged leaves an
+    /// empty gap, as on the Home Screen, until it's let go.
     func editable(editing: Bool, seed: Int, dimmed: Bool, remove: @escaping () -> Void) -> some View {
-        overlay(alignment: .topLeading) {
-                if editing {
-                    Button(action: remove) {
-                        Image(systemName: "minus")
-                            .font(.system(size: 11, weight: .bold))
-                            .foregroundStyle(.white)
-                            .frame(width: 22, height: 22)
-                            // Solid rather than glass, whose refraction swells and shrinks as it rocks.
-                            .background(Color(white: 0.32), in: .circle)
-                    }
-                    .buttonStyle(.plain)
-                    .offset(x: -7, y: -7)
-                    .accessibilityLabel("Remove")
-                    .transition(.scale.combined(with: .opacity))
-                }
-            }
-            .modifier(Jiggle(active: editing, seed: seed))
+        modifier(Jiggle(active: editing, seed: seed, remove: remove))
             .opacity(editing && dimmed ? 0 : 1)
     }
 }
 
 /// The Home Screen wobble: a quick rock and a slight bob, worked out every frame from a sine wave so
 /// it's continuous, each tile a little out of step with its neighbours. (iOS has no public jiggle.)
+/// The glass minus isn't turned with the tile, as turning glass makes it seem to swell and shrink:
+/// it stays upright and moves with the tile's corner.
 private struct Jiggle: ViewModifier {
     let active: Bool
     let seed: Int
+    let remove: () -> Void
+    @State private var size: CGSize = .zero
 
     func body(content: Content) -> some View {
         if active {
@@ -442,13 +437,48 @@ private struct Jiggle: ViewModifier {
             let phase = Double(seed) * 1.9
             TimelineView(.animation) { context in
                 let t = context.date.timeIntervalSinceReferenceDate * 2 * .pi
+                let angle = 1.6 * sin(t / period + phase) * .pi / 180
+                let bob = 0.6 * sin(t / (period * 1.3) + phase)
+                // Where the top-left corner goes when the tile turns about its centre.
+                let x = -size.width / 2, y = -size.height / 2
+                let shiftX = x * cos(angle) - y * sin(angle) - x
+                let shiftY = x * sin(angle) + y * cos(angle) - y + bob
                 content
-                    .rotationEffect(.degrees(1.6 * sin(t / period + phase)))
-                    .offset(y: 0.6 * sin(t / (period * 1.3) + phase))
+                    .rotationEffect(.radians(angle))
+                    .offset(y: bob)
+                    .overlay(alignment: .topLeading) {
+                        minus.offset(x: shiftX - 7, y: shiftY - 7)
+                    }
             }
+            .onGeometryChange(for: CGSize.self) { $0.size } action: { size = $0 }
         } else {
             content
         }
+    }
+
+    private var minus: some View {
+        Button(action: remove) {
+            Image(systemName: "minus")
+                .font(.system(size: 11, weight: .bold))
+                .foregroundStyle(.white)
+                .frame(width: 22, height: 22)
+                .glassEffect(.regular.tint(.gray.opacity(0.6)), in: .circle)
+        }
+        .buttonStyle(.plain)
+        .accessibilityLabel("Remove")
+        .transition(.scale.combined(with: .opacity))
+    }
+}
+
+/// Letting go of a drag anywhere else on the page: put back, as a move (a copy shows a green plus).
+private struct EndDrop: DropDelegate {
+    let end: () -> Void
+
+    func dropUpdated(info: DropInfo) -> DropProposal? { DropProposal(operation: .move) }
+
+    func performDrop(info: DropInfo) -> Bool {
+        end()
+        return true
     }
 }
 
@@ -513,6 +543,8 @@ private struct FolderItemDrop: DropDelegate {
 /// Home Screen, tapping other tiles mid-drag gathers them under the finger.
 private struct DragSource: UIViewRepresentable {
     let id: String
+    /// What's under the finger: the tile drawn on its own, upright and without its minus.
+    let picture: AnyView
     /// The tile was picked up, or tapped into a drag already going.
     let join: () -> Void
     let end: () -> Void
@@ -542,16 +574,15 @@ private struct DragSource: UIViewRepresentable {
 
         @objc func tapped() { parent.tap() }
 
-        /// The tile as it looks right now (this view is a clear layer over it), taken before it's
-        /// hidden to leave a gap, for the copy under the finger.
+        /// Drawn as the tile is picked up (posters come from the image cache, so it's instant).
         private var picture: UIImage?
 
         private func item(_ interaction: UIDragInteraction) -> UIDragItem {
-            if let view = interaction.view, let window = view.window {
-                let frame = view.convert(view.bounds, to: window)
-                picture = UIGraphicsImageRenderer(bounds: frame).image { _ in
-                    window.drawHierarchy(in: window.bounds, afterScreenUpdates: false)
-                }
+            if let view = interaction.view {
+                let size = view.bounds.size
+                let renderer = ImageRenderer(content: parent.picture.frame(width: size.width, height: size.height))
+                renderer.scale = view.traitCollection.displayScale
+                picture = renderer.uiImage
             }
             let item = UIDragItem(itemProvider: NSItemProvider(object: parent.id as NSString))
             item.localObject = parent.id
@@ -564,6 +595,8 @@ private struct DragSource: UIViewRepresentable {
         private static func pictureView(_ picture: UIImage) -> UIImageView {
             let view = UIImageView(image: picture)
             view.frame = CGRect(origin: .zero, size: picture.size)
+            view.layer.cornerRadius = 8
+            view.clipsToBounds = true
             return view
         }
 
@@ -592,6 +625,7 @@ private struct DragSource: UIViewRepresentable {
             guard let view = interaction.view, let picture else { return nil }
             let parameters = UIDragPreviewParameters()
             parameters.backgroundColor = .clear
+            parameters.visiblePath = UIBezierPath(roundedRect: CGRect(origin: .zero, size: picture.size), cornerRadius: 8)
             let centre = CGPoint(x: view.bounds.midX, y: view.bounds.midY)
             return UITargetedDragPreview(view: Self.pictureView(picture), parameters: parameters,
                                          target: UIDragPreviewTarget(container: view, center: centre))

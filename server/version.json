@@ -1,6 +1,6 @@
 {
-  "build": 196,
-  "version": "1.0.196",
-  "notes": "Dragged titles show under your finger; steady minus badge",
+  "build": 197,
+  "version": "1.0.197",
+  "notes": "Glass minus stays steady; upright drag picture; no plus",
   "ipa": "com.spotify.client.ipa"
 }
