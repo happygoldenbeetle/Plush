@@ -1,6 +1,6 @@
 {
-  "build": 207,
-  "version": "1.0.207",
-  "notes": "Tapped titles shrink as they fly in",
+  "build": 208,
+  "version": "1.0.208",
+  "notes": "Tapped titles stay solid as they join; no early tiles when finishing",
   "ipa": "com.spotify.client.ipa"
 }

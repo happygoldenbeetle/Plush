@@ -46,7 +46,7 @@ struct MyListView: View {
                     }
                 }
                 .padding(.bottom, 24)
-                .fillsPage(editing: $editing, holdable: tab == .watchlist && !isEmpty)
+                .fillsPage(editing: $editing, holdable: tab == .watchlist && !isEmpty, dragging: !arranger.dragging.isEmpty)
                 .coordinateSpace(.named(arrangeSpace))
                 // The whole page is one drop target, so where the finger is decides what moves:
                 // between tiles, past the last one or below them all too.
@@ -72,6 +72,7 @@ struct MyListView: View {
                     ToolbarItem(placement: .topBarTrailing) {
                         if editing {
                             Button("Done", systemImage: "checkmark") { withAnimation(.snappy) { editing = false } }
+                                .disabled(!arranger.dragging.isEmpty)
                         } else {
                             Button("New Folder", systemImage: "folder.badge.plus", action: newFolder)
                         }
@@ -243,7 +244,7 @@ struct FolderView: View {
             .padding(.horizontal)
             .padding(.top, 8)
             .padding(.bottom, 24)
-            .fillsPage(editing: $editing, holdable: !items.isEmpty)
+            .fillsPage(editing: $editing, holdable: !items.isEmpty, dragging: !arranger.dragging.isEmpty)
             .coordinateSpace(.named(arrangeSpace))
             .onDrop(of: [.text], delegate: ArrangeDrop(arranger: arranger, order: folder?.itemIDs ?? []) { _ in
                 nil
@@ -277,6 +278,7 @@ struct FolderView: View {
                 ToolbarItem(placement: .topBarTrailing) {
                     Button("Done", systemImage: "checkmark") { withAnimation(.snappy) { editing = false } }
                         .labelStyle(.iconOnly)
+                        .disabled(!arranger.dragging.isEmpty)
                 }
             }
         }
@@ -400,6 +402,8 @@ private struct FolderNameField: View {
 /// The page's empty space: hold it to start arranging, tap it to stop.
 private struct EditSpace: View {
     @Binding var editing: Bool
+    /// Titles are being dragged: arranging can't end until they've landed.
+    var dragging = false
 
     var body: some View {
         Color.clear
@@ -407,7 +411,7 @@ private struct EditSpace: View {
             .onTapGesture {
                 // Also finishes a folder name being typed.
                 UIApplication.shared.sendAction(#selector(UIResponder.resignFirstResponder), to: nil, from: nil, for: nil)
-                if editing { withAnimation(.snappy) { editing = false } }
+                if editing && !dragging { withAnimation(.snappy) { editing = false } }
             }
             .onLongPressGesture(minimumDuration: 0.4) {
                 withAnimation(.snappy) { editing = true }
@@ -419,13 +423,13 @@ private extension View {
     /// At least as tall as the page, so all of the empty space below the titles can be held. The
     /// page's height comes from the scroll view rather than being measured, which could feed back
     /// into the layout.
-    func fillsPage(editing: Binding<Bool>, holdable: Bool) -> some View {
+    func fillsPage(editing: Binding<Bool>, holdable: Bool, dragging: Bool) -> some View {
         ZStack(alignment: .top) {
             Color.clear.containerRelativeFrame(.vertical)
             frame(maxWidth: .infinity)
         }
         .background {
-            if holdable { EditSpace(editing: editing) }
+            if holdable { EditSpace(editing: editing, dragging: dragging) }
         }
     }
 
@@ -433,7 +437,7 @@ private extension View {
     /// empty gap, as on the Home Screen, until it's let go.
     func editable(editing: Bool, seed: Int, dimmed: Bool, remove: @escaping () -> Void) -> some View {
         modifier(Jiggle(active: editing, seed: seed, remove: remove))
-            .opacity(editing && dimmed ? 0 : 1)
+            .opacity(dimmed ? 0 : 1)
     }
 }
 
@@ -681,6 +685,42 @@ private extension UIFont {
     }
 }
 
+/// Keeps a picture over the finger while it fades out, then removes it.
+@MainActor
+private final class FingerFollower: NSObject {
+    private let view: UIView
+    private let session: any UIDragSession
+    private weak var window: UIWindow?
+    private var link: CADisplayLink?
+    private let started = CACurrentMediaTime()
+    private static let fade: CFTimeInterval = 0.8
+    /// Each one keeps itself alive until it's done.
+    private static var running: Set<FingerFollower> = []
+
+    init(_ view: UIView, session: any UIDragSession, window: UIWindow) {
+        self.view = view
+        self.session = session
+        self.window = window
+    }
+
+    func start() {
+        Self.running.insert(self)
+        let link = CADisplayLink(target: self, selector: #selector(step))
+        link.add(to: .main, forMode: .common)
+        self.link = link
+    }
+
+    @objc private func step() {
+        let progress = min((CACurrentMediaTime() - started) / Self.fade, 1)
+        if let window { view.center = session.location(in: window) }
+        view.alpha = 1 - progress * progress
+        guard progress >= 1 else { return }
+        link?.invalidate()
+        view.removeFromSuperview()
+        Self.running.remove(self)
+    }
+}
+
 /// Picks a tile up while arranging. UIKit's drag rather than SwiftUI's `onDrag`, so that, as on the
 /// Home Screen, tapping other tiles mid-drag gathers them under the finger.
 private struct DragSource: UIViewRepresentable {
@@ -779,8 +819,9 @@ private struct DragSource: UIViewRepresentable {
                     flyer.transform = CGAffineTransform(scaleX: Self.carriedScale, y: Self.carriedScale)
                 } completion: { _ in
                     item.previewProvider = { UIDragPreview(view: Self.pictureView(picture, size: carried)) }
-                    // Fades as UIKit's copy takes over, so there's no blank moment between them.
-                    UIView.animate(withDuration: 0.2) { flyer.alpha = 0 } completion: { _ in flyer.removeFromSuperview() }
+                    // UIKit fades its copy in slowly (it showed as a ghost for most of a second), so
+                    // the picture stays over the finger and fades out at the same pace.
+                    FingerFollower(flyer, session: session, window: window).start()
                 }
             }
             parent.join()
