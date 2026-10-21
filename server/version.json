@@ -1,6 +1,6 @@
 {
-  "build": 200,
-  "version": "1.0.200",
-  "notes": "Minus shrinks on the corner; dropped titles fly into place",
+  "build": 201,
+  "version": "1.0.201",
+  "notes": "Minus wiggles with its poster again",
   "ipa": "com.spotify.client.ipa"
 }

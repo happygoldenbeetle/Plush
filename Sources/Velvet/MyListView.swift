@@ -439,12 +439,12 @@ private struct Jiggle: ViewModifier {
                 .offset(y: bob)
                 .overlay(alignment: .topLeading) {
                     if active {
-                        // Placed by layout rather than an offset, so it grows and shrinks about its
-                        // own centre on the corner (an offset one scaled about a point inside).
+                        // Laid out in the tile's corner and moved out by its own half, so it sits
+                        // centred on the corner; it grows and shrinks about that same point (its
+                        // top-left as laid out), not about a point inside the poster.
                         minus
-                            .alignmentGuide(.leading) { $0.width / 2 - shiftX }
-                            .alignmentGuide(.top) { $0.height / 2 - shiftY }
-                            .transition(.scale.combined(with: .opacity))
+                            .offset(x: shiftX - 11, y: shiftY - 11)
+                            .transition(.scale(scale: 0.01, anchor: .topLeading).combined(with: .opacity))
                     }
                 }
         }
