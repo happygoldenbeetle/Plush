@@ -406,11 +406,10 @@ private extension View {
         }
     }
 
-    /// While arranging: a jiggle, a minus to take the tile away, and faded while it's being dragged.
+    /// While arranging: a minus to take the tile away and a jiggle (the minus jiggles with it). A tile
+    /// being dragged leaves an empty gap, as on the Home Screen, until it's let go.
     func editable(editing: Bool, seed: Int, dimmed: Bool, remove: @escaping () -> Void) -> some View {
-        modifier(Jiggle(active: editing, seed: seed))
-            .opacity(editing && dimmed ? 0.35 : 1)
-            .overlay(alignment: .topLeading) {
+        overlay(alignment: .topLeading) {
                 if editing {
                     Button(action: remove) {
                         Image(systemName: "minus")
@@ -425,20 +424,26 @@ private extension View {
                     .transition(.scale.combined(with: .opacity))
                 }
             }
+            .modifier(Jiggle(active: editing, seed: seed))
+            .opacity(editing && dimmed ? 0 : 1)
     }
 }
 
-/// The Home Screen wobble, each tile a little out of step with its neighbours.
+/// The Home Screen wobble: a quick rock and a slight bob, worked out every frame from a sine wave so
+/// it's continuous, each tile a little out of step with its neighbours. (iOS has no public jiggle.)
 private struct Jiggle: ViewModifier {
     let active: Bool
     let seed: Int
 
     func body(content: Content) -> some View {
         if active {
-            content.phaseAnimator([false, true]) { view, tilted in
-                view.rotationEffect(.degrees(tilted ? 1.5 : -1.5))
-            } animation: { _ in
-                .easeInOut(duration: 0.12 + Double(seed % 4) * 0.013)
+            let period = 0.25 + Double(seed % 3) * 0.02
+            let phase = Double(seed) * 1.9
+            TimelineView(.animation) { context in
+                let t = context.date.timeIntervalSinceReferenceDate * 2 * .pi
+                content
+                    .rotationEffect(.degrees(1.6 * sin(t / period + phase)))
+                    .offset(y: 0.6 * sin(t / (period * 1.3) + phase))
             }
         } else {
             content

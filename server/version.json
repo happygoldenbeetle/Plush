@@ -1,6 +1,6 @@
 {
-  "build": 194,
-  "version": "1.0.194",
-  "notes": "Name new folders in place; tap titles mid-drag to gather them",
+  "build": 195,
+  "version": "1.0.195",
+  "notes": "Smooth jiggle; dragged titles leave an empty gap",
   "ipa": "com.spotify.client.ipa"
 }
