@@ -7,7 +7,7 @@ struct SearchView: View {
     @FocusState private var searchFieldFocused: Bool
     @State private var query = ""
     @State private var results: [MediaItem] = []
-    /// Manga, manhwa and manhua by that name (from the Books tab's source), under the films and shows.
+    /// Manga by that name (from the Manga tab's source), under the films and shows.
     @State private var manga: [Manga] = []
     @State private var topSearches: [MediaItem] = []
     /// The query the current results (or error) are for. Until it matches what's typed, the
@@ -56,7 +56,7 @@ struct SearchView: View {
                         }
                         if !manga.isEmpty {
                             VStack(alignment: .leading, spacing: 10) {
-                                SectionHeader(title: "Books")
+                                SectionHeader(title: "Manga")
                                 LazyVGrid(columns: columns, spacing: 8) {
                                     ForEach(manga) { title in
                                         MangaHoldCard(manga: title) { MangaGridCover(manga: title) }
@@ -199,14 +199,14 @@ struct SearchView: View {
         // Debounce: .task(id:) cancels this when the query changes again.
         try? await Task.sleep(for: .milliseconds(350))
         guard !Task.isCancelled else { return }
-        // Books alongside; if that search fails, the films and shows still show.
-        async let books = try? Kitsu.search(text)
+        // Manga alongside; if that search fails, the films and shows still show.
+        async let foundManga = try? Kitsu.search(text)
         do {
             let found = try await TMDB.search(text)
-            let foundBooks = await books ?? []
+            let mangaResults = await foundManga ?? []
             guard !Task.isCancelled else { return }
             results = found.filter { $0.posterPath != nil }
-            manga = foundBooks.filter { $0.cover != nil }
+            manga = mangaResults.filter { $0.cover != nil }
             error = nil
             searchedQuery = text
         } catch is CancellationError {

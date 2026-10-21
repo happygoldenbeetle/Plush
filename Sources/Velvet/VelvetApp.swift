@@ -7,7 +7,7 @@ struct VelvetApp: App {
     @State private var updates = UpdateService()
     @State private var myList = MyList.shared
     @State private var homeFeeds = HomeFeeds()
-    @State private var mangaFeeds = MangaFeeds()
+    @State private var mangaFeed = MangaFeed()
     @Environment(\.scenePhase) private var scenePhase
 
     init() {
@@ -34,7 +34,7 @@ struct VelvetApp: App {
                 .environment(updates)
                 .environment(myList)
                 .environment(homeFeeds)
-                .environment(mangaFeeds)
+                .environment(mangaFeed)
                 .preferredColorScheme(.dark)
                 .onChange(of: scenePhase, initial: true) { _, phase in
                     // Send waiting logs before iOS suspends the app.
@@ -59,7 +59,7 @@ final class AppDelegate: NSObject, UIApplicationDelegate {
 }
 
 struct RootView: View {
-    enum TabID: Hashable { case home, books, myList, downloads, search }
+    enum TabID: Hashable { case home, manga, myList, downloads, search }
 
     @Environment(UpdateService.self) private var updates
     @AppStorage(TabBarColor.storageKey) private var tabBarColor = ""
@@ -73,7 +73,7 @@ struct RootView: View {
     /// Bumped when the already-selected tab is tapped again (Home scrolls up, Search focuses its field).
     @State private var homeReselected = 0
     @State private var searchReselected = 0
-    @State private var booksReselected = 0
+    @State private var mangaReselected = 0
 
     /// Selection binding that also notices taps on the tab that's already showing.
     private var tabSelection: Binding<TabID> {
@@ -84,7 +84,7 @@ struct RootView: View {
                     switch tab {
                     case .home: homeReselected += 1
                     case .search: searchReselected += 1
-                    case .books: booksReselected += 1
+                    case .manga: mangaReselected += 1
                     default: break
                     }
                 }
@@ -100,7 +100,7 @@ struct RootView: View {
     var body: some View {
         TabView(selection: tabSelection) {
             Tab(value: .home) { HomeView(showSettings: $showSettings, reselected: homeReselected) } label: { tabLabel("Home", image: Image(uiImage: TabIcon.home)) }
-            Tab(value: .books) { BooksView(showSettings: $showSettings, reselected: booksReselected) } label: { tabLabel("Books", image: Image(uiImage: TabIcon.books)) }
+            Tab(value: .manga) { MangaView(showSettings: $showSettings, reselected: mangaReselected) } label: { tabLabel("Manga", image: Image(uiImage: TabIcon.books)) }
             Tab(value: .myList) { MyListView() } label: { tabLabel("My List", image: Image(uiImage: TabIcon.myList)) }
             Tab(value: .downloads) { DownloadsView() } label: { tabLabel("Downloads", image: Image(uiImage: TabIcon.downloads)) }
                 // How many are still on their way.

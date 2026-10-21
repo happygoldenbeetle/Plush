@@ -1,19 +1,6 @@
 import Foundation
 
-/// Which comics the Books page shows, by where they're from.
-enum MangaKind: String, CaseIterable, Identifiable, Sendable {
-    case all = "All"
-    case manga = "Manga"
-    case manhwa = "Manhwa"
-    case manhua = "Manhua"
-
-    var id: String { rawValue }
-
-    /// Kitsu's subtype for it.
-    var subtype: String? { self == .all ? nil : rawValue.lowercased() }
-}
-
-/// A manga (or manhwa, manhua, light novel), from Kitsu.
+/// A manga, from Kitsu.
 struct Manga: Codable, Hashable, Identifiable, Sendable {
     let id: String
     let slug: String?
@@ -109,7 +96,7 @@ enum Kitsu {
 
     static func search(_ text: String) async throws -> [Manga] {
         let query = text.addingPercentEncoding(withAllowedCharacters: .alphanumerics) ?? ""
-        return try await list("/manga?filter[text]=\(query)&page[limit]=20")
+        return try await list("/manga?filter[text]=\(query)&filter[subtype]=manga&page[limit]=20")
     }
 
     static func details(_ manga: Manga) async throws -> MangaDetails {
@@ -123,7 +110,7 @@ enum Kitsu {
         async let similar: [Manga] = {
             guard let genre else { return [] }
             let slug = genre.lowercased().replacingOccurrences(of: " ", with: "-")
-            let found = (try? await list("/manga?filter[categories]=\(slug)&sort=-userCount&page[limit]=19")) ?? []
+            let found = (try? await list("/manga?filter[categories]=\(slug)&filter[subtype]=manga&sort=-userCount&page[limit]=19")) ?? []
             return found.filter { $0.id != manga.id }
         }()
         async let readers: [MangaDetails.Reader]? = {

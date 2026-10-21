@@ -1,7 +1,7 @@
 import SwiftUI
 import UIKit
 
-/// Manga saved to My List (its Books tab), newest first, kept between launches.
+/// Manga saved to My List (its Manga tab), newest first, kept between launches.
 @MainActor @Observable
 final class MangaShelf {
     static let shared = MangaShelf()

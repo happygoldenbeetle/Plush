@@ -9,8 +9,8 @@ struct MyListView: View {
     enum Tab: String, CaseIterable, Identifiable {
         case watchlist = "Watchlist"
         case watched = "Watched"
-        /// Manga saved from the Books tab.
-        case books = "Books"
+        /// Manga saved from the Manga tab.
+        case manga = "Manga"
         var id: String { rawValue }
     }
 
@@ -27,7 +27,7 @@ struct MyListView: View {
         switch tab {
         case .watchlist: myList.layout.isEmpty
         case .watched: myList.watched.isEmpty
-        case .books: shelf.items.isEmpty
+        case .manga: shelf.items.isEmpty
         }
     }
 
@@ -46,7 +46,7 @@ struct MyListView: View {
                         switch tab {
                         case .watchlist: watchlist
                         case .watched: watched
-                        case .books: books
+                        case .manga: mangaGrid
                         }
                     }
                 }
@@ -214,7 +214,7 @@ struct MyListView: View {
         .padding(.horizontal)
     }
 
-    private var books: some View {
+    private var mangaGrid: some View {
         LazyVGrid(columns: listColumns, spacing: 8) {
             ForEach(shelf.items) { manga in
                 MangaHoldCard(manga: manga) { MangaGridCover(manga: manga) }
@@ -229,8 +229,8 @@ struct MyListView: View {
         // The same bookmark as the My List tab in the tab bar.
         case .watchlist: emptyState("Nothing to watch yet", Image(uiImage: TabIcon.myList).renderingMode(.template))
         case .watched: emptyState("Nothing watched yet", Image(systemName: "checkmark.circle"))
-        // The same books as the Books tab in the tab bar.
-        case .books: emptyState("No books yet", Image(uiImage: TabIcon.books).renderingMode(.template))
+        // The same books icon as the Manga tab in the tab bar.
+        case .manga: emptyState("No manga yet", Image(uiImage: TabIcon.books).renderingMode(.template))
         }
     }
 
