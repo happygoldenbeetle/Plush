@@ -5,13 +5,11 @@
 	<key>CFBundleDisplayName</key>
 	<string>Velvet</string>
 	<key>CFBundleShortVersionString</key>
-	<string>1.0.188</string>
+	<string>1.0.193</string>
 	<key>CFBundleVersion</key>
-	<string>188</string>
+	<string>193</string>
 	<key>HGUpdateServer</key>
-	<string>http://192.168.1.6:8080</string>
-	<key>LSSupportsOpeningDocumentsInPlace</key>
-	<true/>
+	<string>http://192.168.1.10:8080</string>
 	<key>NSAppTransportSecurity</key>
 	<dict>
 		<key>NSAllowsArbitraryLoads</key>
@@ -19,8 +17,6 @@
 	</dict>
 	<key>NSLocalNetworkUsageDescription</key>
 	<string>Velvet connects to your computer to install app updates.</string>
-	<key>UIFileSharingEnabled</key>
-	<true/>
 	<key>UISupportedInterfaceOrientations</key>
 	<array>
 		<string>UIInterfaceOrientationPortrait</string>

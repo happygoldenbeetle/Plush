@@ -1,6 +1,6 @@
 {
-  "build": 188,
-  "version": "1.0.188",
-  "notes": "White Try Again buttons; My List empty state centred",
+  "build": 193,
+  "version": "1.0.193",
+  "notes": "Downloads back in app storage (Files storage removed)",
   "ipa": "com.spotify.client.ipa"
 }
