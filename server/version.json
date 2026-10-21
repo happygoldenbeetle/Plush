@@ -1,6 +1,6 @@
 {
-  "build": 211,
-  "version": "1.0.211",
-  "notes": "Stack stays solid when titles join; arranging can't end mid-drag",
+  "build": 212,
+  "version": "1.0.212",
+  "notes": "My List back to Build 205",
   "ipa": "com.spotify.client.ipa"
 }
