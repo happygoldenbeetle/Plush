@@ -1,6 +1,6 @@
 {
-  "build": 198,
-  "version": "1.0.198",
-  "notes": "No flash entering or leaving arranging; picked-up title shows straight away",
+  "build": 199,
+  "version": "1.0.199",
+  "notes": "Minus on the corner; dragged titles show their poster",
   "ipa": "com.spotify.client.ipa"
 }

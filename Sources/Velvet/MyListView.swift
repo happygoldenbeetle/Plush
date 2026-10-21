@@ -94,7 +94,7 @@ struct MyListView: View {
                 tile(slot)
                     .overlay {
                         if editing {
-                            DragSource(id: slot.id, picture: AnyView(still(slot))) {
+                            DragSource(id: slot.id, picture: still(slot)) {
                                 if !dragging.contains(slot) { dragging.append(slot) }
                             } end: {
                                 dragging = []
@@ -136,13 +136,14 @@ struct MyListView: View {
     }
 
     /// The tile as the finger carries it: upright, without its minus.
-    @ViewBuilder
-    private func still(_ slot: ListSlot) -> some View {
+    private func still(_ slot: ListSlot) -> DragPicture {
         switch slot {
         case .title(let id):
-            if let item = myList.item(withID: id) { GridPoster(item: item) }
+            return .poster(myList.item(withID: id)?.posterURL)
         case .folder(let id):
-            if let folder = myList.folder(id) { FolderTile(folder: folder, items: myList.items(in: folder)) }
+            let folder = myList.folder(id)
+            let items = folder.map(myList.items(in:)) ?? []
+            return .folder(name: folder?.name ?? "", count: items.count, posters: items.prefix(4).map(\.posterURL))
         }
     }
 
@@ -219,7 +220,7 @@ struct FolderView: View {
                     HoldMenuCard(item: item) { GridPoster(item: item) }
                     .overlay {
                         if editing {
-                            DragSource(id: item.id, picture: AnyView(GridPoster(item: item))) {
+                            DragSource(id: item.id, picture: .poster(item.posterURL)) {
                                 if !dragging.contains(item.id) { dragging.append(item.id) }
                             } end: {
                                 dragging = []
@@ -431,7 +432,8 @@ private struct Jiggle: ViewModifier {
             let t = context.date.timeIntervalSinceReferenceDate * 2 * .pi
             let angle = active ? 1.6 * sin(t / period + phase) * .pi / 180 : 0
             let bob = active ? 0.6 * sin(t / (period * 1.3) + phase) : 0
-            // Where the top-left corner goes when the tile turns about its centre.
+            // Where the top-left corner goes when the tile turns about its centre; the minus is
+            // centred right on it, as on the Home Screen.
             let x = -size.width / 2, y = -size.height / 2
             let shiftX = x * cos(angle) - y * sin(angle) - x
             let shiftY = x * sin(angle) + y * cos(angle) - y + bob
@@ -439,7 +441,7 @@ private struct Jiggle: ViewModifier {
                 .rotationEffect(.radians(angle))
                 .offset(y: bob)
                 .overlay(alignment: .topLeading) {
-                    if active { minus.offset(x: shiftX - 7, y: shiftY - 7) }
+                    if active { minus.offset(x: shiftX - 11, y: shiftY - 11) }
                 }
         }
         .onGeometryChange(for: CGSize.self) { $0.size } action: { size = $0 }
@@ -528,12 +530,67 @@ private struct FolderItemDrop: DropDelegate {
     }
 }
 
+/// A tile drawn for the drag, with UIKit (SwiftUI's `ImageRenderer` left the posters out, a grey card).
+enum DragPicture {
+    case poster(URL?)
+    case folder(name: String, count: Int, posters: [URL?])
+
+    func draw(size: CGSize) -> UIImage {
+        UIGraphicsImageRenderer(size: size).image { _ in
+            let bounds = CGRect(origin: .zero, size: size)
+            switch self {
+            case .poster(let url):
+                Self.fill(url, in: bounds, radius: 8)
+            case .folder(let name, let count, let posters):
+                // As `FolderTile`: four minis over the name and count.
+                UIColor(white: 1, alpha: 0.1).setFill()
+                UIBezierPath(roundedRect: bounds, cornerRadius: 8).fill()
+                let cell = CGSize(width: (size.width - 16) / 2, height: (size.height - 50) / 2)
+                for index in 0..<4 {
+                    let origin = CGPoint(x: 6 + CGFloat(index % 2) * (cell.width + 4), y: 6 + CGFloat(index / 2) * (cell.height + 4))
+                    Self.fill(index < posters.count ? posters[index] : nil, in: CGRect(origin: origin, size: cell), radius: 4)
+                }
+                let title: [NSAttributedString.Key: Any] = [.font: UIFont.preferredFont(forTextStyle: .caption1).withWeight(.semibold),
+                                                            .foregroundColor: UIColor.white]
+                let detail: [NSAttributedString.Key: Any] = [.font: UIFont.preferredFont(forTextStyle: .caption2),
+                                                             .foregroundColor: UIColor.secondaryLabel]
+                let width = size.width - 16
+                (name as NSString).draw(with: CGRect(x: 8, y: size.height - 36, width: width, height: 16),
+                                        options: .truncatesLastVisibleLine, attributes: title, context: nil)
+                ((count == 1 ? "1 title" : "\(count) titles") as NSString).draw(
+                    with: CGRect(x: 8, y: size.height - 20, width: width, height: 14),
+                    options: .truncatesLastVisibleLine, attributes: detail, context: nil)
+            }
+        }
+    }
+
+    /// A poster filling the box (cropped to fit), on the grey placeholder if it isn't loaded.
+    private static func fill(_ url: URL?, in box: CGRect, radius: CGFloat) {
+        let shape = UIBezierPath(roundedRect: box, cornerRadius: radius)
+        UIColor(white: 1, alpha: 0.06).setFill()
+        shape.fill()
+        guard let image = url.flatMap(ImageCache.image), image.size.width > 0, image.size.height > 0 else { return }
+        let scale = max(box.width / image.size.width, box.height / image.size.height)
+        let drawn = CGSize(width: image.size.width * scale, height: image.size.height * scale)
+        UIGraphicsGetCurrentContext()?.saveGState()
+        shape.addClip()
+        image.draw(in: CGRect(x: box.midX - drawn.width / 2, y: box.midY - drawn.height / 2, width: drawn.width, height: drawn.height))
+        UIGraphicsGetCurrentContext()?.restoreGState()
+    }
+}
+
+private extension UIFont {
+    func withWeight(_ weight: UIFont.Weight) -> UIFont {
+        UIFont.systemFont(ofSize: pointSize, weight: weight)
+    }
+}
+
 /// Picks a tile up while arranging. UIKit's drag rather than SwiftUI's `onDrag`, so that, as on the
 /// Home Screen, tapping other tiles mid-drag gathers them under the finger.
 private struct DragSource: UIViewRepresentable {
     let id: String
     /// What's under the finger: the tile drawn on its own, upright and without its minus.
-    let picture: AnyView
+    let picture: DragPicture
     /// The tile was picked up, or tapped into a drag already going.
     let join: () -> Void
     let end: () -> Void
@@ -563,16 +620,11 @@ private struct DragSource: UIViewRepresentable {
 
         @objc func tapped() { parent.tap() }
 
-        /// Drawn as the tile is picked up (posters come from the image cache, so it's instant).
+        /// Drawn as the tile is picked up, from the posters already in the image cache.
         private var picture: UIImage?
 
         private func item(_ interaction: UIDragInteraction) -> UIDragItem {
-            if let view = interaction.view {
-                let size = view.bounds.size
-                let renderer = ImageRenderer(content: parent.picture.frame(width: size.width, height: size.height))
-                renderer.scale = view.traitCollection.displayScale
-                picture = renderer.uiImage
-            }
+            if let view = interaction.view { picture = parent.picture.draw(size: view.bounds.size) }
             let item = UIDragItem(itemProvider: NSItemProvider(object: parent.id as NSString))
             item.localObject = parent.id
             if let picture {
