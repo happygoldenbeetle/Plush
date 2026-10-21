@@ -1,6 +1,6 @@
 {
-  "build": 213,
-  "version": "1.0.213",
-  "notes": "Drag titles into and out of folders; arranging is shared with folders",
+  "build": 214,
+  "version": "1.0.214",
+  "notes": "Tap a folder while dragging to open it; go back to bring titles out",
   "ipa": "com.spotify.client.ipa"
 }
