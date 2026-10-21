@@ -303,7 +303,7 @@ private struct HeroCarousel: View {
 }
 
 /// Small dots under the hero; the current page's dot stretches into a pill.
-private struct PageDots: View {
+struct PageDots: View {
     let count: Int
     let current: Int
 
@@ -323,7 +323,7 @@ private struct PageDots: View {
 }
 
 /// Long eased fade at the bottom of the backdrop into the glow, then black.
-private struct HeroBackdropFade: View {
+struct HeroBackdropFade: View {
     var body: some View {
         LinearGradient(
             stops: [

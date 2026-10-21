@@ -57,7 +57,7 @@ final class AppDelegate: NSObject, UIApplicationDelegate {
 }
 
 struct RootView: View {
-    enum TabID: Hashable { case home, newHot, myList, downloads, search }
+    enum TabID: Hashable { case home, books, myList, downloads, search }
 
     @Environment(UpdateService.self) private var updates
     @AppStorage(TabBarColor.storageKey) private var tabBarColor = ""
@@ -71,6 +71,7 @@ struct RootView: View {
     /// Bumped when the already-selected tab is tapped again (Home scrolls up, Search focuses its field).
     @State private var homeReselected = 0
     @State private var searchReselected = 0
+    @State private var booksReselected = 0
 
     /// Selection binding that also notices taps on the tab that's already showing.
     private var tabSelection: Binding<TabID> {
@@ -81,6 +82,7 @@ struct RootView: View {
                     switch tab {
                     case .home: homeReselected += 1
                     case .search: searchReselected += 1
+                    case .books: booksReselected += 1
                     default: break
                     }
                 }
@@ -96,7 +98,7 @@ struct RootView: View {
     var body: some View {
         TabView(selection: tabSelection) {
             Tab(value: .home) { HomeView(showSettings: $showSettings, reselected: homeReselected) } label: { tabLabel("Home", image: Image(uiImage: TabIcon.home)) }
-            Tab(value: .newHot) { NewHotView() } label: { tabLabel("New & Hot", image: Image(uiImage: TabIcon.newHot)) }
+            Tab(value: .books) { BooksView(reselected: booksReselected) } label: { tabLabel("Books", image: Image(uiImage: TabIcon.books)) }
             Tab(value: .myList) { MyListView() } label: { tabLabel("My List", image: Image(uiImage: TabIcon.myList)) }
             Tab(value: .downloads) { DownloadsView() } label: { tabLabel("Downloads", image: Image(uiImage: TabIcon.downloads)) }
                 // How many are still on their way.
@@ -165,7 +167,7 @@ enum TabIcon {
     static let home = make(#"<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 256 256"><path fill="black" d="M224,120v96a8,8,0,0,1-8,8H160a8,8,0,0,1-8-8V164a4,4,0,0,0-4-4H108a4,4,0,0,0-4,4v52a8,8,0,0,1-8,8H40a8,8,0,0,1-8-8V120a16,16,0,0,1,4.69-11.31l80-80a16,16,0,0,1,22.62,0l80,80A16,16,0,0,1,224,120Z"/></svg>"#)
 
     /// Phosphor's filled books (MIT licence).
-    static let newHot = make(#"<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 256 256"><path fill="black" d="M231.65,194.55,198.46,36.75a16,16,0,0,0-19-12.39L132.65,34.42a16.08,16.08,0,0,0-12.3,19l33.19,157.8A16,16,0,0,0,169.16,224a16.25,16.25,0,0,0,3.38-.36l46.81-10.06A16.09,16.09,0,0,0,231.65,194.55ZM136,50.15c0-.06,0-.09,0-.09l46.8-10,3.33,15.87L139.33,66Zm10,47.38-3.35-15.9,46.82-10.06,3.34,15.9Zm70,100.41-46.8,10-3.33-15.87L212.67,182,216,197.85C216,197.91,216,197.94,216,197.94ZM104,32H56A16,16,0,0,0,40,48V208a16,16,0,0,0,16,16h48a16,16,0,0,0,16-16V48A16,16,0,0,0,104,32ZM56,48h48V64H56Zm48,160H56V192h48v16Z"/></svg>"#)
+    static let books = make(#"<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 256 256"><path fill="black" d="M231.65,194.55,198.46,36.75a16,16,0,0,0-19-12.39L132.65,34.42a16.08,16.08,0,0,0-12.3,19l33.19,157.8A16,16,0,0,0,169.16,224a16.25,16.25,0,0,0,3.38-.36l46.81-10.06A16.09,16.09,0,0,0,231.65,194.55ZM136,50.15c0-.06,0-.09,0-.09l46.8-10,3.33,15.87L139.33,66Zm10,47.38-3.35-15.9,46.82-10.06,3.34,15.9Zm70,100.41-46.8,10-3.33-15.87L212.67,182,216,197.85C216,197.91,216,197.94,216,197.94ZM104,32H56A16,16,0,0,0,40,48V208a16,16,0,0,0,16,16h48a16,16,0,0,0,16-16V48A16,16,0,0,0,104,32ZM56,48h48V64H56Zm48,160H56V192h48v16Z"/></svg>"#)
 
     /// Phosphor's bold arrow-down (MIT licence), the same stroke width as the search glass.
     static let downloads = make(#"<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 256 256"><path fill="black" d="M208.49,152.49l-72,72a12,12,0,0,1-17,0l-72-72a12,12,0,0,1,17-17L116,187V40a12,12,0,0,1,24,0V187l51.51-51.52a12,12,0,0,1,17,17Z"/></svg>"#)

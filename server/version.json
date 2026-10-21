@@ -1,6 +1,6 @@
 {
-  "build": 218,
-  "version": "1.0.218",
-  "notes": "Folder stacks stay inside their spot, no overlap with neighbours",
+  "build": 219,
+  "version": "1.0.219",
+  "notes": "Books tab: manga, manhwa and manhua laid out like Home",
   "ipa": "com.spotify.client.ipa"
 }
