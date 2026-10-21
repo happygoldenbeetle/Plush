@@ -155,7 +155,7 @@ struct MyListView: View {
         case .folder(let id):
             let folder = myList.folder(id)
             let items = folder.map(myList.items(in:)) ?? []
-            return .folder(name: folder?.name ?? "", count: items.count, posters: items.prefix(4).map(\.posterURL))
+            return .folder(name: folder?.name ?? "", posters: items.prefix(FolderStack.tilts.count).map(\.posterURL))
         }
     }
 
@@ -328,6 +328,8 @@ struct FolderView: View {
             }
         }
         .tint(.white)
+        // The Watchlist's own doesn't play while it's covered by the folder.
+        .sensoryFeedback(.impact(weight: .medium), trigger: editing) { _, now in now }
         // Deleted: back to My List.
         .onChange(of: folder == nil) { if folder == nil { dismiss() } }
     }
@@ -347,7 +349,27 @@ private struct PencilRename: View {
     }
 }
 
-/// A folder on the Watchlist: up to four of its posters, with its name and count.
+/// How a folder's stack is laid out, shared by its tile and its drag picture.
+private enum FolderStack {
+    /// The cards' tilts, front first.
+    static let tilts: [Double] = [0, 2.4, -2.8]
+    /// Room around the cards for their tilt.
+    static let inset: CGFloat = 5
+    /// Room under the stack for the name.
+    static let label: CGFloat = 20
+    static let radius: CGFloat = 6
+    static let dash: [CGFloat] = [4, 3]
+
+    /// The cards shown, front first: the first three titles' posters, or, for an empty folder, a
+    /// full stack of dashed outlines.
+    static func cards(_ titles: Int) -> Range<Int> {
+        0..<(titles == 0 ? tilts.count : min(titles, tilts.count))
+    }
+}
+
+/// A folder on the Watchlist, as in Panels: a loose stack of its first three posters, each card a
+/// little askew, with its name under it. An empty folder is a stack of dashed outlines.
+/// It fills a poster's spot, so the grid's rows stay even.
 private struct FolderTile: View {
     let folder: ListFolder
     let items: [MediaItem]
@@ -360,31 +382,28 @@ private struct FolderTile: View {
         Color.clear
             .aspectRatio(2 / 3, contentMode: .fit)
             .overlay {
-                Grid(horizontalSpacing: 4, verticalSpacing: 4) {
-                    GridRow { mini(0); mini(1) }
-                    GridRow { mini(2); mini(3) }
-                }
-                .padding(6)
-                .padding(.bottom, 34)
-            }
-            .overlay(alignment: .bottomLeading) {
-                VStack(alignment: .leading, spacing: 1) {
-                    if naming {
-                        FolderNameField(name: folder.name, done: named)
-                    } else {
-                        Text(folder.name)
-                            .font(.caption.weight(.semibold))
-                            .foregroundStyle(.white)
+                VStack(alignment: .leading, spacing: 0) {
+                    ZStack {
+                        ForEach(FolderStack.cards(items.count).reversed(), id: \.self) { index in
+                            card(index).rotationEffect(.degrees(FolderStack.tilts[index]))
+                        }
                     }
-                    Text(items.count == 1 ? "1 title" : "\(items.count) titles")
-                        .font(.caption2)
-                        .foregroundStyle(.secondary)
+                    .padding(FolderStack.inset)
+                    .frame(maxWidth: .infinity, maxHeight: .infinity)
+                    Group {
+                        if naming {
+                            FolderNameField(name: folder.name, done: named)
+                        } else {
+                            Text(folder.name)
+                                .font(.caption.weight(.medium))
+                                .foregroundStyle(.white)
+                        }
+                    }
+                    .lineLimit(1)
+                    .frame(height: FolderStack.label, alignment: .bottomLeading)
+                    .padding(.horizontal, 2)
                 }
-                .lineLimit(1)
-                .padding(.horizontal, 8)
-                .padding(.bottom, 6)
             }
-            .background(.white.opacity(highlighted ? 0.24 : 0.1), in: .rect(cornerRadius: 8))
             .scaleEffect(highlighted ? 1.06 : 1)
             .animation(.snappy, value: highlighted)
             .contentShape(.rect)
@@ -393,15 +412,20 @@ private struct FolderTile: View {
             .accessibilityAddTraits(.isButton)
     }
 
-    private func mini(_ index: Int) -> some View {
-        Color.white.opacity(0.06)
-            .frame(maxWidth: .infinity, maxHeight: .infinity)
+    private func card(_ index: Int) -> some View {
+        let shape = RoundedRectangle(cornerRadius: FolderStack.radius)
+        let outline = Color.white.opacity(highlighted ? 0.8 : 0.45)
+        return Color.clear
+            .aspectRatio(2 / 3, contentMode: .fit)
             .overlay {
                 if index < items.count {
                     RemoteImage(url: items[index].posterURL, fallbackText: items[index].title)
+                        .clipShape(shape)
+                        .overlay { shape.strokeBorder(outline.opacity(0.35), lineWidth: 0.5) }
+                } else {
+                    shape.strokeBorder(outline, style: StrokeStyle(lineWidth: 1, dash: FolderStack.dash))
                 }
             }
-            .clipShape(.rect(cornerRadius: 4))
     }
 }
 
@@ -697,7 +721,7 @@ private struct ArrangeDrop<Item: Hashable>: DropDelegate {
 /// A tile drawn for the drag, with UIKit (SwiftUI's `ImageRenderer` left the posters out, a grey card).
 enum DragPicture {
     case poster(URL?)
-    case folder(name: String, count: Int, posters: [URL?])
+    case folder(name: String, posters: [URL?])
 
     func draw(size: CGSize) -> UIImage {
         UIGraphicsImageRenderer(size: size).image { _ in
@@ -705,25 +729,34 @@ enum DragPicture {
             switch self {
             case .poster(let url):
                 Self.fill(url, in: bounds, radius: 8)
-            case .folder(let name, let count, let posters):
-                // As `FolderTile`: four minis over the name and count.
-                UIColor(white: 1, alpha: 0.1).setFill()
-                UIBezierPath(roundedRect: bounds, cornerRadius: 8).fill()
-                let cell = CGSize(width: (size.width - 16) / 2, height: (size.height - 50) / 2)
-                for index in 0..<4 {
-                    let origin = CGPoint(x: 6 + CGFloat(index % 2) * (cell.width + 4), y: 6 + CGFloat(index / 2) * (cell.height + 4))
-                    Self.fill(index < posters.count ? posters[index] : nil, in: CGRect(origin: origin, size: cell), radius: 4)
+            case .folder(let name, let posters):
+                // As `FolderTile`: the stack of tilted cards, back first, over the name.
+                let area = CGRect(x: 0, y: 0, width: size.width, height: size.height - FolderStack.label)
+                    .insetBy(dx: FolderStack.inset, dy: FolderStack.inset)
+                let width = min(area.width, area.height * 2 / 3)
+                let card = CGRect(x: -width / 2, y: -width * 3 / 4, width: width, height: width * 3 / 2)
+                for index in FolderStack.cards(posters.count).reversed() {
+                    guard let context = UIGraphicsGetCurrentContext() else { break }
+                    context.saveGState()
+                    context.translateBy(x: area.midX, y: area.midY)
+                    context.rotate(by: FolderStack.tilts[index] * .pi / 180)
+                    let outline = UIBezierPath(roundedRect: card.insetBy(dx: 0.5, dy: 0.5), cornerRadius: FolderStack.radius)
+                    if index < posters.count {
+                        Self.fill(posters[index], in: card, radius: FolderStack.radius)
+                        UIColor(white: 1, alpha: 0.16).setStroke()
+                        outline.lineWidth = 0.5
+                    } else {
+                        UIColor(white: 1, alpha: 0.45).setStroke()
+                        outline.lineWidth = 1
+                        outline.setLineDash(FolderStack.dash, count: FolderStack.dash.count, phase: 0)
+                    }
+                    outline.stroke()
+                    context.restoreGState()
                 }
-                let title: [NSAttributedString.Key: Any] = [.font: UIFont.preferredFont(forTextStyle: .caption1).withWeight(.semibold),
+                let title: [NSAttributedString.Key: Any] = [.font: UIFont.preferredFont(forTextStyle: .caption1).withWeight(.medium),
                                                             .foregroundColor: UIColor.white]
-                let detail: [NSAttributedString.Key: Any] = [.font: UIFont.preferredFont(forTextStyle: .caption2),
-                                                             .foregroundColor: UIColor.secondaryLabel]
-                let width = size.width - 16
-                (name as NSString).draw(with: CGRect(x: 8, y: size.height - 36, width: width, height: 16),
+                (name as NSString).draw(with: CGRect(x: 2, y: size.height - 16, width: size.width - 4, height: 16),
                                         options: .truncatesLastVisibleLine, attributes: title, context: nil)
-                ((count == 1 ? "1 title" : "\(count) titles") as NSString).draw(
-                    with: CGRect(x: 8, y: size.height - 20, width: width, height: 14),
-                    options: .truncatesLastVisibleLine, attributes: detail, context: nil)
             }
         }
     }
