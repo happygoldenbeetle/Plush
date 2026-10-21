@@ -1,6 +1,6 @@
 {
-  "build": 215,
-  "version": "1.0.215",
-  "notes": "Folders as a tilted stack of posters; haptic back in folders",
+  "build": 216,
+  "version": "1.0.216",
+  "notes": "Folder stacks poster-sized and fanned out, names centred",
   "ipa": "com.spotify.client.ipa"
 }

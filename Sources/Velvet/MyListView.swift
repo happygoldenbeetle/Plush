@@ -155,7 +155,7 @@ struct MyListView: View {
         case .folder(let id):
             let folder = myList.folder(id)
             let items = folder.map(myList.items(in:)) ?? []
-            return .folder(name: folder?.name ?? "", posters: items.prefix(FolderStack.tilts.count).map(\.posterURL))
+            return .folder(name: folder?.name ?? "", posters: items.prefix(FolderStack.cards.count).map(\.posterURL))
         }
     }
 
@@ -232,7 +232,8 @@ struct MyListView: View {
     }
 }
 
-private let listColumns = Array(repeating: GridItem(.flexible(), spacing: 8), count: 3)
+/// Tops lined up: a folder is taller than a poster, by its name.
+private let listColumns = Array(repeating: GridItem(.flexible(), spacing: 8, alignment: .top), count: 3)
 
 private extension ListSlot {
     var isFolder: Bool { if case .folder = self { true } else { false } }
@@ -349,27 +350,30 @@ private struct PencilRename: View {
     }
 }
 
-/// How a folder's stack is laid out, shared by its tile and its drag picture.
+/// How a folder's stack is laid out, shared by its tile and its drag picture. The front card is a
+/// poster's full size; the ones behind are a little smaller and fanned out to either side, so they
+/// show past it (just into the gap between tiles).
 private enum FolderStack {
-    /// The cards' tilts, front first.
-    static let tilts: [Double] = [0, 2.4, -2.8]
-    /// Room around the cards for their tilt.
-    static let inset: CGFloat = 5
-    /// Room under the stack for the name.
-    static let label: CGFloat = 20
-    static let radius: CGFloat = 6
+    /// Each card, front first: its tilt (degrees), how far it's moved (points), and its size.
+    static let cards: [(tilt: Double, shift: CGSize, scale: CGFloat)] = [
+        (0, .zero, 1),
+        (4.5, CGSize(width: 5, height: -3), 0.94),
+        (-4.5, CGSize(width: -5, height: -3), 0.94),
+    ]
+    /// Room under the stack for the name. The grid allows for it in rows with a folder.
+    static let label: CGFloat = 22
+    static let radius: CGFloat = 8
     static let dash: [CGFloat] = [4, 3]
 
     /// The cards shown, front first: the first three titles' posters, or, for an empty folder, a
     /// full stack of dashed outlines.
-    static func cards(_ titles: Int) -> Range<Int> {
-        0..<(titles == 0 ? tilts.count : min(titles, tilts.count))
+    static func shown(_ titles: Int) -> Range<Int> {
+        0..<(titles == 0 ? cards.count : min(titles, cards.count))
     }
 }
 
-/// A folder on the Watchlist, as in Panels: a loose stack of its first three posters, each card a
-/// little askew, with its name under it. An empty folder is a stack of dashed outlines.
-/// It fills a poster's spot, so the grid's rows stay even.
+/// A folder on the Watchlist, as in Panels: a loose stack of its first three posters, the front one
+/// a poster's size, with its name centred under it. An empty folder is a stack of dashed outlines.
 private struct FolderTile: View {
     let folder: ListFolder
     let items: [MediaItem]
@@ -379,49 +383,53 @@ private struct FolderTile: View {
     var named: (String) -> Void = { _ in }
 
     var body: some View {
-        Color.clear
-            .aspectRatio(2 / 3, contentMode: .fit)
-            .overlay {
-                VStack(alignment: .leading, spacing: 0) {
+        VStack(spacing: 0) {
+            Color.clear
+                .aspectRatio(2 / 3, contentMode: .fit)
+                .overlay {
                     ZStack {
-                        ForEach(FolderStack.cards(items.count).reversed(), id: \.self) { index in
-                            card(index).rotationEffect(.degrees(FolderStack.tilts[index]))
+                        ForEach(FolderStack.shown(items.count).reversed(), id: \.self) { index in
+                            let card = FolderStack.cards[index]
+                            self.card(index)
+                                .scaleEffect(card.scale)
+                                .rotationEffect(.degrees(card.tilt))
+                                .offset(card.shift)
                         }
                     }
-                    .padding(FolderStack.inset)
-                    .frame(maxWidth: .infinity, maxHeight: .infinity)
-                    Group {
-                        if naming {
-                            FolderNameField(name: folder.name, done: named)
-                        } else {
-                            Text(folder.name)
-                                .font(.caption.weight(.medium))
-                                .foregroundStyle(.white)
-                        }
-                    }
-                    .lineLimit(1)
-                    .frame(height: FolderStack.label, alignment: .bottomLeading)
-                    .padding(.horizontal, 2)
+                }
+                .scaleEffect(highlighted ? 1.06 : 1)
+                .animation(.snappy, value: highlighted)
+            Group {
+                if naming {
+                    FolderNameField(name: folder.name, done: named)
+                } else {
+                    Text(folder.name)
+                        .font(.caption.weight(.medium))
+                        .foregroundStyle(.white)
                 }
             }
-            .scaleEffect(highlighted ? 1.06 : 1)
-            .animation(.snappy, value: highlighted)
-            .contentShape(.rect)
-            .accessibilityElement(children: naming ? .contain : .ignore)
-            .accessibilityLabel("\(folder.name), folder, \(items.count) titles")
-            .accessibilityAddTraits(.isButton)
+            .lineLimit(1)
+            .multilineTextAlignment(.center)
+            .frame(maxWidth: .infinity)
+            .frame(height: FolderStack.label, alignment: .bottom)
+        }
+        .contentShape(.rect)
+        .accessibilityElement(children: naming ? .contain : .ignore)
+        .accessibilityLabel("\(folder.name), folder, \(items.count) titles")
+        .accessibilityAddTraits(.isButton)
     }
 
     private func card(_ index: Int) -> some View {
         let shape = RoundedRectangle(cornerRadius: FolderStack.radius)
         let outline = Color.white.opacity(highlighted ? 0.8 : 0.45)
         return Color.clear
-            .aspectRatio(2 / 3, contentMode: .fit)
             .overlay {
                 if index < items.count {
                     RemoteImage(url: items[index].posterURL, fallbackText: items[index].title)
                         .clipShape(shape)
-                        .overlay { shape.strokeBorder(outline.opacity(0.35), lineWidth: 0.5) }
+                        .overlay { shape.strokeBorder(.white.opacity(0.15), lineWidth: 0.5) }
+                        // Sets each card off from the one behind it.
+                        .shadow(color: .black.opacity(0.45), radius: 4)
                 } else {
                     shape.strokeBorder(outline, style: StrokeStyle(lineWidth: 1, dash: FolderStack.dash))
                 }
@@ -636,8 +644,8 @@ final class Arranger<Item: Hashable> {
         guard !dragging.isEmpty, !released, grid.width > 0 else { return }
         let spacing = Self.spacing, columns = Self.columns
         let width = (grid.width - spacing * CGFloat(columns - 1)) / CGFloat(columns)
-        let rows = max(1, (order.count + columns - 1) / columns)
-        let height = order.isEmpty ? width * 1.5 : (grid.height - spacing * CGFloat(rows - 1)) / CGFloat(rows)
+        let rows = (order.count + columns - 1) / columns
+        let poster = width * 1.5
         let x = point.x - grid.minX, y = point.y - grid.minY
         // Above the grid: leave everything where it is.
         guard y >= -spacing else {
@@ -646,7 +654,15 @@ final class Arranger<Item: Hashable> {
             return
         }
         let column = min(max(Int(x / (width + spacing)), 0), columns - 1)
-        let row = max(Int(y / (height + spacing)), 0)
+        // Rows are a poster tall, and taller by a folder's name where there's a folder in them.
+        var row = 0, top: CGFloat = 0
+        while row < rows {
+            let slots = order[(row * columns)..<min((row + 1) * columns, order.count)]
+            let height = poster + (slots.contains { folder($0) != nil } ? FolderStack.label : 0)
+            if y < top + height + spacing { break }
+            top += height + spacing
+            row += 1
+        }
         let spot = row * columns + column
         // Past the last tile or below them all: to the end.
         guard spot < order.count else {
@@ -663,7 +679,7 @@ final class Arranger<Item: Hashable> {
         }
         // Over a folder's middle: into it on letting go.
         let across = (x - CGFloat(column) * (width + spacing)) / width
-        let down = (y - CGFloat(row) * (height + spacing)) / height
+        let down = (y - top) / poster
         if let id = folder(target), dragging.contains(where: canFile),
            (0.2...0.8).contains(across), (0.15...0.85).contains(down) {
             settle()
@@ -730,20 +746,23 @@ enum DragPicture {
             case .poster(let url):
                 Self.fill(url, in: bounds, radius: 8)
             case .folder(let name, let posters):
-                // As `FolderTile`: the stack of tilted cards, back first, over the name.
-                let area = CGRect(x: 0, y: 0, width: size.width, height: size.height - FolderStack.label)
-                    .insetBy(dx: FolderStack.inset, dy: FolderStack.inset)
-                let width = min(area.width, area.height * 2 / 3)
+                // As `FolderTile`: the fanned cards, back first, over the name. A little smaller, so
+                // the cards fanned out past the front one aren't cut off at the picture's edges.
+                let width = size.width
                 let card = CGRect(x: -width / 2, y: -width * 3 / 4, width: width, height: width * 3 / 2)
-                for index in FolderStack.cards(posters.count).reversed() {
+                for index in FolderStack.shown(posters.count).reversed() {
                     guard let context = UIGraphicsGetCurrentContext() else { break }
+                    let layout = FolderStack.cards[index]
                     context.saveGState()
-                    context.translateBy(x: area.midX, y: area.midY)
-                    context.rotate(by: FolderStack.tilts[index] * .pi / 180)
+                    context.translateBy(x: width / 2, y: width * 3 / 4)
+                    context.scaleBy(x: 0.9, y: 0.9)
+                    context.translateBy(x: layout.shift.width, y: layout.shift.height)
+                    context.rotate(by: layout.tilt * .pi / 180)
+                    context.scaleBy(x: layout.scale, y: layout.scale)
                     let outline = UIBezierPath(roundedRect: card.insetBy(dx: 0.5, dy: 0.5), cornerRadius: FolderStack.radius)
                     if index < posters.count {
                         Self.fill(posters[index], in: card, radius: FolderStack.radius)
-                        UIColor(white: 1, alpha: 0.16).setStroke()
+                        UIColor(white: 1, alpha: 0.15).setStroke()
                         outline.lineWidth = 0.5
                     } else {
                         UIColor(white: 1, alpha: 0.45).setStroke()
@@ -753,8 +772,11 @@ enum DragPicture {
                     outline.stroke()
                     context.restoreGState()
                 }
+                let centred = NSMutableParagraphStyle()
+                centred.alignment = .center
+                centred.lineBreakMode = .byTruncatingTail
                 let title: [NSAttributedString.Key: Any] = [.font: UIFont.preferredFont(forTextStyle: .caption1).withWeight(.medium),
-                                                            .foregroundColor: UIColor.white]
+                                                            .foregroundColor: UIColor.white, .paragraphStyle: centred]
                 (name as NSString).draw(with: CGRect(x: 2, y: size.height - 16, width: size.width - 4, height: 16),
                                         options: .truncatesLastVisibleLine, attributes: title, context: nil)
             }
