@@ -47,6 +47,8 @@ struct PlushApp: App {
     var body: some Scene {
         WindowGroup {
             RootView()
+                // Not drawn under the open player, so a rotation has nothing behind it to turn.
+                .opacity(PlayerPresence.shared.open ? 0 : 1)
                 .environment(updates)
                 .environment(myList)
                 .environment(homeFeeds)

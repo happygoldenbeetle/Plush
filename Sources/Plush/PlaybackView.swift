@@ -14,6 +14,14 @@ extension PlaybackRequest {
     }
 }
 
+/// Whether the player is up. The app behind it is hidden meanwhile: left drawn, Home (its glass
+/// buttons and tab bar, its artwork) was turned along with every rotation, and that ran the
+/// system's drawing process out of memory, dropping the phone to the lock screen.
+@MainActor @Observable final class PlayerPresence {
+    static let shared = PlayerPresence()
+    var open = false
+}
+
 struct PlaybackRequest: Identifiable {
     let id = UUID()
     let item: MediaItem
@@ -81,6 +89,7 @@ struct PlaybackScreen: View {
         .statusBarHidden()
         .persistentSystemOverlays(.hidden)
         .background(PlayerOrientationObserver(id: request.id, opensLandscape: opensLandscape, rotating: $rotating))
+        .onAppear { PlayerPresence.shared.open = true }
         .task(id: attempt) { await load() }
         // Note how far it's got every few seconds, so a crash or a killed app loses little.
         .task(id: model.map(ObjectIdentifier.init)) {
@@ -95,6 +104,7 @@ struct PlaybackScreen: View {
             if !closing { landscape = isWide }
         }
         .onDisappear {
+            PlayerPresence.shared.open = false
             saveProgress(final: true)
             model?.stop()
             model = nil
@@ -115,7 +125,11 @@ struct PlaybackScreen: View {
     private func close() {
         guard !closing else { return }
         closing = true
-        PlayerOrientation.close(for: request.id) { dismiss() }
+        // Back in portrait by now: the app shows again for the slide down.
+        PlayerOrientation.close(for: request.id) {
+            PlayerPresence.shared.open = false
+            dismiss()
+        }
     }
     private func load() async {
         // Opening a film or episode that was left part way through starts where it stopped.

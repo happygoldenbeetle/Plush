@@ -1,6 +1,6 @@
 {
-  "build": 275,
-  "version": "1.0.275",
-  "notes": "Player controls hide during rotation, so the glass UI no longer turns with the screen",
+  "build": 276,
+  "version": "1.0.276",
+  "notes": "The app behind the player is hidden while it's open, so rotations only turn the player",
   "ipa": "com.spotify.client.ipa"
 }
