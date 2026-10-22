@@ -263,7 +263,6 @@ enum Category: String, CaseIterable, Identifiable, Sendable {
     var rows: [RowSpec] {
         switch self {
         case .all: [
-            RowSpec(title: "Top 10 Today", ranked: true) { try await TMDB.list("/trending/all/day") },
             RowSpec(title: "Top 10 Movies in Pakistan", ranked: true) { try await NetflixTop10.movies() },
             RowSpec(title: "Top 10 Shows in Pakistan", ranked: true) { try await NetflixTop10.shows() },
             RowSpec(title: "Trending Now") { try await TMDB.list("/trending/all/week") },
@@ -282,7 +281,6 @@ enum Category: String, CaseIterable, Identifiable, Sendable {
             RowSpec(title: "Critically Acclaimed Shows") { try await TMDB.list("/tv/top_rated", type: .tv) },
         ]
         case .movies: [
-            RowSpec(title: "Top 10 Movies Today", ranked: true) { try await TMDB.list("/trending/movie/day", type: .movie) },
             RowSpec(title: "Top 10 Movies in Pakistan", ranked: true) { try await NetflixTop10.movies() },
             RowSpec(title: "Popular Movies") { try await TMDB.list("/movie/popular", type: .movie) },
             RowSpec(title: "Now Playing") { try await TMDB.list("/movie/now_playing", type: .movie) },
@@ -301,7 +299,6 @@ enum Category: String, CaseIterable, Identifiable, Sendable {
             },
         ]
         case .shows: [
-            RowSpec(title: "Top 10 Shows Today", ranked: true) { try await TMDB.list("/trending/tv/day", type: .tv) },
             RowSpec(title: "Top 10 Shows in Pakistan", ranked: true) { try await NetflixTop10.shows() },
             RowSpec(title: "Popular TV Shows") { try await TMDB.list("/tv/popular", type: .tv) },
             RowSpec(title: "Airing Today") { try await TMDB.list("/tv/airing_today", type: .tv) },
@@ -364,7 +361,7 @@ enum FeedStore {
         FileManager.default.urls(for: .cachesDirectory, in: .userDomainMask)[0]
             .appending(path: "Feeds", directoryHint: .isDirectory)
             // Numbered with the row list: saved rows are by position, so new rows need a new file.
-            .appending(path: "\(category.rawValue)-2.json")
+            .appending(path: "\(category.rawValue)-3.json")
     }
 
     static func read(_ category: Category) async -> Snapshot? {
