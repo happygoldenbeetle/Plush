@@ -1,6 +1,6 @@
 {
-  "build": 270,
-  "version": "1.0.270",
-  "notes": "Continue Watching opens the player like the rest of Home",
+  "build": 271,
+  "version": "1.0.271",
+  "notes": "Flight recorder for crashes that restart the phone's screen",
   "ipa": "com.spotify.client.ipa"
 }

@@ -53,6 +53,8 @@ import UIKit
                              category: category, message: message, details: details))
         if pending.count > Self.limit { pending.removeFirst(pending.count - Self.limit) }
         save()
+        // Everything logged also goes in the flight recorder, beside the heartbeats.
+        if category != "trail" { SessionTrail.note("\(category): \(message)") }
         // Errors go up straight away; the rest are batched.
         scheduleFlush(after: level == .error ? .seconds(1) : .seconds(5))
     }
@@ -93,6 +95,8 @@ import UIKit
     /// Called once at launch: the launch itself, download changes and earlier crash reports.
     func start() {
         let device = UIDevice.current
+        // First, before anything writes over the last run's flight recorder.
+        SessionTrail.start()
         Self.info("app", "Launched on \(device.model), iOS \(device.systemVersion)")
         DownloadLog.start()
         CrashReports.shared.start()
