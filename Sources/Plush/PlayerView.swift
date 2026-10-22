@@ -19,6 +19,9 @@ struct QualityOption: Hashable {
         var audio: String?
         /// nil means subtitles off.
         var subtitle: String?
+        /// The tracks' languages ("en"), so "English", "English [CC]" and "CC" count as the same choice.
+        var audioLanguage: String?
+        var subtitleLanguage: String?
         /// False when the tracks hadn't loaded yet, so there's no audio/subtitle choice to restore.
         var hasTracks = false
 
@@ -29,7 +32,9 @@ struct QualityOption: Hashable {
             guard let stored = UserDefaults.standard.dictionary(forKey: savedKey) else { return nil }
             let height = stored["quality"] as? Int ?? 0
             return Choices(quality: height > 0 ? QualityOption(height: height) : nil,
-                           audio: stored["audio"] as? String, subtitle: stored["subtitle"] as? String, hasTracks: true)
+                           audio: stored["audio"] as? String, subtitle: stored["subtitle"] as? String,
+                           audioLanguage: stored["audioLanguage"] as? String, subtitleLanguage: stored["subtitleLanguage"] as? String,
+                           hasTracks: true)
         }
 
         func save() {
@@ -37,13 +42,17 @@ struct QualityOption: Hashable {
             var stored: [String: Any] = ["quality": quality?.height ?? 0]
             if let audio { stored["audio"] = audio }
             if let subtitle { stored["subtitle"] = subtitle }
+            if let audioLanguage { stored["audioLanguage"] = audioLanguage }
+            if let subtitleLanguage { stored["subtitleLanguage"] = subtitleLanguage }
             UserDefaults.standard.set(stored, forKey: Self.savedKey)
         }
     }
 
     var choices: Choices {
         Choices(rate: rate, quality: selectedQuality, audio: selectedAudio?.displayName,
-                subtitle: selectedSubtitle?.displayName, hasTracks: audioGroup != nil || subtitleGroup != nil)
+                subtitle: selectedSubtitle?.displayName,
+                audioLanguage: selectedAudio.flatMap(Self.language(of:)), subtitleLanguage: selectedSubtitle.flatMap(Self.language(of:)),
+                hasTracks: audioGroup != nil || subtitleGroup != nil)
     }
 
     let player: AVPlayer
@@ -403,11 +412,12 @@ struct QualityOption: Hashable {
             self.subtitleGroup = subtitles
             if let wanted = self.pendingTracks {
                 self.pendingTracks = nil
-                if let audio, let match = audio.options.first(where: { $0.displayName == wanted.audio }) {
+                if let audio, let match = Self.match(wanted.audio, wanted.audioLanguage, in: audio.options) {
                     item.select(match, in: audio)
                 }
                 if let subtitles {
-                    item.select(wanted.subtitle.flatMap { name in subtitles.options.first { $0.displayName == name } }, in: subtitles)
+                    let options = subtitles.options.filter { !$0.hasMediaCharacteristic(.containsOnlyForcedSubtitles) }
+                    item.select(wanted.subtitle == nil ? nil : Self.match(wanted.subtitle, wanted.subtitleLanguage, in: options), in: subtitles)
                 }
             }
             self.refreshSelection()
@@ -426,6 +436,24 @@ struct QualityOption: Hashable {
                 }
             }
         }
+    }
+
+    /// The track with the same name, or failing that one in the same language.
+    private static func match(_ name: String?, _ language: String?, in options: [AVMediaSelectionOption]) -> AVMediaSelectionOption? {
+        if let name, let exact = options.first(where: { $0.displayName == name }) { return exact }
+        guard let language else { return nil }
+        return options.first { Self.language(of: $0) == language }
+    }
+
+    /// The track's base language, e.g. "en" for "en-US". A track with no language tag named "CC"
+    /// or "SDH" is taken as English.
+    private static func language(of option: AVMediaSelectionOption) -> String? {
+        let tag = option.extendedLanguageTag ?? option.locale?.identifier
+        if let tag, let base = tag.split(whereSeparator: { $0 == "-" || $0 == "_" }).first, !base.isEmpty, base.lowercased() != "und" {
+            return base.lowercased()
+        }
+        let name = option.displayName.uppercased()
+        return name.contains("CC") || name.contains("SDH") || name.contains("ENGLISH") ? "en" : nil
     }
 
     private func refreshSelection() {

@@ -1,6 +1,6 @@
 {
-  "build": 278,
-  "version": "1.0.278",
-  "notes": "Quality switch keeps playing; player remembers last quality, audio and subtitles",
+  "build": 279,
+  "version": "1.0.279",
+  "notes": "Remembered subtitles and audio match by language",
   "ipa": "com.spotify.client.ipa"
 }
