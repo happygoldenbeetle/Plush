@@ -345,7 +345,8 @@ struct QualityOption: Hashable {
         if !isScrubbing, resumeAt == nil, startAt == nil, seekTarget == nil, time.seconds.isFinite { current = time.seconds }
         guard let item = player.currentItem else { return }
         if item.duration.seconds.isFinite, item.duration.seconds > 0 { duration = item.duration.seconds }
-        let height = Int(item.presentationSize.height.rounded())
+        let size = item.presentationSize.height
+        let height = size.isFinite ? Int(size.rounded()) : 0
         if height != playingHeight { playingHeight = height }
     }
 
@@ -762,7 +763,8 @@ struct PlayerView: View {
             HStack(spacing: 12) {
                 Text(clock(model.isScrubbing ? scrubValue : model.current))
                 // Not draggable until the video's length is known (it has no range before then).
-                Slider(value: scrubBinding, in: 0...max(model.duration, 1)) { editing in
+                // A length that isn't a number would make an invalid range, which crashes.
+                Slider(value: scrubBinding, in: 0...(model.duration.isFinite ? max(model.duration, 1) : 1)) { editing in
                     if editing {
                         scrubValue = model.current
                         model.isScrubbing = true
@@ -856,7 +858,8 @@ struct PlayerView: View {
     }
 
     private func clock(_ seconds: Double) -> String {
-        let total = Int(max(seconds, 0))
+        // Int() crashes on a time that isn't a number (max(.nan, 0) is still .nan).
+        let total = seconds.isFinite ? Int(max(seconds, 0)) : 0
         let hours = total / 3600, minutes = total / 60 % 60, secs = total % 60
         return hours > 0 ? String(format: "%d:%02d:%02d", hours, minutes, secs) : String(format: "%d:%02d", minutes, secs)
     }
