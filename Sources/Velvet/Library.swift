@@ -264,6 +264,8 @@ enum Category: String, CaseIterable, Identifiable, Sendable {
         switch self {
         case .all: [
             RowSpec(title: "Top 10 Today", ranked: true) { try await TMDB.list("/trending/all/day") },
+            RowSpec(title: "Top 10 Movies in Pakistan", ranked: true) { try await NetflixTop10.movies() },
+            RowSpec(title: "Top 10 Shows in Pakistan", ranked: true) { try await NetflixTop10.shows() },
             RowSpec(title: "Trending Now") { try await TMDB.list("/trending/all/week") },
             RowSpec(title: "Popular Movies") { try await TMDB.list("/movie/popular", type: .movie) },
             RowSpec(title: "Popular TV Shows") { try await TMDB.list("/tv/popular", type: .tv) },
@@ -281,6 +283,7 @@ enum Category: String, CaseIterable, Identifiable, Sendable {
         ]
         case .movies: [
             RowSpec(title: "Top 10 Movies Today", ranked: true) { try await TMDB.list("/trending/movie/day", type: .movie) },
+            RowSpec(title: "Top 10 Movies in Pakistan", ranked: true) { try await NetflixTop10.movies() },
             RowSpec(title: "Popular Movies") { try await TMDB.list("/movie/popular", type: .movie) },
             RowSpec(title: "Now Playing") { try await TMDB.list("/movie/now_playing", type: .movie) },
             RowSpec(title: "Top Rated") { try await TMDB.list("/movie/top_rated", type: .movie) },
@@ -299,6 +302,7 @@ enum Category: String, CaseIterable, Identifiable, Sendable {
         ]
         case .shows: [
             RowSpec(title: "Top 10 Shows Today", ranked: true) { try await TMDB.list("/trending/tv/day", type: .tv) },
+            RowSpec(title: "Top 10 Shows in Pakistan", ranked: true) { try await NetflixTop10.shows() },
             RowSpec(title: "Popular TV Shows") { try await TMDB.list("/tv/popular", type: .tv) },
             RowSpec(title: "Airing Today") { try await TMDB.list("/tv/airing_today", type: .tv) },
             RowSpec(title: "On The Air") { try await TMDB.list("/tv/on_the_air", type: .tv) },
@@ -359,7 +363,8 @@ enum FeedStore {
     private static func file(_ category: Category) -> URL {
         FileManager.default.urls(for: .cachesDirectory, in: .userDomainMask)[0]
             .appending(path: "Feeds", directoryHint: .isDirectory)
-            .appending(path: "\(category.rawValue).json")
+            // Numbered with the row list: saved rows are by position, so new rows need a new file.
+            .appending(path: "\(category.rawValue)-2.json")
     }
 
     static func read(_ category: Category) async -> Snapshot? {
