@@ -413,6 +413,28 @@ enum FrostedArt {
         let output = input.clampedToExtent().applyingGaussianBlur(sigma: 12).cropped(to: input.extent)
         return context.createCGImage(output, from: input.extent).map { UIImage(cgImage: $0) }
     }
+
+    /// NSCache is thread-safe.
+    nonisolated(unsafe) private static let glows = NSCache<UIImage, UIImage>()
+
+    /// A tiny, fully blurred copy for AmbientGlow, stretched to fill. A live blur over the glow's
+    /// full size (well past the screen) made the system's drawing process render it off screen at
+    /// 3x, several hundred MB, and rotating the player over Home ran it out of memory.
+    static func glow(_ image: UIImage) -> UIImage? {
+        if let cached = glows.object(forKey: image) { return cached }
+        let width: CGFloat = 48
+        let size = CGSize(width: width, height: max((image.size.height * width / max(image.size.width, 1)).rounded(), 1))
+        let format = UIGraphicsImageRendererFormat()
+        format.scale = 1
+        let small = UIGraphicsImageRenderer(size: size, format: format).image { _ in
+            image.draw(in: CGRect(origin: .zero, size: size))
+        }
+        guard let input = CIImage(image: small) else { return nil }
+        let output = input.clampedToExtent().applyingGaussianBlur(sigma: 5).cropped(to: input.extent)
+        guard let glow = context.createCGImage(output, from: input.extent).map({ UIImage(cgImage: $0) }) else { return nil }
+        glows.setObject(glow, forKey: image)
+        return glow
+    }
 }
 
 /// How far past the top Home is being pulled.
@@ -611,14 +633,13 @@ struct AmbientGlow: View {
 
     var body: some View {
         Group {
-            if let image {
-                Image(uiImage: image).resizable().scaledToFill()
+            if let glow = image.flatMap(FrostedArt.glow) {
+                Image(uiImage: glow).resizable().interpolation(.high).scaledToFill()
             } else {
                 Color.clear
             }
         }
         .frame(maxWidth: .infinity, maxHeight: .infinity)
-        .blur(radius: 60, opaque: true)
         .overlay(Color.black.opacity(dimming))
         .clipped()
         .mask {

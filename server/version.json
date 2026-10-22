@@ -1,6 +1,6 @@
 {
-  "build": 273,
-  "version": "1.0.273",
-  "notes": "Logs the largest on-screen layers around each rotation",
+  "build": 274,
+  "version": "1.0.274",
+  "notes": "Fixes the Continue Watching rotation crash: Home's glow is pre-blurred instead of a live full-screen blur",
   "ipa": "com.spotify.client.ipa"
 }
