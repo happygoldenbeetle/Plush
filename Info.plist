@@ -5,9 +5,9 @@
 	<key>CFBundleDisplayName</key>
 	<string>Plush</string>
 	<key>CFBundleShortVersionString</key>
-	<string>1.0.263</string>
+	<string>1.0.264</string>
 	<key>CFBundleVersion</key>
-	<string>263</string>
+	<string>264</string>
 	<key>HGUpdateServer</key>
 	<string>http://192.168.1.8:8080</string>
 	<key>NSAppTransportSecurity</key>

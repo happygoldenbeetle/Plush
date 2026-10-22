@@ -1,4 +1,3 @@
-import AudioToolbox
 import SwiftUI
 import UIKit
 
@@ -176,8 +175,6 @@ final class SplashView: UIView {
 
     private static func click() {
         UIImpactFeedbackGenerator(style: .rigid).impactOccurred()
-        // The keyboard's click; quiet when the phone is on silent.
-        AudioServicesPlaySystemSound(1104)
     }
 
     @objc private func skip() {
