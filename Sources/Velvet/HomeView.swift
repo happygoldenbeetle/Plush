@@ -1,4 +1,5 @@
 import SwiftUI
+import CoreImage
 
 struct HomeView: View {
     @Environment(UpdateService.self) private var updates
@@ -184,6 +185,9 @@ struct HeroCarousel<Hero: HeroContent, Page: View, Actions: View>: View {
     @State private var swiping = false
     /// Width of the soft blend where one title's artwork meets the next.
     private let seam: CGFloat = 50
+    /// Each title's artwork blurred ahead of time, which its lower part turns into on the way
+    /// down to the glow (blurring it live would redraw the blur every frame of a swipe or pull).
+    @State private var frosted: [String: UIImage] = [:]
 
     /// One page per title, counting the ones still on their way.
     private var pageCount: Int {
@@ -253,6 +257,14 @@ struct HeroCarousel<Hero: HeroContent, Page: View, Actions: View>: View {
             if let page, page >= pageCount { self.page = max(pageCount - 1, 0) }
         }
         .sensoryFeedback(trigger: page) { _, _ in swiping ? .selection : nil }
+        .task(id: heroes.map(\.id)) {
+            for hero in heroes where frosted[hero.id] == nil {
+                guard let artwork = hero.art.artwork else { continue }
+                let blurred = await Task.detached(priority: .userInitiated) { FrostedArt.blurred(artwork) }.value
+                guard let blurred else { continue }
+                withAnimation(.easeOut(duration: 0.25)) { frosted[hero.id] = blurred }
+            }
+        }
     }
 
     /// The titles' artwork, drawn behind the pager and slid along with it like a carousel. While
@@ -275,6 +287,24 @@ struct HeroCarousel<Hero: HeroContent, Page: View, Actions: View>: View {
                             Image(uiImage: artwork)
                                 .resizable()
                                 .scaledToFill()
+                                .overlay {
+                                    // Sharp at the top, frosting over towards the bottom, so the
+                                    // artwork melts into the glow instead of ending at a line.
+                                    if let blurred = frosted[heroes[index].id] {
+                                        Image(uiImage: blurred)
+                                            .resizable()
+                                            .scaledToFill()
+                                            .overlay(Color.black.opacity(0.2))
+                                            .mask {
+                                                LinearGradient(stops: [
+                                                    .init(color: .clear, location: 0.38),
+                                                    .init(color: .black.opacity(0.6), location: 0.58),
+                                                    .init(color: .black, location: 0.78),
+                                                ], startPoint: .top, endPoint: .bottom)
+                                            }
+                                            .transition(.opacity)
+                                    }
+                                }
                         } else {
                             // A title still on its way.
                             Color.velvetCard.shimmer()
@@ -364,6 +394,26 @@ struct PageDots: View {
 }
 
 /// Long eased fade at the bottom of the backdrop into the glow, then black.
+/// A small, heavily blurred copy of a hero's artwork, for the frosted lower part of the hero.
+enum FrostedArt {
+    private static let context = CIContext()
+
+    static func blurred(_ image: UIImage) -> UIImage? {
+        // Blurred small: far cheaper, and the blur hides the lost detail anyway.
+        let width: CGFloat = 240
+        let size = CGSize(width: width, height: (image.size.height * width / max(image.size.width, 1)).rounded())
+        let format = UIGraphicsImageRendererFormat()
+        format.scale = 1
+        let small = UIGraphicsImageRenderer(size: size, format: format).image { _ in
+            image.draw(in: CGRect(origin: .zero, size: size))
+        }
+        guard let input = CIImage(image: small) else { return nil }
+        // Clamped first, so the edges blur into the picture's own colours rather than to clear.
+        let output = input.clampedToExtent().applyingGaussianBlur(sigma: 12).cropped(to: input.extent)
+        return context.createCGImage(output, from: input.extent).map { UIImage(cgImage: $0) }
+    }
+}
+
 /// How far past the top Home is being pulled.
 @MainActor @Observable final class HeroPull {
     var amount: CGFloat = 0
@@ -388,10 +438,13 @@ struct HeroBackdropFade: View {
     var body: some View {
         LinearGradient(
             stops: [
+                // A long, eased tail, so the artwork thins into the glow with no visible edge.
                 .init(color: .black, location: 0),
-                .init(color: .black, location: 0.45),
-                .init(color: .black.opacity(0.75), location: 0.65),
-                .init(color: .black.opacity(0.35), location: 0.85),
+                .init(color: .black, location: 0.48),
+                .init(color: .black.opacity(0.82), location: 0.63),
+                .init(color: .black.opacity(0.52), location: 0.76),
+                .init(color: .black.opacity(0.24), location: 0.88),
+                .init(color: .black.opacity(0.07), location: 0.96),
                 .init(color: .clear, location: 1),
             ],
             startPoint: .top, endPoint: .bottom
