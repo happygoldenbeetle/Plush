@@ -91,6 +91,8 @@ final class UpdateService {
     private(set) var status: Status = .idle
     /// Set when handing the update to SideStore fails; the UI shows it as an alert.
     var installError: UpdateError?
+    /// The build whose "Update available" popup was answered with Later, so it isn't asked again.
+    var dismissedBuild: Int?
     /// File name of the latest .ipa on the server, from version.json.
     private var latestIPA: String?
 
@@ -105,6 +107,9 @@ final class UpdateService {
 
     /// Also where RemoteLog sends the app's logs.
     static let serverKey = "HGServerOverride"
+    /// Settings › App › Check Automatically: look for a new build each time the app opens (on by default).
+    static let autoCheckKey = "VelvetAutoUpdateCheck"
+    static var checksAutomatically: Bool { UserDefaults.standard.object(forKey: autoCheckKey) as? Bool ?? true }
     private static let defaultPort = 8080
 
     private var host: String { serverURL.map(Self.displayAddress) ?? "your computer" }
@@ -154,7 +159,9 @@ final class UpdateService {
         return true
     }
 
-    func checkForUpdates() async {
+    /// `manual` is Settings' Check for Updates: it asks again about a build that got a Later.
+    func checkForUpdates(manual: Bool = false) async {
+        if manual { dismissedBuild = nil }
         guard let serverURL else {
             status = .failed(.noServer)
             return

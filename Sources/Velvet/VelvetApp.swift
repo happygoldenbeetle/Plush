@@ -48,10 +48,11 @@ struct VelvetApp: App {
                         AccountSync.shared.stopListening()
                         Task { await AccountSync.shared.sync() }
                     }
-                    // Look for a new build whenever the app comes to the foreground.
+                    // Look for a new build whenever the app comes to the foreground, unless that's
+                    // turned off in Settings (then only Check for Updates looks).
                     guard phase == .active else { return }
                     DownloadManager.shared.processQueue()
-                    Task { await updates.checkForUpdates() }
+                    if UpdateService.checksAutomatically { Task { await updates.checkForUpdates() } }
                 }
         }
     }
@@ -88,7 +89,6 @@ struct RootView: View {
     /// Kept outside the TabView so the selected tab survives the rebuild below.
     @State private var selectedTab: TabID = .home
     /// Build the user already answered the alert for, so it doesn't pop up again on every check.
-    @State private var dismissedBuild: Int?
     @State private var showSettings = false
     /// Bumped when the already-selected tab is tapped again (Home scrolls up, Search focuses its field).
     @State private var homeReselected = 0
@@ -148,8 +148,8 @@ struct RootView: View {
         .alert(
             "Update available",
             isPresented: Binding(
-                get: { availableBuild != nil && availableBuild != dismissedBuild },
-                set: { if !$0 { dismissedBuild = availableBuild } }
+                get: { availableBuild != nil && availableBuild != updates.dismissedBuild },
+                set: { if !$0 { updates.dismissedBuild = availableBuild } }
             ),
             presenting: updates.status
         ) { status in

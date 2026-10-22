@@ -10,6 +10,10 @@ struct SettingsView: View {
     @AppStorage(DownloadSettings.qualityKey) private var downloadQuality = DownloadQuality.p720.rawValue
     @AppStorage(DownloadSettings.cellularKey) private var downloadOnCellular = false
     @AppStorage(PlayerSource.showKey) private var showVideoSource = false
+    @AppStorage(UpdateService.autoCheckKey) private var checkAutomatically = true
+    /// Check for Updates was tapped here, so a new build is offered here (the app's own popup
+    /// can't show over this sheet).
+    @State private var checkedHere = false
     @State private var serverText = ""
     @State private var serverTextInvalid = false
     @FocusState private var serverFieldFocused: Bool
@@ -95,8 +99,11 @@ struct SettingsView: View {
                     }
                     Toggle("Show memory meter", isOn: $showMemoryMeter)
                         .tint(pickedColor.wrappedValue)
+                    Toggle("Check Automatically", isOn: $checkAutomatically)
+                        .tint(pickedColor.wrappedValue)
                     Button {
-                        Task { await updates.checkForUpdates() }
+                        checkedHere = true
+                        Task { await updates.checkForUpdates(manual: true) }
                     } label: {
                         HStack {
                             Label("Check for Updates", systemImage: "arrow.triangle.2.circlepath")
@@ -130,6 +137,23 @@ struct SettingsView: View {
                 }
             }
             .onAppear(perform: syncServerText)
+            .alert(
+                "Update available",
+                isPresented: Binding(
+                    get: { checkedHere && availableBuild != nil && availableBuild != updates.dismissedBuild },
+                    set: { if !$0 { updates.dismissedBuild = availableBuild; checkedHere = false } }
+                ),
+                presenting: updates.status
+            ) { status in
+                if case .available(_, let build, _) = status {
+                    Button("Install with SideStore") { Task { await updates.installUpdate(build: build) } }
+                }
+                Button("Later", role: .cancel) {}
+            } message: { status in
+                if case .available(let version, let build, let notes) = status {
+                    Text("Version \(version) (build \(build)) is ready on your computer.\(notes.map { "\n\n\($0)" } ?? "")")
+                }
+            }
         }
     }
 
@@ -146,6 +170,10 @@ struct SettingsView: View {
             }
             .foregroundStyle(.red)
         }
+    }
+
+    private var availableBuild: Int? {
+        if case .available(_, let build, _) = updates.status { build } else { nil }
     }
 
     private func syncServerText() {
