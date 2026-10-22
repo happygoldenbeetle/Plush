@@ -103,7 +103,6 @@ struct RootView: View {
     @Environment(UpdateService.self) private var updates
     @AppStorage(TabBarColor.storageKey) private var tabBarColor = ""
     @AppStorage(TabBarColor.showLabelsKey) private var showTabLabels = true
-    @AppStorage(MemoryUsage.showMeterKey) private var showMemoryMeter = false
     /// Kept outside the TabView so the selected tab survives the rebuild below.
     @State private var selectedTab: TabID = .home
     /// Build the user already answered the alert for, so it doesn't pop up again on every check.
@@ -154,12 +153,6 @@ struct RootView: View {
             quickActions.requested = nil
             selectedTab = tab
             if tab == .search { searchReselected += 1 }
-        }
-        .overlay(alignment: .bottom) {
-            // Debug readout (Settings â†’ App), floating just above the tab bar on every tab.
-            if showMemoryMeter {
-                MemoryMeter().padding(.bottom, 92)
-            }
         }
         .sensoryFeedback(.selection, trigger: selectedTab)
         .sheet(isPresented: $showSettings) { SettingsView() }

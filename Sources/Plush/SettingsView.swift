@@ -4,8 +4,6 @@ struct SettingsView: View {
     @Environment(UpdateService.self) private var updates
     @Environment(\.dismiss) private var dismiss
     @AppStorage(TabBarColor.storageKey) private var tabBarColor = ""
-    @AppStorage(TabBarColor.showLabelsKey) private var showTabLabels = true
-    @AppStorage(MemoryUsage.showMeterKey) private var showMemoryMeter = false
     @State private var storage: DeviceStorage?
     @AppStorage(DownloadSettings.qualityKey) private var downloadQuality = DownloadQuality.p720.rawValue
     @AppStorage(DownloadSettings.cellularKey) private var downloadOnCellular = false
@@ -29,12 +27,6 @@ struct SettingsView: View {
         NavigationStack {
             List {
                 AccountSection()
-
-                Section("Appearance") {
-                    ColorPicker("Tab bar color", selection: pickedColor, supportsOpacity: false)
-                    Toggle("Show tab labels", isOn: $showTabLabels)
-                        .tint(pickedColor.wrappedValue)
-                }
 
                 Section("Player") {
                     Toggle("Show Video Source", isOn: $showVideoSource)
@@ -92,13 +84,10 @@ struct SettingsView: View {
 
                 Section {
                     LabeledContent("Version", value: updates.currentVersion)
-                    LabeledContent("Build", value: "\(updates.currentBuild)")
                     TimelineView(.periodic(from: .now, by: 1)) { _ in
                         LabeledContent("Memory", value: MemoryUsage.summary)
                             .monospacedDigit()
                     }
-                    Toggle("Show memory meter", isOn: $showMemoryMeter)
-                        .tint(pickedColor.wrappedValue)
                     Toggle("Check Automatically", isOn: $checkAutomatically)
                         .tint(pickedColor.wrappedValue)
                     Button {
