@@ -1,5 +1,6 @@
 param([string]$FontDir, [string]$Root)
-# Draws "plush" + winking-face lockups as icon layers (1024 canvas, transparent).
+# "plush" + winking face, no blush. Fredoka for reference, plus custom monoline lettering
+# (round caps, a pure U-shaped u, p stem flush with its bowl) drawn from strokes.
 Add-Type -AssemblyName System.Drawing
 $S = 1024
 $script:collections = @()
@@ -13,84 +14,97 @@ function Save($pair, $icon, $name) {
     $pair[0].Save((Join-Path $dir "$name.png"), [System.Drawing.Imaging.ImageFormat]::Png)
     $pair[0].Dispose()
 }
-function Family($file) {
-    $pfc = New-Object System.Drawing.Text.PrivateFontCollection
-    $pfc.AddFontFile((Join-Path $FontDir $file))
-    $script:collections += $pfc
-    $pfc.Families[0]
+function RoundPen($width) {
+    $pen = New-Object System.Drawing.Pen ([System.Drawing.Color]::White), $width
+    $pen.StartCap = 'Round'; $pen.EndCap = 'Round'; $pen.LineJoin = 'Round'
+    $pen
 }
-function RawPath($family, $text) {
-    $style = if ($family.IsStyleAvailable([System.Drawing.FontStyle]::Regular)) { 0 } else { 1 }
-    $p = New-Object System.Drawing.Drawing2D.GraphicsPath
-    $p.AddString($text, $family, $style, 300, (New-Object System.Drawing.PointF 0, 0), [System.Drawing.StringFormat]::GenericTypographic)
-    # Variable-font instances keep overlapping contours; even-odd fill would punch holes where they cross.
-    $p.FillMode = 'Winding'
-    $p
-}
-# Winking face: open eye on the left, happy closed eye on the right, smile, blush.
-function Face($g, $fx, $fy, $X, $ink, $blush) {
-    $brush = New-Object System.Drawing.SolidBrush (Color $ink)
-    $pen = New-Object System.Drawing.Pen (Color $ink), (0.13 * $X)
-    $pen.StartCap = 'Round'; $pen.EndCap = 'Round'
-    if ($blush) {
-        $bb = New-Object System.Drawing.SolidBrush (Color $blush)
-        $g.FillEllipse($bb, ($fx - 0.62 * $X), ($fy + 0.04 * $X), (0.26 * $X), (0.15 * $X))
-        $g.FillEllipse($bb, ($fx + 0.36 * $X), ($fy + 0.04 * $X), (0.26 * $X), (0.15 * $X))
-    }
-    $e = 0.25 * $X
-    $g.FillEllipse($brush, ($fx - 0.32 * $X - $e / 2), ($fy - 0.16 * $X - $e / 2), $e, $e)
-    $r = 0.15 * $X
-    $g.DrawArc($pen, ($fx + 0.32 * $X - $r), ($fy - 0.09 * $X - $r), (2 * $r), (2 * $r), 200, 140)
-    $sr = 0.24 * $X
-    $g.DrawArc($pen, ($fx - $sr), ($fy - 0.02 * $X - $sr), (2 * $sr), (2 * $sr), 35, 110)
+# Winking face centered on (fx, fy); X sets its size, $stroke its line weight.
+function Face($g, $fx, $fy, $X, $stroke) {
+    $pen = RoundPen $stroke
+    $e = 0.36 * $X
+    $g.FillEllipse([System.Drawing.Brushes]::White, ($fx - 0.46 * $X - $e / 2), ($fy - 0.23 * $X - $e / 2), $e, $e)
+    $r = 0.22 * $X
+    $g.DrawArc($pen, ($fx + 0.46 * $X - $r), ($fy - 0.13 * $X - $r), (2 * $r), (2 * $r), 200, 140)
+    $sr = 0.35 * $X
+    $g.DrawArc($pen, ($fx - $sr), ($fy - 0.03 * $X - $sr), (2 * $sr), (2 * $sr), 35, 110)
 }
 
-# kind: line (white face), sticker (white disc with a pink face), text (";)" in the same font).
-function Lockup($icon, $fontFile, $kind, $width) {
-    $family = Family $fontFile
-    $word = RawPath $family "plush"
-    $tb = $word.GetBounds()
-    $xb = (RawPath $family "xuso").GetBounds()
-    $x = $xb.Height
-    switch ($kind) {
-        "line"    { $faceW = 1.9 * $x; $gap = 0.22 * $x }
-        "sticker" { $faceW = 1.75 * $x; $gap = 0.25 * $x }
-        "text"    { $wink = RawPath $family ";)"; $fb = $wink.GetBounds(); $faceW = $fb.Width; $gap = 0.32 * $x }
-    }
-    $k = $width / ($tb.Width + $gap + $faceW)
-    $left = 512 - $width / 2
+# Places word + face so the pair is $width wide and centered; returns the face anchor.
+function Layout($wordW, $x, $width) {
+    $faceW = 1.5 * $x; $gap = 0.3 * $x
+    $k = $width / ($wordW + $gap + $faceW)
+    @{ k = $k; left = 512 - $width / 2; fx = 512 - $width / 2 + ($wordW + $gap + $faceW / 2) * $k }
+}
+
+# Fredoka, as before but without blush.
+function FontLockup($icon, $fontFile, $width) {
+    $pfc = New-Object System.Drawing.Text.PrivateFontCollection
+    $pfc.AddFontFile((Join-Path $FontDir $fontFile)); $script:collections += $pfc
+    $family = $pfc.Families[0]
+    $word = New-Object System.Drawing.Drawing2D.GraphicsPath
+    $word.AddString("plush", $family, 0, 300, (New-Object System.Drawing.PointF 0, 0), [System.Drawing.StringFormat]::GenericTypographic)
+    $word.FillMode = 'Winding'
+    $xp = New-Object System.Drawing.Drawing2D.GraphicsPath
+    $xp.AddString("xuso", $family, 0, 300, (New-Object System.Drawing.PointF 0, 0), [System.Drawing.StringFormat]::GenericTypographic)
+    $tb = $word.GetBounds(); $xb = $xp.GetBounds()
+    $L = Layout $tb.Width $xb.Height $width
     $midY = $tb.Y + $tb.Height / 2
     $m = New-Object System.Drawing.Drawing2D.Matrix
-    $m.Translate(-$tb.X, -$midY, 'Append'); $m.Scale($k, $k, 'Append'); $m.Translate($left, 512, 'Append')
+    $m.Translate(-$tb.X, -$midY, 'Append'); $m.Scale($L.k, $L.k, 'Append'); $m.Translate($L.left, 512, 'Append')
     $word.Transform($m)
     $c = Canvas; $c[1].FillPath([System.Drawing.Brushes]::White, $word); Save $c $icon "Word"
-
-    $faceLeft = $left + ($tb.Width + $gap) * $k
-    $fx = $faceLeft + $faceW * $k / 2
-    $fy = 512 + (($xb.Y + $xb.Height / 2) - $midY) * $k
-    $X = $x * $k
-    switch ($kind) {
-        "line" {
-            $c = Canvas; Face $c[1] $fx ($fy + 0.04 * $X) (1.45 * $X) "#FFFFFF" "#FFA3B6"; Save $c $icon "Face"
-        }
-        "sticker" {
-            $d = 1.75 * $X
-            $c = Canvas; $c[1].FillEllipse([System.Drawing.Brushes]::White, ($fx - $d / 2), ($fy - $d / 2), $d, $d); Save $c $icon "Sticker"
-            $c = Canvas; Face $c[1] $fx ($fy + 0.06 * $X) (1.15 * $X) "#FF6B87" "#FFC6D2"; Save $c $icon "Face"
-        }
-        "text" {
-            $m2 = New-Object System.Drawing.Drawing2D.Matrix
-            $m2.Translate(-$fb.X, -$midY, 'Append'); $m2.Scale($k, $k, 'Append'); $m2.Translate($faceLeft, 512, 'Append')
-            $wink.Transform($m2)
-            $c = Canvas; $c[1].FillPath([System.Drawing.Brushes]::White, $wink); Save $c $icon "Face"
-        }
-    }
+    $X = $xb.Height * $L.k
+    $fy = 512 + (($xb.Y + $xb.Height / 2) - $midY) * $L.k
+    $c = Canvas; Face $c[1] $L.fx ($fy + 0.04 * $X) $X (0.19 * $X); Save $c $icon "Face"
 }
 
-Lockup "FredokaFace" "Fredoka-600.ttf" "line" 740
-Lockup "FredokaSticker" "Fredoka-600.ttf" "sticker" 760
-Lockup "BalooFace" "Baloo2-800.ttf" "line" 740
-Lockup "NunitoFace" "Nunito-900.ttf" "line" 740
-Lockup "SnigletSticker" "Sniglet-ExtraBold.ttf" "sticker" 760
-Lockup "FredokaWink" "Fredoka-600.ttf" "text" 700
+# Custom monoline "plush". Units: x-height = 1, y grows down, 0 = x-height top, 1 = baseline.
+function RoundedLockup($icon, $w, $width) {
+    $yt = $w / 2; $yb = 1 - $w / 2; $r = (1 - $w) / 2
+    $asc = -0.62 + $w / 2; $desc = 1.55 - $w / 2
+    $gap = 0.15; $sRx = 0.31 + ($w - 0.24) * 0.8; $sRy = ($yb - $yt) / 4
+    $p = New-Object System.Drawing.Drawing2D.GraphicsPath
+    $x0 = 0
+    # p: stem from the x-height down into the descender, full circle bowl.
+    $p.StartFigure(); $p.AddLine(($x0 + $w / 2), $yt, ($x0 + $w / 2), $desc)
+    $p.StartFigure(); $p.AddEllipse(($x0 + $w / 2), $yt, (2 * $r), (2 * $r))
+    $x0 += $w + 2 * $r + $gap
+    # l
+    $p.StartFigure(); $p.AddLine(($x0 + $w / 2), $asc, ($x0 + $w / 2), $yb)
+    $x0 += $w + $gap
+    # u: a pure U, no right stem.
+    $p.StartFigure()
+    $p.AddLine(($x0 + $w / 2), $yt, ($x0 + $w / 2), 0.5)
+    $p.AddArc(($x0 + $w / 2), (0.5 - $r), (2 * $r), (2 * $r), 180, -180)
+    $p.AddLine(($x0 + $w / 2 + 2 * $r), 0.5, ($x0 + $w / 2 + 2 * $r), $yt)
+    $x0 += $w + 2 * $r + $gap
+    # s: two stacked half-ellipses.
+    $sc = $x0 + $w / 2 + $sRx
+    $p.StartFigure()
+    $p.AddArc(($sc - $sRx), $yt, (2 * $sRx), (2 * $sRy), 330, -240)
+    $p.AddArc(($sc - $sRx), ($yb - 2 * $sRy), (2 * $sRx), (2 * $sRy), 270, 240)
+    $x0 += $w + 2 * $sRx + $gap
+    # h: ascender stem plus an arch.
+    $p.StartFigure(); $p.AddLine(($x0 + $w / 2), $asc, ($x0 + $w / 2), $yb)
+    $p.StartFigure()
+    $p.AddArc(($x0 + $w / 2), $yt, (2 * $r), (2 * $r), 180, 180)
+    $p.AddLine(($x0 + $w / 2 + 2 * $r), (0.5 - 0.001), ($x0 + $w / 2 + 2 * $r), $yb)
+    $wordW = $x0 + $w + 2 * $r
+
+    $L = Layout $wordW 1 $width
+    $midY = (-0.62 + 1.55) / 2
+    $m = New-Object System.Drawing.Drawing2D.Matrix
+    $m.Translate(0, -$midY, 'Append'); $m.Scale($L.k, $L.k, 'Append'); $m.Translate($L.left, 512, 'Append')
+    $p.Transform($m)
+    $c = Canvas; $c[1].DrawPath((RoundPen ($w * $L.k)), $p); Save $c $icon "Word"
+    $X = $L.k
+    $fy = 512 + (0.5 - $midY) * $L.k
+    $c = Canvas; Face $c[1] $L.fx ($fy + 0.04 * $X) $X ($w * $L.k * 0.85); Save $c $icon "Face"
+}
+
+FontLockup "FredokaClean" "Fredoka-600.ttf" 740
+RoundedLockup "RoundedBold" 0.24 740
+RoundedLockup "RoundedRegular" 0.19 740
+RoundedLockup "RoundedChunky" 0.30 760
 "done"
