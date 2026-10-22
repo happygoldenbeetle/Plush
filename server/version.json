@@ -1,6 +1,6 @@
 {
-  "build": 272,
-  "version": "1.0.272",
-  "notes": "Crash catcher: records signals and exceptions with stack traces",
+  "build": 273,
+  "version": "1.0.273",
+  "notes": "Logs the largest on-screen layers around each rotation",
   "ipa": "com.spotify.client.ipa"
 }

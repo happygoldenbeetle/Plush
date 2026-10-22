@@ -52,6 +52,7 @@ import UIKit
         transitioning = true
         controller.rotating(true)
         RemoteLog.info("rotation", "Player geometry transition began")
+        SessionTrail.layers("rotation began")
     }
 
     static func ended(_ controller: PlayerOrientationController) {
@@ -60,6 +61,11 @@ import UIKit
         transitioning = false; requested = false
         controller.rotating(false)
         RemoteLog.info("rotation", "Player geometry transition finished")
+        SessionTrail.layers("rotation finished")
+        Task { @MainActor in
+            try? await Task.sleep(for: .milliseconds(250))
+            SessionTrail.layers("0.25 s after rotation")
+        }
         // Leave UIKit's completion callback before issuing another scene request or dismissing.
         Task { @MainActor in
             await Task.yield()
