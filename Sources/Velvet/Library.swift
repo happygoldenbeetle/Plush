@@ -257,6 +257,8 @@ enum Category: String, CaseIterable, Identifiable, Sendable {
     case anime = "Anime"
 
     var id: String { rawValue }
+    /// The name on the picker: "Home" for everything (the raw value stays "All", which names the saved feed).
+    var title: String { self == .all ? "Home" : rawValue }
 
     private static let animeTV = ["with_genres": "16", "with_original_language": "ja"]
     private static let animeMovie = ["with_genres": "16", "with_original_language": "ja"]

@@ -553,10 +553,10 @@ private struct CategoryMenu: View {
     var body: some View {
         Menu {
             Picker("Category", selection: $selection.animation(.snappy)) {
-                ForEach(Category.allCases) { Text($0.rawValue).tag($0) }
+                ForEach(Category.allCases) { Text($0.title).tag($0) }
             }
         } label: {
-            DropdownLabel(title: selection.rawValue)
+            DropdownLabel(title: selection.title)
                 .padding(.horizontal, 6)
         }
         .sensoryFeedback(.selection, trigger: selection)
