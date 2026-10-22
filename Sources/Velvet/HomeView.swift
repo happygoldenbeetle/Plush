@@ -11,8 +11,9 @@ struct HomeView: View {
     @State private var category: Category = .all
     /// The soft top blur only appears once you scroll, so the pills stay crisp at rest.
     @State private var atTop = true
-    /// How far past the top the user is pulling; the hero artwork stretches by this much.
-    @State private var stretch: CGFloat = 0
+    /// How far past the top the user is pulling; the hero artwork stretches by this much. Kept in
+    /// an object Home's body never reads, so a pull redraws only the artwork, not every row.
+    @State private var pull = HeroPull()
     /// True while a hero button is held, so dragging wobbles the glass instead of scrolling the page.
     @State private var holdingButton = false
     /// Lets the poster cards (and their hold-menu previews) push a title in code.
@@ -40,7 +41,7 @@ struct HomeView: View {
             GeometryReader { geo in
             ScrollView {
                 VStack(alignment: .leading, spacing: 28) {
-                    HeroSection(category: category, heroes: feed.heroes, glow: feed.heroGlow, loading: feed.heroes.isEmpty && feed.error == nil, stillLoading: feed.isLoadingHero, topInset: geo.safeAreaInsets.top, stretch: stretch, holdingButton: $holdingButton)
+                    HeroSection(category: category, heroes: feed.heroes, glow: feed.heroGlow, loading: feed.heroes.isEmpty && feed.error == nil, stillLoading: feed.isLoadingHero, topInset: geo.safeAreaInsets.top, pull: pull, holdingButton: $holdingButton)
 
                     if let error = feed.error, feed.rows.isEmpty {
                         ErrorState(message: error) { await feed.load() }
@@ -67,8 +68,8 @@ struct HomeView: View {
             .onScrollGeometryChange(for: Bool.self) { $0.contentOffset.y + $0.contentInsets.top < 12 } action: { _, top in
                 withAnimation(.easeOut(duration: 0.2)) { atTop = top }
             }
-            .onScrollGeometryChange(for: CGFloat.self) { max(0, -($0.contentOffset.y + $0.contentInsets.top)) } action: { _, pull in
-                stretch = pull
+            .onScrollGeometryChange(for: CGFloat.self) { max(0, -($0.contentOffset.y + $0.contentInsets.top)) } action: { _, amount in
+                pull.amount = amount
             }
             .ignoresSafeArea(edges: .top)
             }
@@ -113,7 +114,7 @@ private struct HeroSection: View {
     let loading: Bool
     let stillLoading: Bool
     let topInset: CGFloat
-    let stretch: CGFloat
+    let pull: HeroPull
     @Binding var holdingButton: Bool
 
     var body: some View {
@@ -123,7 +124,7 @@ private struct HeroSection: View {
         // carousel, which cross-faded the shimmer out and the hero in and dipped to black between.)
         ZStack {
             HeroCarousel(heroes: heroes, placeholders: BrowseFeed.heroCount, glow: glow, loading: loading,
-                         stillLoading: stillLoading, stretch: stretch, holdingButton: $holdingButton) { hero in
+                         stillLoading: stillLoading, pull: pull, holdingButton: $holdingButton) { hero in
                 HeroPage(hero: hero, topInset: topInset, holdingButton: $holdingButton)
             } actions: { hero in
                 HeroActions(item: hero.item, holdingButton: $holdingButton)
@@ -157,19 +158,19 @@ struct HeroCarousel<Hero: HeroContent, Page: View, Actions: View>: View {
     let loading: Bool
     /// More titles are still on their way.
     let stillLoading: Bool
-    let stretch: CGFloat
+    let pull: HeroPull
     @Binding var holdingButton: Bool
     private let pageContent: (Hero) -> Page
     private let actions: (Hero) -> Actions
 
-    init(heroes: [Hero], placeholders: Int, glow: UIImage?, loading: Bool, stillLoading: Bool, stretch: CGFloat,
+    init(heroes: [Hero], placeholders: Int, glow: UIImage?, loading: Bool, stillLoading: Bool, pull: HeroPull,
          holdingButton: Binding<Bool>, @ViewBuilder page: @escaping (Hero) -> Page, @ViewBuilder actions: @escaping (Hero) -> Actions) {
         self.heroes = heroes
         self.placeholders = placeholders
         self.glow = glow
         self.loading = loading
         self.stillLoading = stillLoading
-        self.stretch = stretch
+        self.pull = pull
         _holdingButton = holdingButton
         pageContent = page
         self.actions = actions
@@ -232,7 +233,7 @@ struct HeroCarousel<Hero: HeroContent, Page: View, Actions: View>: View {
                     .shimmer()
                     .frame(maxWidth: .infinity, maxHeight: .infinity)
                     .mask { HeroBackdropFade() }
-                    .padding(.top, -stretch)
+                    .modifier(HeroStretch(pull: pull))
                     // Stays until the artwork has faded in over it, so there's no dark dip between.
                     .transition(.asymmetric(insertion: .opacity, removal: .opacity.animation(.easeOut(duration: 0.2).delay(0.35))))
             } else {
@@ -299,9 +300,9 @@ struct HeroCarousel<Hero: HeroContent, Page: View, Actions: View>: View {
             .frame(width: width, height: geo.size.height, alignment: .leading)
         }
         .mask { HeroBackdropFade() }
-        // Apple Music-style stretchy header: pinned to the top edge while pulling,
-        // growing taller so the fill-scaled artwork zooms into the gap.
-        .padding(.top, -stretch)
+        // Apple Music-style stretchy header: pinned to the top edge while pulling, zooming into
+        // the gap.
+        .modifier(HeroStretch(pull: pull))
     }
 
     private var pager: some View {
@@ -363,6 +364,26 @@ struct PageDots: View {
 }
 
 /// Long eased fade at the bottom of the backdrop into the glow, then black.
+/// How far past the top Home is being pulled.
+@MainActor @Observable final class HeroPull {
+    var amount: CGFloat = 0
+}
+
+/// Grows the hero's artwork up into the gap above it while Home is pulled down, keeping its
+/// bottom edge in place. A scale rather than a taller frame, so each frame of the pull is only
+/// drawn again, not laid out again (re-laying out the artwork and its masks made the
+/// rubber-band stutter).
+private struct HeroStretch: ViewModifier {
+    let pull: HeroPull
+
+    func body(content: Content) -> some View {
+        let amount = pull.amount
+        content.visualEffect { content, proxy in
+            content.scaleEffect(1 + amount / max(proxy.size.height, 1), anchor: .bottom)
+        }
+    }
+}
+
 struct HeroBackdropFade: View {
     var body: some View {
         LinearGradient(
