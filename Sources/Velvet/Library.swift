@@ -272,11 +272,6 @@ enum Category: String, CaseIterable, Identifiable, Sendable {
         try await TMDB.list("/discover/tv", ["with_networks": "213", "first_air_date.gte": "2016-01-01", "vote_count.gte": "200", "sort_by": "popularity.desc"], type: .tv)
     }
 
-    /// Pakistan's own dramas, wherever they're shown (Netflix carries few).
-    private static func pakistaniDramas() async throws -> [MediaItem] {
-        try await TMDB.list("/discover/tv", ["with_origin_country": "PK", "with_genres": "18", "sort_by": "popularity.desc"], type: .tv)
-    }
-
     /// Where the hero banner is picked from.
     var heroSource: RowSpec {
         switch self {
@@ -298,11 +293,9 @@ enum Category: String, CaseIterable, Identifiable, Sendable {
             RowSpec(title: "Top 10 Shows in Pakistan", ranked: true) { try await NetflixTop10.shows() },
             RowSpec(title: "New Releases") { try await Self.newOnNetflix() },
             RowSpec(title: "Streaming Originals") { try await Self.onlyOnNetflix() },
-            RowSpec(title: "Pakistani Dramas") { try await Self.pakistaniDramas() },
-            RowSpec(title: "Bollywood Movies") { try await Self.netflix(.movie, ["with_original_language": "hi", "vote_count.gte": "20"]) },
+            RowSpec(title: "Korean TV Shows") { try await Self.netflix(.tv, ["with_origin_country": "KR", "vote_count.gte": "20"]) },
             RowSpec(title: "Bingeworthy TV Shows") { try await Self.netflix(.tv, ["vote_average.gte": "8", "vote_count.gte": "500"]) },
             RowSpec(title: "Hollywood Movies") { try await Self.netflix(.movie, ["with_original_language": "en", "vote_count.gte": "300"]) },
-            RowSpec(title: "Korean TV Shows") { try await Self.netflix(.tv, ["with_origin_country": "KR", "vote_count.gte": "20"]) },
             RowSpec(title: "Anime") { try await Self.netflix(.tv, Self.animeTV) },
             RowSpec(title: "Thriller Movies") { try await Self.netflix(.movie, ["with_genres": "53", "vote_count.gte": "100"]) },
             RowSpec(title: "Comedies") { try await Self.netflix(.movie, ["with_genres": "35", "vote_count.gte": "100"]) },
@@ -313,7 +306,6 @@ enum Category: String, CaseIterable, Identifiable, Sendable {
         case .movies: [
             RowSpec(title: "Top 10 Movies in Pakistan", ranked: true) { try await NetflixTop10.movies() },
             RowSpec(title: "New Releases") { try await Self.newOnNetflix(.movie) },
-            RowSpec(title: "Bollywood Movies") { try await Self.netflix(.movie, ["with_original_language": "hi", "vote_count.gte": "20"]) },
             RowSpec(title: "Hollywood Movies") { try await Self.netflix(.movie, ["with_original_language": "en", "vote_count.gte": "300"]) },
             RowSpec(title: "Action & Adventure") { try await Self.netflix(.movie, ["with_genres": "28", "vote_count.gte": "100"]) },
             RowSpec(title: "Thriller Movies") { try await Self.netflix(.movie, ["with_genres": "53", "vote_count.gte": "100"]) },
@@ -328,9 +320,8 @@ enum Category: String, CaseIterable, Identifiable, Sendable {
             RowSpec(title: "Top 10 Shows in Pakistan", ranked: true) { try await NetflixTop10.shows() },
             RowSpec(title: "New Releases") { try await Self.newOnNetflix(.tv) },
             RowSpec(title: "Streaming Originals") { try await Self.onlyOnNetflix() },
-            RowSpec(title: "Pakistani Dramas") { try await Self.pakistaniDramas() },
-            RowSpec(title: "Indian TV Shows") { try await Self.netflix(.tv, ["with_origin_country": "IN"]) },
             RowSpec(title: "Korean TV Shows") { try await Self.netflix(.tv, ["with_origin_country": "KR", "vote_count.gte": "20"]) },
+            RowSpec(title: "Indian TV Shows") { try await Self.netflix(.tv, ["with_origin_country": "IN"]) },
             RowSpec(title: "Bingeworthy TV Shows") { try await Self.netflix(.tv, ["vote_average.gte": "8", "vote_count.gte": "500"]) },
             RowSpec(title: "Crime TV Shows") { try await Self.netflix(.tv, ["with_genres": "80", "vote_count.gte": "100"]) },
             RowSpec(title: "Docuseries") { try await Self.netflix(.tv, ["with_genres": "99"]) },
@@ -383,7 +374,7 @@ enum FeedStore {
         FileManager.default.urls(for: .cachesDirectory, in: .userDomainMask)[0]
             .appending(path: "Feeds", directoryHint: .isDirectory)
             // Numbered with the row list: saved rows are by position, so new rows need a new file.
-            .appending(path: "\(category.rawValue)-4.json")
+            .appending(path: "\(category.rawValue)-5.json")
     }
 
     static func read(_ category: Category) async -> Snapshot? {
