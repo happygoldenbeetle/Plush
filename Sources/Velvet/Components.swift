@@ -105,7 +105,9 @@ struct SkeletonRows: View {
                         }
                     }
                     .padding(.horizontal)
-                    .frame(maxWidth: .infinity, alignment: .leading)
+                    // minWidth 0: the screen's width, not the posters' (four are wider than a phone).
+                    // Without it the row widened Home's column, pushing the hero off-centre.
+                    .frame(minWidth: 0, maxWidth: .infinity, alignment: .leading)
                     .clipped()
                 }
             }
