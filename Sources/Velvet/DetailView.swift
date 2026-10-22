@@ -422,7 +422,10 @@ struct DetailView: View {
             }
             ScrollView(.horizontal) {
                 LazyHStack(alignment: .top, spacing: 14) {
-                    ForEach(details.creators) { castCard($0) }
+                    // Identified by person and role, not person alone: someone who directs and also
+                    // acts (Ben Affleck in Animals) is in the row twice, and a shared ID left one
+                    // of their cards blank.
+                    ForEach(details.creators, id: \.self) { castCard($0) }
                     if !details.creators.isEmpty, !details.cast.isEmpty {
                         // See-through white, so it reads on black and on any title colour alike.
                         Capsule()
@@ -430,7 +433,7 @@ struct DetailView: View {
                             .frame(width: 1, height: 64)
                             .padding(.top, 6)
                     }
-                    ForEach(shownCast) { castCard($0) }
+                    ForEach(shownCast, id: \.self) { castCard($0) }
                 }
                 .padding(.horizontal)
             }
