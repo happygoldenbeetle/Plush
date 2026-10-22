@@ -1,21 +1,20 @@
 import AudioToolbox
 import SwiftUI
 
-/// Opening animation, after the Switch's Joy-Con snap: "plush" drops in, the face pops up beside
-/// it, each landing with a click, then the face blinks and the screen fades into the app.
-/// Tapping skips it.
+/// Opening animation, after the Switch's Joy-Con snap: "plush" slides in from the left and the face
+/// from the right, they nearly bump, squish with a click and wobble back, then the face blinks and
+/// the screen fades into the app. Tapping skips it.
 struct LaunchSplash: View {
     var onFinished: () -> Void
 
-    @State private var wordLanded = false
-    @State private var faceLanded = false
-    @State private var wordPressed = false
-    @State private var facePressed = false
+    @State private var started = false
     @State private var blinking = false
     @State private var leaving = false
 
     /// The icon's background.
     static let pink = Color(red: 1, green: 0.42, blue: 0.53)
+    /// Seconds from setting off until the pieces meet.
+    private static let meet = 0.36
 
     var body: some View {
         GeometryReader { geo in
@@ -27,6 +26,8 @@ struct LaunchSplash: View {
             // Face center, measured from the middle of the word box.
             let faceX = -total / 2 + wordWidth + 0.3 * x + 0.75 * x
             let faceY = (PlushWordmark.xHeightTop + xHeightRatio / 2 - 0.5) * wordHeight + 0.04 * x
+            // How far each piece overshoots into the gap before springing back.
+            let push = 0.12 * x
 
             ZStack {
                 Self.pink
@@ -34,14 +35,26 @@ struct LaunchSplash: View {
                     PlushWordmark()
                         .fill(.white)
                         .frame(width: wordWidth, height: wordHeight)
-                        .scaleEffect(wordPressed ? 1 : 1.08)
-                        .offset(x: -total / 2 + wordWidth / 2, y: wordLanded ? 0 : -90)
-                        .opacity(wordLanded ? 1 : 0)
+                        .keyframeAnimator(initialValue: Motion(), trigger: started) { view, motion in
+                            view
+                                .scaleEffect(x: motion.squashX, y: motion.squashY, anchor: .trailing)
+                                .offset(x: motion.x)
+                        } keyframes: { _ in
+                            Self.slide(from: -geo.size.width, push: push)
+                        }
+                        .offset(x: -total / 2 + wordWidth / 2)
                     WinkFace(x: x, blinking: blinking)
-                        .scaleEffect(facePressed ? 1 : 1.12)
-                        .offset(x: faceX, y: faceY + (faceLanded ? 0 : 90))
-                        .opacity(faceLanded ? 1 : 0)
+                        .keyframeAnimator(initialValue: Motion(), trigger: started) { view, motion in
+                            view
+                                .scaleEffect(x: motion.squashX, y: motion.squashY, anchor: .leading)
+                                .offset(x: motion.x)
+                        } keyframes: { _ in
+                            Self.slide(from: geo.size.width, push: -push)
+                        }
+                        .offset(x: faceX, y: faceY)
                 }
+                // Hidden until the slide starts; at rest the pieces sit in their final places.
+                .opacity(started ? 1 : 0)
                 .scaleEffect(leaving ? 1.12 : 1)
             }
             .ignoresSafeArea()
@@ -55,23 +68,43 @@ struct LaunchSplash: View {
     private var xHeightRatio: CGFloat { PlushWordmark.baseline - PlushWordmark.xHeightTop }
 
     private func play() async {
-        try? await Task.sleep(for: .milliseconds(150))
-        // Each piece speeds up into place, clicks, and settles from slightly big to its size.
-        withAnimation(.easeIn(duration: 0.16)) { wordLanded = true }
-        try? await Task.sleep(for: .milliseconds(160))
+        try? await Task.sleep(for: .milliseconds(120))
+        started = true
+        try? await Task.sleep(for: .seconds(Self.meet))
         click()
-        withAnimation(.spring(response: 0.26, dampingFraction: 0.5)) { wordPressed = true }
-        try? await Task.sleep(for: .milliseconds(140))
-        withAnimation(.easeIn(duration: 0.16)) { faceLanded = true }
-        try? await Task.sleep(for: .milliseconds(160))
-        click()
-        withAnimation(.spring(response: 0.26, dampingFraction: 0.5)) { facePressed = true }
-        try? await Task.sleep(for: .milliseconds(380))
+        try? await Task.sleep(for: .milliseconds(520))
         withAnimation(.easeIn(duration: 0.07)) { blinking = true }
         try? await Task.sleep(for: .milliseconds(90))
         withAnimation(.easeOut(duration: 0.12)) { blinking = false }
-        try? await Task.sleep(for: .milliseconds(380))
+        try? await Task.sleep(for: .milliseconds(360))
         leave()
+    }
+
+    private struct Motion {
+        var x: CGFloat = 0
+        var squashX: CGFloat = 1
+        var squashY: CGFloat = 1
+    }
+
+    /// Speeds in from `start`, overshoots by `push` toward the other piece, then springs back to
+    /// rest, squishing flat against the gap and wobbling as it goes.
+    @KeyframesBuilder<Motion>
+    private static func slide(from start: CGFloat, push: CGFloat) -> some Keyframes<Motion> {
+        KeyframeTrack(\.x) {
+            MoveKeyframe(start)
+            LinearKeyframe(push, duration: meet, timingCurve: .easeIn)
+            SpringKeyframe(0, duration: 0.5, spring: Spring(response: 0.32, dampingRatio: 0.45))
+        }
+        KeyframeTrack(\.squashX) {
+            LinearKeyframe(1, duration: meet - 0.04)
+            LinearKeyframe(0.8, duration: 0.07, timingCurve: .easeOut)
+            SpringKeyframe(1, duration: 0.6, spring: Spring(response: 0.3, dampingRatio: 0.3))
+        }
+        KeyframeTrack(\.squashY) {
+            LinearKeyframe(1, duration: meet - 0.04)
+            LinearKeyframe(1.14, duration: 0.07, timingCurve: .easeOut)
+            SpringKeyframe(1, duration: 0.6, spring: Spring(response: 0.3, dampingRatio: 0.3))
+        }
     }
 
     private func click() {
