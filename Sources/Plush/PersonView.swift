@@ -226,13 +226,6 @@ struct PersonPreview: View {
     }
 }
 
-extension CastMember {
-    /// Alphabetical by name, ignoring case and accents.
-    static func byName(_ a: CastMember, _ b: CastMember) -> Bool {
-        a.name.localizedStandardCompare(b.name) == .orderedAscending
-    }
-}
-
 /// Rounded-square photo with the name and role underneath, as in the cast row; the same shape as
 /// the tiles in the full cast grid.
 struct PersonCard: View {
@@ -281,9 +274,9 @@ struct CastListView: View {
         ScrollView {
             VStack(alignment: .leading, spacing: 24) {
                 if !creators.isEmpty {
-                    section(isShow ? "Created By" : "Directed By", creators.sorted(by: CastMember.byName))
+                    section(isShow ? "Created By" : "Directed By", creators)
                 }
-                section("Cast (\(cast.count))", cast.sorted(by: CastMember.byName))
+                section("Cast (\(cast.count))", cast)
             }
             .padding(.vertical, 12)
         }

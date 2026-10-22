@@ -1,6 +1,6 @@
 {
-  "build": 283,
-  "version": "1.0.283",
-  "notes": "More Like This uses TMDB recommendations",
+  "build": 284,
+  "version": "1.0.284",
+  "notes": "Cast in billing order",
   "ipa": "com.spotify.client.ipa"
 }

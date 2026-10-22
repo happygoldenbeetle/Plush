@@ -407,8 +407,8 @@ struct DetailView: View {
 
     /// Director (or a show's creators) first, a thin divider, then the cast.
     private func castRow(_ details: TitleDetails) -> some View {
-        // The best-billed, in name order; View All has everyone.
-        let shownCast = Array(details.cast.prefix(Self.castRowCount)).sorted(by: CastMember.byName)
+        // The best-billed, in TMDB's billing order; View All has everyone.
+        let shownCast = Array(details.cast.prefix(Self.castRowCount))
         return VStack(alignment: .leading, spacing: 10) {
             HStack(alignment: .firstTextBaseline) {
                 SectionHeader(title: "Cast")
