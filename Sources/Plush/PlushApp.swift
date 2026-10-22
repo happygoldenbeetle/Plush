@@ -52,7 +52,7 @@ struct PlushApp: App {
                 .environment(homeFeeds)
                 .preferredColorScheme(.dark)
                 .overlay {
-                    if showSplash { LaunchSplash { showSplash = false } }
+                    if showSplash { LaunchSplash { showSplash = false }.ignoresSafeArea() }
                 }
                 .onChange(of: scenePhase, initial: true) { _, phase in
                     // Send waiting logs before iOS suspends the app.
