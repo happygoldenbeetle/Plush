@@ -153,13 +153,15 @@ enum TMDB {
     }
 
     /// Fetches a TMDB list endpoint. `type` is required for endpoints whose results lack `media_type`.
-    /// `skipAnime` leaves out Japanese animation: in Japanese, or made in Japan (Cyberpunk:
-    /// Edgerunners is listed as English).
+    /// `skipAnime` leaves out anime and its Chinese and Korean counterparts: animation in one of
+    /// those languages or made there (Cyberpunk: Edgerunners is listed as English, Link Click is
+    /// Chinese).
     static func list(_ path: String, _ params: [String: String] = [:], type: MediaType? = nil, skipAnime: Bool = false) async throws -> [MediaItem] {
         let page: Page = try await get(path, params)
         return page.results
             .filter { !skipAnime || !(($0.genreIds ?? []).contains(16)
-                && ($0.originalLanguage == "ja" || ($0.originCountry ?? []).contains("JP"))) }
+                && (["ja", "zh", "cn", "ko"].contains($0.originalLanguage ?? "")
+                    || ($0.originCountry ?? []).contains(where: ["JP", "CN", "KR", "TW"].contains))) }
             .compactMap { $0.item(defaultType: type) }
     }
 

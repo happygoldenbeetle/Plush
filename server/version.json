@@ -1,6 +1,6 @@
 {
-  "build": 292,
-  "version": "1.0.292",
-  "notes": "Hero also skips anime made in Japan",
+  "build": 293,
+  "version": "1.0.293",
+  "notes": "Hero also skips Chinese and Korean animation",
   "ipa": "com.spotify.client.ipa"
 }
