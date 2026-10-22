@@ -242,7 +242,7 @@ struct HeroCarousel<Hero: HeroContent, Page: View, Actions: View>: View {
             }
         }
         .background {
-            AmbientGlow(image: current?.art.artwork ?? heroes.first?.art.artwork ?? glow)
+            AmbientGlow(image: current?.art.artwork ?? heroes.first?.art.artwork ?? glow, dimming: 0.2, long: true)
                 .id(current?.id)
                 .transition(.opacity)
         }
@@ -529,9 +529,31 @@ struct AmbientGlow: View {
     let image: UIImage?
     /// How much the glow is darkened.
     var dimming: Double = 0.35
+    /// Home's: stronger, at full strength through the hero, and fading over the rows below it
+    /// rather than inside the hero (where it had all but gone by the hero's bottom).
+    var long = false
     private let overscroll: CGFloat = 800
     /// How far the glow keeps fading below the hero, behind the first row.
-    private let tail: CGFloat = 320
+    private var tail: CGFloat { long ? 600 : 320 }
+
+    private var fade: [Gradient.Stop] {
+        long ? [
+            .init(color: .black, location: 0),
+            .init(color: .black, location: 0.5),
+            .init(color: .black.opacity(0.85), location: 0.62),
+            .init(color: .black.opacity(0.6), location: 0.74),
+            .init(color: .black.opacity(0.32), location: 0.85),
+            .init(color: .black.opacity(0.12), location: 0.94),
+            .init(color: .clear, location: 1),
+        ] : [
+            .init(color: .black, location: 0),
+            .init(color: .black.opacity(0.85), location: 0.4),
+            .init(color: .black.opacity(0.55), location: 0.62),
+            .init(color: .black.opacity(0.25), location: 0.8),
+            .init(color: .black.opacity(0.08), location: 0.92),
+            .init(color: .clear, location: 1),
+        ]
+    }
 
     var body: some View {
         Group {
@@ -548,17 +570,7 @@ struct AmbientGlow: View {
         .mask {
             VStack(spacing: 0) {
                 Color.black.frame(height: overscroll)
-                LinearGradient(
-                    stops: [
-                        .init(color: .black, location: 0),
-                        .init(color: .black.opacity(0.85), location: 0.4),
-                        .init(color: .black.opacity(0.55), location: 0.62),
-                        .init(color: .black.opacity(0.25), location: 0.8),
-                        .init(color: .black.opacity(0.08), location: 0.92),
-                        .init(color: .clear, location: 1),
-                    ],
-                    startPoint: .top, endPoint: .bottom
-                )
+                LinearGradient(stops: fade, startPoint: .top, endPoint: .bottom)
             }
         }
         .padding(.top, -overscroll)
