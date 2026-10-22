@@ -1,6 +1,6 @@
 {
-  "build": 269,
-  "version": "1.0.269",
-  "notes": "Address Continue Watching rotation restarts: stable player presentation, serialized UIKit geometry transitions, and steady glass controls during rotation. Added rotation diagnostics.",
+  "build": 270,
+  "version": "1.0.270",
+  "notes": "Continue Watching opens the player like the rest of Home",
   "ipa": "com.spotify.client.ipa"
 }

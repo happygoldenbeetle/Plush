@@ -137,6 +137,10 @@ final class WatchProgress {
 struct ContinueWatchingRow: View {
     @State private var progress = WatchProgress.shared
     @State private var downloads = DownloadManager.shared
+    /// The row opens the player itself, from inside Home's page like the hero's Play button and a
+    /// details page do. Opened from above the tab bar instead, rotating it brought the phone back
+    /// to the lock screen.
+    @State private var playback: PlaybackRequest?
 
     var body: some View {
         // Downloaded ones are played from the Downloads page instead.
@@ -157,6 +161,8 @@ struct ContinueWatchingRow: View {
                 .scrollIndicators(.hidden)
                 .scrollClipDisabled()
             }
+            .environment(\.playTitle) { playback = $0 }
+            .fullScreenCover(item: $playback) { PlaybackScreen(request: $0) }
         }
     }
 }
