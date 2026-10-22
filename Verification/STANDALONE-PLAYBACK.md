@@ -1,6 +1,6 @@
 # Standalone playback
 
-Velvet resolves sources on the iPhone using Swift HTTP requests. It no longer calls the
+Plush resolves sources on the iPhone using Swift HTTP requests. It no longer calls the
 Consumet playback server or derives a playback address from the update server. JIT and
 an embedded Node runtime are not required. App installation updates still use the existing
 update server.
@@ -33,11 +33,11 @@ Run portable checks from WSL:
 
 ```sh
 /opt/swift/usr/bin/swiftc -swift-version 6 \
-  Sources/Velvet/StreamSupport.swift Sources/Velvet/StreamProviders.swift \
-  Sources/Velvet/StreamPlaylist.swift Verification/StandalonePlaybackChecks.swift \
-  -o /tmp/velvet-standalone-checks
-/tmp/velvet-standalone-checks
-python3 Verification/HTTPFixture.py /tmp/velvet-standalone-checks
+  Sources/Plush/StreamSupport.swift Sources/Plush/StreamProviders.swift \
+  Sources/Plush/StreamPlaylist.swift Verification/StandalonePlaybackChecks.swift \
+  -o /tmp/plush-standalone-checks
+/tmp/plush-standalone-checks
+python3 Verification/HTTPFixture.py /tmp/plush-standalone-checks
 node Verification/TokenPageChecks.cjs
 ```
 

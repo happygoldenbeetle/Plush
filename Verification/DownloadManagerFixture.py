@@ -116,9 +116,9 @@ class Handler(http.server.BaseHTTPRequestHandler):
 
 # Use Linux's local filesystem, not the Windows mount: hundreds of metadata operations
 # over /mnt/d otherwise dominate the test's delegate-drain timing.
-with tempfile.TemporaryDirectory(prefix='velvet-recovery-') as temp:
+with tempfile.TemporaryDirectory(prefix='plush-recovery-') as temp:
     folder = pathlib.Path(temp)
-    source = (ROOT / 'Sources/Velvet/DownloadManager.swift').read_text()
+    source = (ROOT / 'Sources/Plush/DownloadManager.swift').read_text()
     substitutions = {
         'import UIKit': 'import FoundationNetworking',
         'private init() {': 'init() {',
@@ -147,19 +147,19 @@ with tempfile.TemporaryDirectory(prefix='velvet-recovery-') as temp:
 '''
     adapted = folder / 'DownloadManager.swift'
     adapted.write_text(source)
-    plan = (ROOT / 'Sources/Velvet/DownloadPlan.swift').read_text()
+    plan = (ROOT / 'Sources/Plush/DownloadPlan.swift').read_text()
     assert 'URLRequest(url: url)' in plan
     adapted_plan = folder / 'DownloadPlan.swift'
     adapted_plan.write_text(plan.replace('URLRequest(url: url)', 'URLRequest(url: DownloadHarness.route(url))'))
     executable = folder / 'checks'
     subprocess.run(['/opt/swift/usr/bin/swiftc', '-swift-version', '6',
-                    str(ROOT / 'Sources/Velvet/StreamSupport.swift'),
-                    str(ROOT / 'Sources/Velvet/StreamPlaylist.swift'),
-                    str(adapted_plan), str(ROOT / 'Sources/Velvet/DownloadSize.swift'),
-                    str(ROOT / 'Sources/Velvet/DownloadDiagnostics.swift'),
-                    str(ROOT / 'Sources/Velvet/DownloadTransfer.swift'),
-                    str(ROOT / 'Sources/Velvet/DownloadEvent.swift'), str(ROOT / 'Sources/Velvet/DownloadPlayback.swift'),
-                    str(ROOT / 'Sources/Velvet/DownloadRecovery.swift'), str(adapted),
+                    str(ROOT / 'Sources/Plush/StreamSupport.swift'),
+                    str(ROOT / 'Sources/Plush/StreamPlaylist.swift'),
+                    str(adapted_plan), str(ROOT / 'Sources/Plush/DownloadSize.swift'),
+                    str(ROOT / 'Sources/Plush/DownloadDiagnostics.swift'),
+                    str(ROOT / 'Sources/Plush/DownloadTransfer.swift'),
+                    str(ROOT / 'Sources/Plush/DownloadEvent.swift'), str(ROOT / 'Sources/Plush/DownloadPlayback.swift'),
+                    str(ROOT / 'Sources/Plush/DownloadRecovery.swift'), str(adapted),
                     str(ROOT / 'Verification/DownloadManagerFixture.swift'), '-o', str(executable)], check=True)
     server = http.server.ThreadingHTTPServer(('127.0.0.1', 0), Handler)
     threading.Thread(target=server.serve_forever, daemon=True).start()

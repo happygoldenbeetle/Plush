@@ -3,7 +3,7 @@ const vm = require('node:vm');
 const path = require('node:path');
 const assert = require('node:assert/strict');
 
-const source = fs.readFileSync(path.join(__dirname, '../Sources/Velvet/KissStreamProvider.swift'), 'utf8');
+const source = fs.readFileSync(path.join(__dirname, '../Sources/Plush/KissStreamProvider.swift'), 'utf8');
 const script = source.match(/private static let script = #"""\n([\s\S]*?)\n    """#/)[1];
 let played = 0, fetched = 0;
 const reports = [];
@@ -12,7 +12,7 @@ class MediaSource { addSourceBuffer() { return {}; } }
 class XHR { open() {} addEventListener() {} }
 const context = {
     HTMLMediaElement: Media, MediaSource, XMLHttpRequest: XHR, Promise, Error, JSON, String,
-    window: { MediaSource, webkit: { messageHandlers: { velvetToken: { postMessage: value => reports.push(value) } } },
+    window: { MediaSource, webkit: { messageHandlers: { plushToken: { postMessage: value => reports.push(value) } } },
         open: () => {}, fetch: async url => { fetched++; return { url, clone: () => ({ text: async () => '{"Video":"https://cdn.example/video.m3u8"}' }) }; } },
 };
 vm.runInNewContext(script, context);

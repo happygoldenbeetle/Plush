@@ -159,11 +159,11 @@ From WSL in the repository:
 
 ```sh
 /opt/swift/usr/bin/swiftc -swift-version 6 \
-  Sources/Velvet/StreamSupport.swift Sources/Velvet/StreamPlaylist.swift \
-  Sources/Velvet/DownloadPlan.swift Sources/Velvet/DownloadSize.swift \
+  Sources/Plush/StreamSupport.swift Sources/Plush/StreamPlaylist.swift \
+  Sources/Plush/DownloadPlan.swift Sources/Plush/DownloadSize.swift \
   Verification/DownloadChecks.swift \
-  -o .build/velvet-download-checks
-.build/velvet-download-checks
+  -o .build/plush-download-checks
+.build/plush-download-checks
 ```
 
 The portable checks cover quality/language/subtitle selection, a closed local HLS graph,
@@ -176,26 +176,26 @@ For recovery policy and actual manager HTTP fault injection:
 
 ```sh
 /opt/swift/usr/bin/swiftc -swift-version 6 \
-  Sources/Velvet/StreamSupport.swift Sources/Velvet/StreamPlaylist.swift \
-  Sources/Velvet/DownloadPlan.swift Sources/Velvet/DownloadSize.swift \
-  Sources/Velvet/DownloadDiagnostics.swift Sources/Velvet/DownloadRecovery.swift \
-  Verification/DownloadRecoveryChecks.swift -o .build/velvet-download-recovery-checks
-.build/velvet-download-recovery-checks
+  Sources/Plush/StreamSupport.swift Sources/Plush/StreamPlaylist.swift \
+  Sources/Plush/DownloadPlan.swift Sources/Plush/DownloadSize.swift \
+  Sources/Plush/DownloadDiagnostics.swift Sources/Plush/DownloadRecovery.swift \
+  Verification/DownloadRecoveryChecks.swift -o .build/plush-download-recovery-checks
+.build/plush-download-recovery-checks
 python3 Verification/DownloadManagerFixture.py
 python3 Verification/DownloadSizeFixture.py
 /opt/swift/usr/bin/swiftc -swift-version 6 \
-  Sources/Velvet/StreamSupport.swift Sources/Velvet/StreamPlaylist.swift \
-  Sources/Velvet/DownloadPlan.swift Sources/Velvet/DownloadSize.swift \
-  Sources/Velvet/DownloadTransfer.swift Verification/DownloadTransferChecks.swift \
-  -o .build/velvet-transfer-checks
-.build/velvet-transfer-checks
+  Sources/Plush/StreamSupport.swift Sources/Plush/StreamPlaylist.swift \
+  Sources/Plush/DownloadPlan.swift Sources/Plush/DownloadSize.swift \
+  Sources/Plush/DownloadTransfer.swift Verification/DownloadTransferChecks.swift \
+  -o .build/plush-transfer-checks
+.build/plush-transfer-checks
 /opt/swift/usr/bin/swiftc -swift-version 6 \
-  Sources/Velvet/StreamSupport.swift Sources/Velvet/StreamPlaylist.swift \
-  Sources/Velvet/DownloadPlan.swift Sources/Velvet/DownloadSize.swift \
-  Sources/Velvet/DownloadTransfer.swift Sources/Velvet/DownloadEvent.swift \
-  Sources/Velvet/DownloadPlayback.swift Verification/DownloadEventChecks.swift \
-  -o .build/velvet-event-checks
-.build/velvet-event-checks
+  Sources/Plush/StreamSupport.swift Sources/Plush/StreamPlaylist.swift \
+  Sources/Plush/DownloadPlan.swift Sources/Plush/DownloadSize.swift \
+  Sources/Plush/DownloadTransfer.swift Sources/Plush/DownloadEvent.swift \
+  Sources/Plush/DownloadPlayback.swift Verification/DownloadEventChecks.swift \
+  -o .build/plush-event-checks
+.build/plush-event-checks
 ```
 
 The manager fixture runs production recovery/delegate/file logic with small HTTP transfers,

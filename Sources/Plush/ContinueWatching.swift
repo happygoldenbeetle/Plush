@@ -5,7 +5,7 @@ import SwiftUI
 @MainActor @Observable
 final class WatchProgress {
     static let shared = WatchProgress()
-    private static let key = "VelvetWatchProgress"
+    private static let key = "PlushWatchProgress"
     private static let limit = 20
 
     struct Entry: Codable, Identifiable {

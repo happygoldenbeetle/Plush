@@ -1,7 +1,7 @@
 import SwiftUI
 import UIKit
 
-/// The actions on the Home Screen icon's long-press menu. Velvet borrows Spotify's bundle ID, and
+/// The actions on the Home Screen icon's long-press menu. Plush borrows Spotify's bundle ID, and
 /// iOS keeps quick actions per bundle ID, so without these the menu showed the real Spotify's
 /// ("Recently Played", "Search"), which did nothing here. Set afresh at every launch.
 @MainActor
@@ -21,14 +21,14 @@ final class QuickActions {
     }
 
     private static func item(_ tab: RootView.TabID, _ title: String, symbol: String) -> UIApplicationShortcutItem {
-        UIApplicationShortcutItem(type: "velvet.\(tab)", localizedTitle: title, localizedSubtitle: nil,
+        UIApplicationShortcutItem(type: "plush.\(tab)", localizedTitle: title, localizedSubtitle: nil,
                                   icon: UIApplicationShortcutIcon(systemImageName: symbol))
     }
 
-    /// False for an action that isn't Velvet's (one of Spotify's, from before these replaced them).
+    /// False for an action that isn't Plush's (one of Spotify's, from before these replaced them).
     func handle(_ item: UIApplicationShortcutItem) -> Bool {
         let tabs: [RootView.TabID] = [.search, .myList, .downloads]
-        guard let tab = tabs.first(where: { item.type == "velvet.\($0)" }) else { return false }
+        guard let tab = tabs.first(where: { item.type == "plush.\($0)" }) else { return false }
         requested = tab
         return true
     }

@@ -35,13 +35,13 @@ final class AccountSync {
     @ObservationIgnored private var syncAgain = false
     @ObservationIgnored private var listenTask: Task<Void, Never>?
 
-    private static let emailKey = "VelvetAccountEmail"
-    private static let userKey = "VelvetAccountUser"
-    private static let refreshKey = "VelvetAccountRefresh"
+    private static let emailKey = "PlushAccountEmail"
+    private static let userKey = "PlushAccountUser"
+    private static let refreshKey = "PlushAccountRefresh"
     /// When this phone last matched the account (the document's `updated`), and whether it has
     /// changes the account doesn't have yet.
-    private static let syncedKey = "VelvetAccountSynced"
-    private static let dirtyKey = "VelvetAccountDirty"
+    private static let syncedKey = "PlushAccountSynced"
+    private static let dirtyKey = "PlushAccountDirty"
 
     private var lastSynced: Double {
         get { UserDefaults.standard.double(forKey: Self.syncedKey) }
@@ -376,7 +376,7 @@ final class AccountSync {
 /// than in plain settings. The password itself is never stored.
 private enum Keychain {
     private static func query(_ key: String) -> [String: Any] {
-        [kSecClass as String: kSecClassGenericPassword, kSecAttrService as String: "Velvet", kSecAttrAccount as String: key]
+        [kSecClass as String: kSecClassGenericPassword, kSecAttrService as String: "Plush", kSecAttrAccount as String: key]
     }
 
     static func set(_ value: String?, for key: String) {

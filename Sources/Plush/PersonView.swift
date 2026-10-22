@@ -40,7 +40,7 @@ struct PersonView: View {
             .padding(.top, 8)
             .padding(.bottom, 32)
         }
-        .background(Color.velvetBackground)
+        .background(Color.plushBackground)
         .navigationTitle(person.name)
         .navigationBarTitleDisplayMode(.inline)
         .toolbar {
@@ -220,7 +220,7 @@ struct PersonPreview: View {
             // keeps the size it started with.
             .frame(width: 260, height: 150, alignment: .topLeading)
         }
-        .background(Color.velvetCard)
+        .background(Color.plushCard)
         .environment(\.colorScheme, .dark)
         .task { details = try? await PersonCache.details(person.id) }
     }
@@ -287,7 +287,7 @@ struct CastListView: View {
             }
             .padding(.vertical, 12)
         }
-        .background(Color.velvetBackground)
+        .background(Color.plushBackground)
         .navigationTitle(title)
         .navigationBarTitleDisplayMode(.inline)
         .navigationDestination(item: $opened) { PersonView(person: $0) }
@@ -372,7 +372,7 @@ struct PersonPhoto: View {
 /// and broad shoulders running off the bottom edge, scaled to whatever frame it's given.
 struct PersonSilhouette: View {
     var body: some View {
-        Color.velvetFill
+        Color.plushFill
             .overlay {
                 GeometryReader { geo in
                     let w = geo.size.width, h = geo.size.height

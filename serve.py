@@ -1,6 +1,6 @@
-"""Serves Velvet updates (server/version.json and the .ipa) to the phone over Wi-Fi, and collects
+"""Serves Plush updates (server/version.json and the .ipa) to the phone over Wi-Fi, and collects
 the app's logs: the phone POSTs them to /log and they're printed here and saved to
-logs/velvet-<date>.log.
+logs/plush-<date>.log.
 
 Run through serve.ps1, or:  python serve.py [port]
 """
@@ -48,7 +48,7 @@ class Handler(SimpleHTTPRequestHandler):
 
 def record(entries):
     os.makedirs(LOGS, exist_ok=True)
-    path = os.path.join(LOGS, f"velvet-{datetime.date.today().isoformat()}.log")
+    path = os.path.join(LOGS, f"plush-{datetime.date.today().isoformat()}.log")
     with write_lock, open(path, "a", encoding="utf-8") as log:
         for entry in entries:
             level = str(entry.get("level", "info"))

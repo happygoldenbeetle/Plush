@@ -11,7 +11,7 @@ final class MediaRelay: @unchecked Sendable {
         var headers: [String: String]
         var cached: Data? = nil
     }
-    fileprivate let queue = DispatchQueue(label: "Velvet.MediaRelay", qos: .userInitiated)
+    fileprivate let queue = DispatchQueue(label: "Plush.MediaRelay", qos: .userInitiated)
     private let listener: NWListener
     private let source: StreamSource
     private var offlineDirectory: URL?
@@ -108,19 +108,19 @@ final class MediaRelay: @unchecked Sendable {
             var tracks: [String] = []
             for (i, sub) in source.subtitles.prefix(3).enumerated() {
                 let path = try register(sub.url, kind: .subtitle, headers: sub.headers)
-                let virtual = URL(string: "https://velvet.invalid/\(prefix)sub-\(i).m3u8")!
+                let virtual = URL(string: "https://plush.invalid/\(prefix)sub-\(i).m3u8")!
                 let playlist = try register(virtual, kind: .playlist)
                 let duration = source.duration
                 resources[playlist]?.cached = Data("#EXTM3U\n#EXT-X-VERSION:3\n#EXT-X-TARGETDURATION:\(Int(ceil(duration)))\n#EXT-X-MEDIA-SEQUENCE:0\n#EXT-X-PLAYLIST-TYPE:VOD\n#EXTINF:\(duration),\n\(path)\n#EXT-X-ENDLIST\n".utf8)
                 let label = sub.label.replacingOccurrences(of: #"["\r\n]"#, with: "", options: .regularExpression)
-                tracks.append("#EXT-X-MEDIA:TYPE=SUBTITLES,GROUP-ID=\"velvet-subs\",NAME=\"\(label)\",LANGUAGE=\"\(sub.language)\",DEFAULT=NO,AUTOSELECT=YES,URI=\"\(playlist)\"")
+                tracks.append("#EXT-X-MEDIA:TYPE=SUBTITLES,GROUP-ID=\"plush-subs\",NAME=\"\(label)\",LANGUAGE=\"\(sub.language)\",DEFAULT=NO,AUTOSELECT=YES,URI=\"\(playlist)\"")
             }
             if !master.contains("#EXT-X-STREAM-INF:") { master = "#EXTM3U\n#EXT-X-VERSION:3\n#EXT-X-STREAM-INF:BANDWIDTH=3000000\n\(mediaPath)\n" }
             master = master.components(separatedBy: "\n").map {
-                $0.hasPrefix("#EXT-X-STREAM-INF:") ? $0.replacingOccurrences(of: #",?SUBTITLES="[^"]*""#, with: "", options: .regularExpression) + ",SUBTITLES=\"velvet-subs\"" : $0
+                $0.hasPrefix("#EXT-X-STREAM-INF:") ? $0.replacingOccurrences(of: #",?SUBTITLES="[^"]*""#, with: "", options: .regularExpression) + ",SUBTITLES=\"plush-subs\"" : $0
             }.joined(separator: "\n")
             master = master.replacingOccurrences(of: "#EXTM3U", with: "#EXTM3U\n" + tracks.joined(separator: "\n"))
-            let root = try register(URL(string: "https://velvet.invalid/\(prefix)master.m3u8")!, kind: .playlist)
+            let root = try register(URL(string: "https://plush.invalid/\(prefix)master.m3u8")!, kind: .playlist)
             resources[root]?.cached = Data(master.utf8); return root
         }
         return mediaPath

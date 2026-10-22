@@ -20,7 +20,7 @@ struct UpdateError: Error, Equatable {
         if let error = error as? UpdateError { return error }
 
         if error is DecodingError {
-            return UpdateError(title: "\(file) has a mistake", detail: "It isn't in the format Velvet expects. Re-run publish.sh.")
+            return UpdateError(title: "\(file) has a mistake", detail: "It isn't in the format Plush expects. Re-run publish.sh.")
         }
 
         if let error = error as? URLError {
@@ -38,7 +38,7 @@ struct UpdateError: Error, Equatable {
             case .notConnectedToInternet:
                 return UpdateError(
                     title: "Can't reach the local network",
-                    detail: "Turn on Wi-Fi, and allow Velvet in Settings → Privacy & Security → Local Network."
+                    detail: "Turn on Wi-Fi, and allow Plush in Settings → Privacy & Security → Local Network."
                 )
             case .cannotFindHost, .dnsLookupFailed:
                 return UpdateError(
@@ -108,7 +108,7 @@ final class UpdateService {
     /// Also where RemoteLog sends the app's logs.
     static let serverKey = "HGServerOverride"
     /// Settings › App › Check Automatically: look for a new build each time the app opens (on by default).
-    static let autoCheckKey = "VelvetAutoUpdateCheck"
+    static let autoCheckKey = "PlushAutoUpdateCheck"
     static var checksAutomatically: Bool { UserDefaults.standard.object(forKey: autoCheckKey) as? Bool ?? true }
     private static let defaultPort = 8080
 
@@ -187,7 +187,7 @@ final class UpdateService {
             installError = .noServer
             return
         }
-        let ipaName = latestIPA ?? "\(Bundle.main.bundleIdentifier ?? "Velvet").ipa"
+        let ipaName = latestIPA ?? "\(Bundle.main.bundleIdentifier ?? "Plush").ipa"
         let ipaURL = serverURL.appending(path: ipaName).absoluteString + "?build=\(build)"
         let encoded = ipaURL.addingPercentEncoding(withAllowedCharacters: .alphanumerics) ?? ipaURL
         guard let url = URL(string: "sidestore://install?url=\(encoded)"),

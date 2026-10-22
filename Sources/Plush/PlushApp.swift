@@ -2,14 +2,20 @@ import SwiftUI
 import SwiftDraw
 
 @main
-struct VelvetApp: App {
+struct PlushApp: App {
     @UIApplicationDelegateAdaptor(AppDelegate.self) private var appDelegate
-    @State private var updates = UpdateService()
-    @State private var myList = MyList.shared
-    @State private var homeFeeds = HomeFeeds()
+    @State private var updates: UpdateService
+    @State private var myList: MyList
+    @State private var homeFeeds: HomeFeeds
     @Environment(\.scenePhase) private var scenePhase
 
     init() {
+        // Saved settings and lists under the app's old name move over first, before anything
+        // reads them.
+        RenamedApp.migrate()
+        _updates = State(initialValue: UpdateService())
+        _myList = State(initialValue: MyList.shared)
+        _homeFeeds = State(initialValue: HomeFeeds())
         // Only TMDB/OMDb answers use the shared cache now; pictures have their own disk cache
         // (`ImageLoader.session`), so this no longer needs to be big.
         URLCache.shared = URLCache(memoryCapacity: 8 * 1024 * 1024, diskCapacity: 50 * 1024 * 1024)
@@ -20,9 +26,9 @@ struct VelvetApp: App {
         // Launches, playback, downloads and crash reports go to the laptop's logs.
         RemoteLog.shared.start()
         // Pictures cached by earlier builds sat in the shared cache: clear them out once.
-        if !UserDefaults.standard.bool(forKey: "VelvetImageCacheMoved") {
+        if !UserDefaults.standard.bool(forKey: "PlushImageCacheMoved") {
             URLCache.shared.removeAllCachedResponses()
-            UserDefaults.standard.set(true, forKey: "VelvetImageCacheMoved")
+            UserDefaults.standard.set(true, forKey: "PlushImageCacheMoved")
         }
         NotificationCenter.default.addObserver(
             forName: UIApplication.didReceiveMemoryWarningNotification, object: nil, queue: .main
@@ -128,7 +134,7 @@ struct RootView: View {
         }
         // The system tab bar caches its items, so rebuild it when the label setting changes.
         .id(showTabLabels)
-        .tint(TabBarColor.decode(tabBarColor) ?? .velvetRed)
+        .tint(TabBarColor.decode(tabBarColor) ?? .plushRed)
         .tabBarMinimizeBehavior(.never)
         // A Home Screen quick action: its tab, with Search's field focused as a second tap does.
         .onChange(of: quickActions.requested, initial: true) {

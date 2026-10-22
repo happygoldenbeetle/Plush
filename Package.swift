@@ -3,7 +3,7 @@
 import PackageDescription
 
 let package = Package(
-    name: "Velvet",
+    name: "Plush",
     platforms: [
         .iOS("26.0"),
         .macOS(.v15),
@@ -12,8 +12,8 @@ let package = Package(
         // An xtool project should contain exactly one library product,
         // representing the main app.
         .library(
-            name: "Velvet",
-            targets: ["Velvet"]
+            name: "Plush",
+            targets: ["Plush"]
         ),
     ],
     dependencies: [
@@ -22,7 +22,7 @@ let package = Package(
     ],
     targets: [
         .target(
-            name: "Velvet",
+            name: "Plush",
             dependencies: ["SwiftDraw"],
             linkerSettings: [
                 // Record the real SDK version (not the deployment target) in the binary,

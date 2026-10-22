@@ -458,7 +458,7 @@ enum VariantPlaylist {
 /// Hands AVFoundation the one-quality playlist from memory, under a made-up address scheme. The
 /// video and audio segments it lists still load straight from the server.
 final class VariantPlaylistLoader: NSObject, AVAssetResourceLoaderDelegate, @unchecked Sendable {
-    static let scheme = "velvet-variant"
+    static let scheme = "plush-variant"
     private let playlist: Data
 
     init(playlist: Data) { self.playlist = playlist }
@@ -483,7 +483,7 @@ final class VariantPlaylistLoader: NSObject, AVAssetResourceLoaderDelegate, @unc
 /// Full-screen custom player: video plus Liquid Glass controls laid out like the system player.
 /// Settings › Player › Show Video Source: names where the video comes from under the title.
 enum PlayerSource {
-    static let showKey = "VelvetShowVideoSource"
+    static let showKey = "PlushShowVideoSource"
 }
 
 struct PlayerView: View {

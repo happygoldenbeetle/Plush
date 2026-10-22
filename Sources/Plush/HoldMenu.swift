@@ -301,7 +301,7 @@ struct MediaPreview: View {
                         if let artwork = art.artwork {
                             Image(uiImage: artwork).resizable().scaledToFill()
                         } else {
-                            Color.velvetCard
+                            Color.plushCard
                         }
                     }
                     .overlay {
@@ -319,7 +319,7 @@ struct MediaPreview: View {
                     .padding(14)
                 } else {
                     // Fade the placeholder's lower part into the card so the shimmer has no hard bottom edge.
-                    Color.velvetCard.shimmer()
+                    Color.plushCard.shimmer()
                         .mask {
                             LinearGradient(
                                 stops: [.init(color: .black, location: 0.5), .init(color: .clear, location: 1)],
@@ -354,7 +354,7 @@ struct MediaPreview: View {
             .frame(width: 320, alignment: .leading)
             .fixedSize(horizontal: false, vertical: true)
         }
-        .background(Color.velvetCard)
+        .background(Color.plushCard)
         .environment(\.colorScheme, .dark)
     }
 }

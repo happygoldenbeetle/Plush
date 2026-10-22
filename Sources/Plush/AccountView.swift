@@ -99,7 +99,7 @@ private struct SignInView: View {
             }
         }
         .scrollContentBackground(.hidden)
-        .background(Color.velvetBackground)
+        .background(Color.plushBackground)
         .navigationTitle(creating ? "Create Account" : "Sign In")
         .navigationBarTitleDisplayMode(.inline)
         .onChange(of: creating) { error = nil; notice = nil }

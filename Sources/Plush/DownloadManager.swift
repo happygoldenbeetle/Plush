@@ -64,7 +64,7 @@ struct DownloadRecord: Identifiable, Codable, Sendable {
 /// Preparation needs the app running; already scheduled transfers are owned by iOS.
 @MainActor @Observable final class DownloadManager {
     static let shared = DownloadManager()
-    static let sessionIdentifier = "com.velvet.media-downloads.v1"
+    static let sessionIdentifier = "com.plush.media-downloads.v1"
     private(set) var records: [DownloadRecord] = []
     private(set) var storageError: String?
     private(set) var isRestoring = true
@@ -482,7 +482,7 @@ struct DownloadRecord: Identifiable, Codable, Sendable {
                             self.records[i].state = .queued; self.records[i].error = nil
                             self.recoveries[next.id]?.waitingForForeground = background
                             self.recoveries[next.id]?.refreshNotBefore = Date.now.addingTimeInterval(min(30, pow(2, Double(count))))
-                            if background { self.warn(next.id, "Waiting for Velvet to reopen to refresh the download source.") }
+                            if background { self.warn(next.id, "Waiting for Plush to reopen to refresh the download source.") }
                             self.saveRecovery(next.id); self.checkpoint()
                         } else { self.fail(next.id, message: Self.message(error), details: DownloadDiagnostics.error(error)) }
                     } else { self.fail(next.id, message: Self.message(error), details: DownloadDiagnostics.error(error)) }
@@ -632,10 +632,10 @@ struct DownloadRecord: Identifiable, Codable, Sendable {
             RemoteLog.warning("download", "\(records[i].title): retry \(count)/3 for \(name); \(failure.message)", details: failure.details)
             checkpoint(force: false)
         case .refresh, .waitForForeground:
-            RemoteLog.warning("download", "\(records[i].title): \(failure.expired ? "expired link; refreshing source" : "transfer interrupted; waiting for foreground recovery")\(background ? " when Velvet reopens" : "")", details: failure.details ?? failure.message)
+            RemoteLog.warning("download", "\(records[i].title): \(failure.expired ? "expired link; refreshing source" : "transfer interrupted; waiting for foreground recovery")\(background ? " when Plush reopens" : "")", details: failure.details ?? failure.message)
             stopTasks(id)
             records[i].state = .queued; records[i].error = nil
-            if background || action == .waitForForeground { warn(id, "Waiting for Velvet to reopen or reconnect to continue the download.") }
+            if background || action == .waitForForeground { warn(id, "Waiting for Plush to reopen or reconnect to continue the download.") }
             checkpoint()
         case .fail:
             fail(id, message: failure.message + " Automatic recovery could not finish. Retry to continue saved progress.", details: failure.details ?? failure.message)

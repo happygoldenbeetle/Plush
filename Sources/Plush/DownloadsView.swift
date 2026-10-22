@@ -2,8 +2,8 @@ import SwiftUI
 
 /// Download choices from Settings › Downloads, handed to the download engine with each download.
 enum DownloadSettings {
-    static let qualityKey = "VelvetDownloadQuality"
-    static let cellularKey = "VelvetDownloadCellular"
+    static let qualityKey = "PlushDownloadQuality"
+    static let cellularKey = "PlushDownloadCellular"
 
     static var options: DownloadOptions {
         var options = DownloadOptions()
@@ -74,7 +74,7 @@ struct DownloadsView: View {
                     .contentMargins(.top, 0, for: .scrollContent)
                 }
             }
-            .background(Color.velvetBackground)
+            .background(Color.plushBackground)
             .pageTitle("Downloads")
             .navigationDestination(for: MediaItem.self) { ShowDownloadsView(item: $0) }
             // Keep every download's pictures saved on the phone (and drop deleted ones'), once the
@@ -248,7 +248,7 @@ private struct ShowDownloadsView: View {
         .listStyle(.plain)
         .scrollContentBackground(.hidden)
         .scrollEdgeEffectStyle(.soft, for: .all)
-        .background(Color.velvetBackground)
+        .background(Color.plushBackground)
         .navigationTitle(item.title)
         .navigationBarTitleDisplayMode(.inline)
     }
@@ -324,7 +324,7 @@ extension DownloadRecordRow {
                     .lineLimit(2)
                 Text(record.statusText)
                     .font(.caption)
-                    .foregroundStyle(record.state == .failed ? Color.velvetRed : .secondary)
+                    .foregroundStyle(record.state == .failed ? Color.plushRed : .secondary)
                     .lineLimit(1)
                 if record.isActive || record.state == .paused {
                     ProgressView(value: record.progress)
@@ -429,7 +429,7 @@ private struct DownloadEpisodePreview: View {
             .fixedSize(horizontal: false, vertical: true)
         }
         .frame(width: 320, alignment: .leading)
-        .background(Color.velvetCard)
+        .background(Color.plushCard)
     }
 }
 
@@ -446,7 +446,7 @@ private struct DownloadCover: View {
 /// Episode names and stills for a show's downloads, remembered so they still show offline (the
 /// pictures themselves come from the image cache). Each entry has "name" and "still".
 @MainActor enum EpisodeStills {
-    private static let storageKey = "VelvetDownloadEpisodes"
+    private static let storageKey = "PlushDownloadEpisodes"
 
     static var saved: [String: [String: String]] {
         UserDefaults.standard.dictionary(forKey: storageKey) as? [String: [String: String]] ?? [:]

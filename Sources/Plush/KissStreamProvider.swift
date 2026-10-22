@@ -62,7 +62,7 @@ enum KissStreamProvider {
         let rules: WKContentRuleList
         if let cached = Self.rules { rules = cached }
         else {
-            guard let compiled = try await WKContentRuleListStore.default().compileContentRuleList(forIdentifier: "VelvetTokensWithoutMedia-v1", encodedContentRuleList: #"""
+            guard let compiled = try await WKContentRuleListStore.default().compileContentRuleList(forIdentifier: "PlushTokensWithoutMedia-v1", encodedContentRuleList: #"""
             [
               {"trigger":{"url-filter":".*","resource-type":["media","image","font"]},"action":{"type":"block"}},
               {"trigger":{"url-filter":".*\\.(m3u8|mp4|m4s|ts|mp3|aac)([?].*)?$"},"action":{"type":"block"}},
@@ -87,7 +87,7 @@ enum KissStreamProvider {
         config.allowsInlineMediaPlayback = false
         config.allowsAirPlayForMediaPlayback = false
         config.userContentController.add(rules)
-        config.userContentController.add(self, name: "velvetToken")
+        config.userContentController.add(self, name: "plushToken")
         config.userContentController.addUserScript(WKUserScript(source: Self.script, injectionTime: .atDocumentStart, forMainFrameOnly: true))
         let web = WKWebView(frame: CGRect(x: -4, y: -4, width: 2, height: 2), configuration: config)
         web.customUserAgent = StreamTools.userAgent
@@ -108,7 +108,7 @@ enum KissStreamProvider {
         guard !done else { return }; done = true
         timeout?.cancel(); timeout = nil; settle?.cancel(); settle = nil
         webView?.stopLoading()
-        webView?.configuration.userContentController.removeScriptMessageHandler(forName: "velvetToken")
+        webView?.configuration.userContentController.removeScriptMessageHandler(forName: "plushToken")
         webView?.configuration.userContentController.removeAllUserScripts()
         webView?.navigationDelegate = nil
         webView?.removeFromSuperview(); webView = nil
@@ -149,7 +149,7 @@ enum KissStreamProvider {
       const blocked = u => /\.(m3u8|mp4|m4s|ts|mp3|aac)(?:\?|$)/i.test(String(u));
       const report = (url, text) => {
         if (/\/api\/(DramaList\/Episode|Sub)\//.test(url) && text.length < 524288)
-          window.webkit.messageHandlers.velvetToken.postMessage({url, text});
+          window.webkit.messageHandlers.plushToken.postMessage({url, text});
       };
       const originalFetch = window.fetch;
       window.fetch = async function(input, init) {

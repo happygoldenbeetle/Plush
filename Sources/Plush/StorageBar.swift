@@ -4,20 +4,20 @@ import SwiftUI
 struct DeviceStorage: Sendable {
     let total: Int64
     let free: Int64
-    /// Velvet's own files: downloads, cached pictures and Home rows, settings, the app itself.
-    let velvet: Int64
+    /// Plush's own files: downloads, cached pictures and Home rows, settings, the app itself.
+    let plush: Int64
 
-    var other: Int64 { max(total - free - velvet, 0) }
+    var other: Int64 { max(total - free - plush, 0) }
 
-    /// Measured off the main thread: adding up Velvet's files walks every cached picture.
+    /// Measured off the main thread: adding up Plush's files walks every cached picture.
     static func read() async -> DeviceStorage? {
         await Task.detached(priority: .utility) {
             let home = URL(fileURLWithPath: NSHomeDirectory())
             guard let values = try? home.resourceValues(forKeys: [.volumeTotalCapacityKey, .volumeAvailableCapacityForImportantUsageKey]),
                   let total = values.volumeTotalCapacity,
                   let free = values.volumeAvailableCapacityForImportantUsage else { return nil }
-            let velvet = size(of: home) + size(of: Bundle.main.bundleURL)
-            return DeviceStorage(total: Int64(total), free: free, velvet: velvet)
+            let plush = size(of: home) + size(of: Bundle.main.bundleURL)
+            return DeviceStorage(total: Int64(total), free: free, plush: plush)
         }.value
     }
 
@@ -33,7 +33,7 @@ struct DeviceStorage: Sendable {
     }
 }
 
-/// One bar split into Velvet, other apps and free space, with a key underneath (Settings › Storage).
+/// One bar split into Plush, other apps and free space, with a key underneath (Settings › Storage).
 struct StorageBar: View {
     let storage: DeviceStorage
 
@@ -41,7 +41,7 @@ struct StorageBar: View {
         VStack(alignment: .leading, spacing: 10) {
             GeometryReader { geo in
                 HStack(spacing: 0) {
-                    Rectangle().fill(.white).frame(width: width(storage.velvet, geo.size.width))
+                    Rectangle().fill(.white).frame(width: width(storage.plush, geo.size.width))
                     Rectangle().fill(.white.opacity(0.45)).frame(width: width(storage.other, geo.size.width))
                     Rectangle().fill(.white.opacity(0.12))
                 }
@@ -50,7 +50,7 @@ struct StorageBar: View {
             .clipShape(.capsule)
 
             HStack(spacing: 14) {
-                key("Velvet", storage.velvet, .white)
+                key("Plush", storage.plush, .white)
                 key("Other", storage.other, .white.opacity(0.45))
                 key("Free", storage.free, .white.opacity(0.12))
             }
@@ -60,7 +60,7 @@ struct StorageBar: View {
         .accessibilityElement(children: .combine)
     }
 
-    /// At least a sliver, so Velvet's share stays visible on a big phone.
+    /// At least a sliver, so Plush's share stays visible on a big phone.
     private func width(_ bytes: Int64, _ full: CGFloat) -> CGFloat {
         guard storage.total > 0, bytes > 0 else { return 0 }
         return max(full * CGFloat(bytes) / CGFloat(storage.total), 2)

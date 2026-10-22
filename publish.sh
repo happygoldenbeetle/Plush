@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# Builds a new Velvet build and publishes it to server/ for the in-app updater.
+# Builds a new Plush build and publishes it to server/ for the in-app updater.
 #   bash publish.sh "What changed"
 # Bumps the build number, points the app at this laptop's current Wi-Fi IP,
 # builds, packages server/<bundleID>.ipa and writes server/version.json.
@@ -41,9 +41,9 @@ xtool dev build 2>&1 | grep -vE '^\[[0-9]+ / [0-9]+\]'
 mkdir -p server
 rm -rf xtool/Payload
 mkdir xtool/Payload
-cp -r xtool/Velvet.app xtool/Payload/
-(cd xtool && python3 -c 'import shutil; shutil.make_archive("Velvet", "zip", ".", "Payload")')
-mv xtool/Velvet.zip "server/$IPA"
+cp -r xtool/Plush.app xtool/Payload/
+(cd xtool && python3 -c 'import shutil; shutil.make_archive("Plush", "zip", ".", "Payload")')
+mv xtool/Plush.zip "server/$IPA"
 find server -name '*.ipa' ! -name "$IPA" -delete
 rm -rf xtool/Payload
 

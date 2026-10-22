@@ -64,7 +64,7 @@ struct MyListView: View {
             .overlay {
                 if isEmpty { empty.allowsHitTesting(false) }
             }
-            .background(Color.velvetBackground)
+            .background(Color.plushBackground)
             .scrollEdgeEffectStyle(.soft, for: .all)
             .pageTitle("My List")
             .toolbar {
@@ -340,7 +340,7 @@ struct FolderView: View {
                     .allowsHitTesting(false)
             }
         }
-        .background(Color.velvetBackground)
+        .background(Color.plushBackground)
         .scrollEdgeEffectStyle(.soft, for: .all)
         // Renamed in place from the title's menu, as in Files.
         .navigationTitle(Binding { folder?.name ?? "" } set: { myList.rename(id, to: $0) })

@@ -34,10 +34,10 @@ final class MyList {
     private(set) var folders: [ListFolder] = []
     /// The Watchlist as arranged by hand: titles outside folders, and the folders. New titles go first.
     private(set) var layout: [ListSlot] = []
-    private static let key = "VelvetMyList"
-    private static let watchedKey = "VelvetWatched"
-    private static let foldersKey = "VelvetListFolders"
-    private static let layoutKey = "VelvetListLayout"
+    private static let key = "PlushMyList"
+    private static let watchedKey = "PlushWatched"
+    private static let foldersKey = "PlushListFolders"
+    private static let layoutKey = "PlushListLayout"
 
     init() {
         items = Self.read(Self.key)

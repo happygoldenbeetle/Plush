@@ -3,12 +3,12 @@ import SwiftDraw
 import UIKit
 
 extension Color {
-    static let velvetRed = Color(red: 229 / 255, green: 9 / 255, blue: 20 / 255)
-    static let velvetBackground = Color.black
-    static let velvetCard = Color(white: 0.13)
-    /// Placeholder fill: the same grey as `velvetCard` on black, but see-through, so on the
+    static let plushRed = Color(red: 229 / 255, green: 9 / 255, blue: 20 / 255)
+    static let plushBackground = Color.black
+    static let plushCard = Color(white: 0.13)
+    /// Placeholder fill: the same grey as `plushCard` on black, but see-through, so on the
     /// details page it takes on the title's colour instead of sitting on it as a grey box.
-    static let velvetFill = Color.white.opacity(0.13)
+    static let plushFill = Color.white.opacity(0.13)
     static let ratingYellow = Color(red: 245 / 255, green: 197 / 255, blue: 24 / 255)
 }
 
@@ -77,7 +77,7 @@ struct SkeletonBlock<S: Shape>: View {
 
     var body: some View {
         shape
-            .fill(Color.velvetFill)
+            .fill(Color.plushFill)
             .frame(width: width, height: height)
             .shimmer()
     }
@@ -161,9 +161,9 @@ struct RemoteImage: View {
             if url == nil || failed {
                 placeholder
             } else if isShowing {
-                Color.velvetFill
+                Color.plushFill
             } else {
-                Color.velvetFill.shimmer()
+                Color.plushFill.shimmer()
             }
             if let image, shownURL == url {
                 Image(uiImage: image).resizable().scaledToFill()
@@ -200,7 +200,7 @@ struct RemoteImage: View {
 
     private var placeholder: some View {
         ZStack {
-            Color.velvetFill
+            Color.plushFill
             if url == nil, let fallbackText {
                 Text(fallbackText)
                     .font(.caption.bold())
@@ -311,7 +311,7 @@ struct RankedCard: View {
         HStack(alignment: .bottom, spacing: -22) {
             Text("\(rank)")
                 .font(.system(size: 120, weight: .black, design: .rounded))
-                .foregroundStyle(Color.velvetBackground)
+                .foregroundStyle(Color.plushBackground)
                 .shadow(color: .white.opacity(0.9), radius: 0, x: 1.5, y: 1.5)
                 .shadow(color: .white.opacity(0.9), radius: 0, x: -1.5, y: -1.5)
                 .shadow(color: .white.opacity(0.9), radius: 0, x: 1.5, y: -1.5)

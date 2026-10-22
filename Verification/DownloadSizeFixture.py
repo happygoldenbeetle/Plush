@@ -46,11 +46,11 @@ class Handler(http.server.BaseHTTPRequestHandler):
                 active[scenario] -= 1
 
 
-with tempfile.TemporaryDirectory(prefix='velvet-size-', dir=ROOT / '.build') as temp:
+with tempfile.TemporaryDirectory(prefix='plush-size-', dir=ROOT / '.build') as temp:
     executable = pathlib.Path(temp) / 'checks'
     sources = ['StreamSupport', 'StreamPlaylist', 'DownloadPlan', 'DownloadSize', 'DownloadDiagnostics']
     subprocess.run(['/opt/swift/usr/bin/swiftc', '-swift-version', '6',
-                    *[str(ROOT / f'Sources/Velvet/{name}.swift') for name in sources],
+                    *[str(ROOT / f'Sources/Plush/{name}.swift') for name in sources],
                     str(ROOT / 'Verification/DownloadSizeChecks.swift'), '-o', str(executable)], check=True)
     server = http.server.ThreadingHTTPServer(('127.0.0.1', 0), Handler)
     threading.Thread(target=server.serve_forever, daemon=True).start()

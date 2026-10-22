@@ -26,7 +26,7 @@ struct SearchView: View {
                 }
             }
             .scrollDismissesKeyboard(.immediately)
-            .background(Color.velvetBackground)
+            .background(Color.plushBackground)
             .scrollEdgeEffectStyle(.soft, for: .all)
             .pageTitle("Search")
             // The system field, with its Liquid Glass look and dictation microphone.
@@ -229,7 +229,7 @@ extension View {
 @MainActor @Observable
 final class RecentSearches {
     static let shared = RecentSearches()
-    private static let key = "VelvetRecentSearches"
+    private static let key = "PlushRecentSearches"
     private static let limit = 10
 
     private(set) var items: [MediaItem]

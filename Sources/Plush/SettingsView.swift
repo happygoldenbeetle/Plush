@@ -20,7 +20,7 @@ struct SettingsView: View {
 
     private var pickedColor: Binding<Color> {
         Binding(
-            get: { TabBarColor.decode(tabBarColor) ?? .velvetRed },
+            get: { TabBarColor.decode(tabBarColor) ?? .plushRed },
             set: { tabBarColor = TabBarColor.encode($0) }
         )
     }
@@ -127,7 +127,7 @@ struct SettingsView: View {
                 }
             }
             .scrollContentBackground(.hidden)
-            .background(Color.velvetBackground)
+            .background(Color.plushBackground)
             .scrollEdgeEffectStyle(.soft, for: .all)
             .navigationTitle("Settings")
             .navigationBarTitleDisplayMode(.inline)

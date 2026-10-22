@@ -27,7 +27,7 @@ struct PlaybackRequest: Identifiable {
 
 /// The app is portrait-only; the player widens this while it's open. The app delegate reads `mask`.
 @MainActor enum PlayerOrientation {
-    static let landscapeKey = "VelvetPlayerLandscape"
+    static let landscapeKey = "PlushPlayerLandscape"
     static var mask: UIInterfaceOrientationMask = .portrait
 
     private static var lastForced = Date.distantPast

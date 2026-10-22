@@ -74,7 +74,7 @@ struct HomeView: View {
             }
             .ignoresSafeArea(edges: .top)
             }
-            .background(Color.velvetBackground)
+            .background(Color.plushBackground)
             .task(id: category) { await feed.loadIfNeeded() }
             .toolbar {
                 ToolbarItem(placement: .topBarLeading) {
@@ -233,7 +233,7 @@ struct HeroCarousel<Hero: HeroContent, Page: View, Actions: View>: View {
             if heroes.isEmpty && loading {
                 // While the artwork and logo download: a grey shimmering backdrop, with the title's
                 // glow fading in behind it once its thumbnail arrives.
-                Color.velvetCard
+                Color.plushCard
                     .shimmer()
                     .frame(maxWidth: .infinity, maxHeight: .infinity)
                     .mask { HeroBackdropFade() }
@@ -309,7 +309,7 @@ struct HeroCarousel<Hero: HeroContent, Page: View, Actions: View>: View {
                                 }
                         } else {
                             // A title still on its way.
-                            Color.velvetCard.shimmer()
+                            Color.plushCard.shimmer()
                         }
                     }
                     .frame(width: fullWidth, height: geo.size.height)

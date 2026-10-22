@@ -20,7 +20,7 @@ final class DownloadPlayback: @unchecked Sendable {
         let temporary = FileManager.default.temporaryDirectory
         for url in (try? FileManager.default.contentsOfDirectory(at: temporary, includingPropertiesForKeys: nil)) ?? [] {
             let name = url.lastPathComponent
-            if name.hasPrefix("VelvetPlayback-"), UUID(uuidString: String(name.dropFirst(15))) != nil {
+            if name.hasPrefix("PlushPlayback-"), UUID(uuidString: String(name.dropFirst(15))) != nil {
                 try? FileManager.default.removeItem(at: url)
             }
         }
@@ -28,7 +28,7 @@ final class DownloadPlayback: @unchecked Sendable {
     init(plan: DownloadPlan, finished: Set<String>, source: URL) throws {
         self.plan = plan; entry = plan.entry; hls = plan.hls; event = DownloadEvent(plan: plan)
         _ = Self.cleanupPreviousLaunch
-        directory = FileManager.default.temporaryDirectory.appendingPathComponent("VelvetPlayback-" + UUID().uuidString, isDirectory: true)
+        directory = FileManager.default.temporaryDirectory.appendingPathComponent("PlushPlayback-" + UUID().uuidString, isDirectory: true)
         try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true)
         do {
             for (name, text) in event.masters { documents[name] = Data(text.utf8) }

@@ -82,7 +82,7 @@ struct DetailView: View {
         }
         .ignoresSafeArea(edges: .top)
         }
-        .background(accent ?? Color.velvetBackground)
+        .background(accent ?? Color.plushBackground)
         .animation(.easeInOut(duration: 0.5), value: accent)
         .navigationBarTitleDisplayMode(.inline)
         .toolbar {
@@ -151,7 +151,7 @@ struct DetailView: View {
                             .mask { bannerFade }
                             .transition(.opacity)
                     } else if art == nil {
-                        Color.velvetFill
+                        Color.plushFill
                             .shimmer()
                             .mask { bannerFade }
                             .transition(.opacity)
@@ -590,6 +590,6 @@ private struct EpisodeRow: View {
             .fixedSize(horizontal: false, vertical: true)
         }
         .frame(width: 320, alignment: .leading)
-        .background(Color.velvetCard)
+        .background(Color.plushCard)
     }
 }

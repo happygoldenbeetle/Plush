@@ -46,7 +46,7 @@ struct NewHotView: View {
                 }
                 .padding(.bottom, 24)
             }
-            .background(Color.velvetBackground)
+            .background(Color.plushBackground)
             .scrollEdgeEffectStyle(.soft, for: .all)
             .pageTitle("New & Hot")
             .navigationDestination(for: MediaItem.self) { DetailView(item: $0) }
@@ -141,7 +141,7 @@ private struct ReleaseCard: View {
         HStack(alignment: .bottom, spacing: 8) {
             Text(date.formatted(.dateTime.day()))
                 .font(.system(size: 84, weight: .black, design: .rounded))
-                .foregroundStyle(Color.velvetBackground)
+                .foregroundStyle(Color.plushBackground)
                 .shadow(color: .white.opacity(0.9), radius: 0, x: 1.5, y: 1.5)
                 .shadow(color: .white.opacity(0.9), radius: 0, x: -1.5, y: -1.5)
                 .shadow(color: .white.opacity(0.9), radius: 0, x: 1.5, y: -1.5)
@@ -189,7 +189,7 @@ struct ReleaseCover: View {
             .aspectRatio(16 / 9, contentMode: .fit)
             .overlay {
                 // Grey underneath, picture fading in on top (see RemoteImage).
-                if art == nil { Color.velvetCard.shimmer() } else { Color.velvetCard }
+                if art == nil { Color.plushCard.shimmer() } else { Color.plushCard }
             }
             .overlay {
                 if let art {
@@ -197,7 +197,7 @@ struct ReleaseCover: View {
                         if let artwork = art.artwork {
                             Image(uiImage: artwork).resizable().scaledToFill()
                         } else {
-                            Color.velvetCard
+                            Color.plushCard
                         }
                     }
                     .overlay {
