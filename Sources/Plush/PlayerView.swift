@@ -496,8 +496,6 @@ struct PlayerView: View {
     let rotate: () -> Void
     let close: () -> Void
     @State private var visible = true
-    /// Whether the controls were up when a rotation hid them, so they come back after it.
-    @State private var shownBeforeRotating = false
     @State private var hideTask: Task<Void, Never>?
     @State private var scrubValue: Double = 0
     @State private var fill = false
@@ -564,18 +562,8 @@ struct PlayerView: View {
         .onAppear(perform: scheduleHide)
         .onChange(of: rotating) { _, inTransition in
             hideTask?.cancel()
-            if inTransition {
-                // Off before the turn starts, without a fade: rotating the glass controls with the
-                // screen ran the system's drawing process out of memory (the phone fell to the lock screen).
-                var instant = Transaction()
-                instant.disablesAnimations = true
-                withTransaction(instant) {
-                    shownBeforeRotating = visible
-                    visible = false
-                }
-            } else {
-                if shownBeforeRotating || !model.isPlaying, !locked { visible = true }
-                shownBeforeRotating = false
+            if !inTransition {
+                if !model.isPlaying, !locked { visible = true }
                 scheduleHide()
             }
         }

@@ -117,29 +117,6 @@ import UIKit
         on(AVPlayerItem.playbackStalledNotification) { _ in event("playback stalled") }
     }
 
-    /// The biggest layers on screen and how many there are. The system's drawing process ran out
-    /// of memory (about 3.4 GB) during a rotation, so something being drawn is enormous.
-    static func layers(_ moment: String) {
-        var count = 0
-        var biggest: [(area: CGFloat, text: String)] = []
-        func visit(_ layer: CALayer, depth: Int) {
-            count += 1
-            let size = layer.bounds.size
-            let area = size.width * size.height
-            if area > 2_000_000 || size.width > 4000 || size.height > 4000 || !area.isFinite {
-                let owner = layer.delegate.map { String(describing: type(of: $0)) } ?? String(describing: type(of: layer))
-                biggest.append((area.isFinite ? area : .greatestFiniteMagnitude,
-                                "\(owner) \(Int(min(size.width, 1e9)))x\(Int(min(size.height, 1e9))) @\(layer.contentsScale)x depth \(depth)"))
-            }
-            layer.sublayers?.forEach { visit($0, depth: depth + 1) }
-        }
-        for scene in UIApplication.shared.connectedScenes.compactMap({ $0 as? UIWindowScene }) {
-            for window in scene.windows { visit(window.layer, depth: 0) }
-        }
-        let top = biggest.sorted { $0.area > $1.area }.prefix(6).map(\.text)
-        note("layers \(moment): \(count) total" + (top.isEmpty ? ", none oversized" : "; big: " + top.joined(separator: " | ")))
-    }
-
     private static func name(_ orientation: UIInterfaceOrientation) -> String {
         switch orientation {
         case .portrait: "portrait"

@@ -1,6 +1,6 @@
 {
-  "build": 276,
-  "version": "1.0.276",
-  "notes": "The app behind the player is hidden while it's open, so rotations only turn the player",
+  "build": 277,
+  "version": "1.0.277",
+  "notes": "Cleanup: original glow blur and player controls back, rotation layer log removed",
   "ipa": "com.spotify.client.ipa"
 }
