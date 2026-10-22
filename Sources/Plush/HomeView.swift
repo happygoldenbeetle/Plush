@@ -334,9 +334,9 @@ struct HeroCarousel<Hero: HeroContent, Page: View, Actions: View>: View {
                                     LinearGradient(stops: [
                                         // Only where the artwork is already fading
                                         // out, so the picture itself stays sharp.
-                                        .init(color: .clear, location: 0.74),
-                                        .init(color: .black.opacity(0.5), location: 0.84),
-                                        .init(color: .black, location: 0.94),
+                                        .init(color: .clear, location: 0.8),
+                                        .init(color: .black.opacity(0.5), location: 0.88),
+                                        .init(color: .black, location: 0.96),
                                     ], startPoint: .top, endPoint: .bottom)
                                 }
                                 .transition(.opacity)
