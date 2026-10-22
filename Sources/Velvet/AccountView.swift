@@ -36,13 +36,8 @@ struct AccountSection: View {
         } header: {
             Text("Account")
         } footer: {
-            switch account.status {
-            case .synced(let date) where account.isSignedIn:
-                Text("Synced \(date.formatted(.relative(presentation: .named))). My List, Watched and Continue Watching are saved to your account.")
-            case .failed(let message) where account.isSignedIn:
+            if case .failed(let message) = account.status, account.isSignedIn {
                 Text(message).foregroundStyle(.red)
-            default:
-                Text("Optional. Sign in to save My List, Watched and Continue Watching to an account and keep them in step on other phones.")
             }
         }
     }
@@ -92,10 +87,6 @@ private struct SignInView: View {
                     Text(error).foregroundStyle(.red)
                 } else if let notice {
                     Text(notice)
-                } else if creating {
-                    Text("At least 6 characters. Your list on this phone is added to the new account.")
-                } else {
-                    Text("Your list on this phone is combined with the account's.")
                 }
             }
 

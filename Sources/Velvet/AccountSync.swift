@@ -160,7 +160,8 @@ final class AccountSync {
             status = .synced(.now)
         } catch {
             status = .failed((error as? SyncError)?.message ?? error.localizedDescription)
-            RemoteLog.error("account", "Sync failed", details: String(describing: error))
+            // Only the message: a network error's full description includes the address, and with it the sign-in token.
+            RemoteLog.error("account", "Sync failed", details: (error as? SyncError)?.message ?? error.localizedDescription)
         }
     }
 
@@ -308,7 +309,8 @@ final class AccountSync {
     }
 }
 
-/// The account's refresh token, kept in the Keychain rather than in plain settings.
+/// The account's refresh token, kept in the Keychain (encrypted, and left out of backups) rather
+/// than in plain settings. The password itself is never stored.
 private enum Keychain {
     private static func query(_ key: String) -> [String: Any] {
         [kSecClass as String: kSecClassGenericPassword, kSecAttrService as String: "Velvet", kSecAttrAccount as String: key]
@@ -319,7 +321,7 @@ private enum Keychain {
         guard let value else { return }
         var add = query(key)
         add[kSecValueData as String] = Data(value.utf8)
-        add[kSecAttrAccessible as String] = kSecAttrAccessibleAfterFirstUnlock
+        add[kSecAttrAccessible as String] = kSecAttrAccessibleAfterFirstUnlockThisDeviceOnly
         SecItemAdd(add as CFDictionary, nil)
     }
 
