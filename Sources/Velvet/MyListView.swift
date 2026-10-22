@@ -144,7 +144,7 @@ struct MyListView: View {
                         naming = nil
                     }
                 } else {
-                    // Tap to open; hold for Open, Rename and Delete over a bigger look at it.
+                    // Tap to open; hold for Rename and Delete over a bigger look at it.
                     DownloadHoldCard(title: folder.name, open: { path.append(FolderRoute(id: id)) }) {
                         folderMenu(id)
                     } card: {
@@ -173,7 +173,6 @@ struct MyListView: View {
 
     private func folderMenu(_ id: UUID) -> [UIMenuElement] {
         [
-            UIAction(title: "Open", image: UIImage(systemName: "folder")) { _ in path.append(FolderRoute(id: id)) },
             UIAction(title: "Rename", image: UIImage(systemName: "pencil")) { _ in
                 // After the menu has closed, so the name field can take the keyboard.
                 Task {
