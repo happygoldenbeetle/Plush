@@ -75,7 +75,12 @@ final class MediaRelay: @unchecked Sendable {
                 if let offlineEntry { root = prefix + offlineEntry } else { root = try prepare() }
                 var qualityURLs: [Int: URL] = [:]
                 for quality in source.qualities {
-                    let path = try register(quality.url, kind: .video, headers: quality.headers)
+                    let path: String
+                    if source.hls, let master = quality.master {
+                        path = try prepareHLS(master, base: quality.url)
+                    } else {
+                        path = try register(quality.url, kind: source.hls ? .playlist : .video, headers: quality.headers)
+                    }
                     qualityURLs[quality.height] = URL(string: path, relativeTo: base)!.absoluteURL
                 }
                 let continuation = ready; ready = nil
@@ -101,8 +106,11 @@ final class MediaRelay: @unchecked Sendable {
     private func prepare() throws -> String {
         guard source.hls else { return try register(source.url, kind: .video) }
         guard let original = source.master else { throw StreamFailure() }
-        var master = try rewrite(original, base: source.url)
-        let mediaPath = try register(source.url, kind: .playlist)
+        return try prepareHLS(original, base: source.url)
+    }
+    private func prepareHLS(_ original: String, base: URL) throws -> String {
+        var master = try rewrite(original, base: base)
+        let mediaPath = try register(base, kind: .playlist)
         resources[mediaPath]?.cached = Data(master.utf8)
         if !source.subtitles.isEmpty, source.duration > 0 {
             var tracks: [String] = []
@@ -120,7 +128,7 @@ final class MediaRelay: @unchecked Sendable {
                 $0.hasPrefix("#EXT-X-STREAM-INF:") ? $0.replacingOccurrences(of: #",?SUBTITLES="[^"]*""#, with: "", options: .regularExpression) + ",SUBTITLES=\"plush-subs\"" : $0
             }.joined(separator: "\n")
             master = master.replacingOccurrences(of: "#EXTM3U", with: "#EXTM3U\n" + tracks.joined(separator: "\n"))
-            let root = try register(URL(string: "https://plush.invalid/\(prefix)master.m3u8")!, kind: .playlist)
+            let root = try register(URL(string: "https://plush.invalid/\(prefix)master-\(UUID().uuidString).m3u8")!, kind: .playlist)
             resources[root]?.cached = Data(master.utf8); return root
         }
         return mediaPath
@@ -260,7 +268,9 @@ private final class RelayConnection: NSObject, URLSessionDataDelegate, @unchecke
     fileprivate func stream(_ resource: MediaRelay.Resource, method: String, range: String?) {
         var request = URLRequest(url: resource.url)
         request.httpMethod = method; request.allHTTPHeaderFields = resource.headers
-        request.setValue(StreamTools.userAgent, forHTTPHeaderField: "User-Agent")
+        if request.value(forHTTPHeaderField: "User-Agent") == nil {
+            request.setValue(StreamTools.userAgent, forHTTPHeaderField: "User-Agent")
+        }
         request.setValue("identity", forHTTPHeaderField: "Accept-Encoding")
         if let range { request.setValue(range, forHTTPHeaderField: "Range") }
         request.timeoutInterval = 30

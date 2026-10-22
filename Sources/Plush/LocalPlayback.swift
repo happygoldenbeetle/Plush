@@ -59,6 +59,7 @@ struct LocalPlayback: Sendable {
                     switch provider {
                     case "MovieBox": return try await MovieBoxStreamProvider().resolve(target)
                     case "KissKH": return try await KissStreamProvider.resolve(target)
+                    case "NetMirror": return try await NetMirrorStreamProvider.shared.resolve(target)
                     default: return try await VixStreamProvider.resolve(target)
                     }
                 }
@@ -66,11 +67,15 @@ struct LocalPlayback: Sendable {
                     switch provider {
                     case "MovieBox": return try await MovieBoxStreamProvider().resolve(target)
                     case "KissKH": return try await KissStreamProvider.resolve(target)
+                    case "NetMirror": return try await NetMirrorStreamProvider.shared.resolve(target)
                     default: return try await VixStreamProvider.resolve(target)
                     }
                 }
             }
-            group.addTask { try await Task.sleep(for: .seconds(45)); throw StreamFailure("The video sources took too long to respond. Try again.") }
+            // NetMirror's first HTTP session takes about 35 seconds before title resolution.
+            // Later requests reuse it; other explicitly selected providers retain their old budget.
+            let timeout: Double = provider == nil || provider == "NetMirror" ? 110 : 45
+            group.addTask { try await Task.sleep(for: .seconds(timeout)); throw StreamFailure("The video sources took too long to respond. Try again.") }
             defer { group.cancelAll() }
             guard let result = try await group.next() else { throw StreamFailure() }; return result
         }

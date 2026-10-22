@@ -20,7 +20,9 @@ struct DownloadPlan: Codable, Sendable {
         func request(allowsCellular: Bool) -> URLRequest {
             var request = URLRequest(url: url)
             request.allHTTPHeaderFields = headers; request.allowsCellularAccess = allowsCellular
-            request.setValue(StreamTools.userAgent, forHTTPHeaderField: "User-Agent")
+            if request.value(forHTTPHeaderField: "User-Agent") == nil {
+                request.setValue(StreamTools.userAgent, forHTTPHeaderField: "User-Agent")
+            }
             request.setValue("identity", forHTTPHeaderField: "Accept-Encoding")
             if let byteRange { request.setValue(byteRange.header, forHTTPHeaderField: "Range") }
             return request

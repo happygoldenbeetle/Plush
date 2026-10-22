@@ -1,6 +1,6 @@
 {
-  "build": 222,
-  "version": "1.0.222",
-  "notes": "MangaDex manga sourcing with Kitsu metadata, English chapter feeds and Data Saver page images. Backend ready for reader integration.",
+  "build": 265,
+  "version": "1.0.265",
+  "notes": "NetMirror first for all media, native HTTP streaming without a webview, current provider display, HLS quality choices and captions.",
   "ipa": "com.spotify.client.ipa"
 }

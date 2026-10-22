@@ -24,9 +24,9 @@ import FoundationNetworking
             #"{"title":"Solo Leveling","subjectType":2,"genre":"Drama"}"#,
             #"{"title":"Solo Leveling Specials","subjectType":2,"genre":"Anime"}"#
         ] { try expect(MovieBoxStreamProvider.score(try StreamJSON(data: Data(json.utf8)), media: anime) < 0, "reject incorrect language, type or title") }
-        try expect(anime.providers == ["MovieBox", "VixSrc"], "anime routing")
+        try expect(anime.providers == ["NetMirror", "MovieBox", "VixSrc"], "anime routing")
         anime.language = "ko"
-        try expect(anime.providers == ["VixSrc", "KissKH", "MovieBox"], "Korean routing")
+        try expect(anime.providers == ["NetMirror", "VixSrc", "KissKH", "MovieBox"], "Korean routing")
         let korean = anime
         let englishTrack = "#EXTM3U\n#EXT-X-MEDIA:TYPE=SUBTITLES,NAME=\"English\",LANGUAGE=\"eng\",FORCED=NO,URI=\"en.m3u8\"\n"
         let italianTrack = "#EXTM3U\n#EXT-X-MEDIA:TYPE=SUBTITLES,NAME=\"Italian\",LANGUAGE=\"ita\",URI=\"it.m3u8\"\n"
@@ -35,26 +35,28 @@ import FoundationNetworking
         let kiss = StreamSource(provider: "KissKH", url: direct.url, hls: true, headers: [:],
                                 subtitles: [StreamSubtitle(language: "en", label: "English", url: URL(string: "https://cdn.example/en.srt")!)])
         let fastCalls = Attempts()
+        let netmirror = StreamSource(provider: "NetMirror", url: direct.url, hls: true, headers: [:], master: englishTrack)
         let fast = try await StreamSelection.resolve(korean) { provider in
             await fastCalls.append(provider)
-            guard provider == "VixSrc" else { throw StreamFailure() }; return direct
+            guard provider == "NetMirror" else { throw StreamFailure() }; return netmirror
         }
         let fastProviders = await fastCalls.providers
-        try expect(fast.provider == "VixSrc" && fastProviders == ["VixSrc"], "working VixSrc must not start the KissKH worker")
+        try expect(fast.provider == "NetMirror" && fastProviders == ["NetMirror"], "working NetMirror must not start other providers")
         let failedCalls = Attempts()
         let fallback = try await StreamSelection.resolve(korean) { provider in
             await failedCalls.append(provider)
             guard provider == "KissKH" else { throw StreamFailure() }; return kiss
         }
         let failedProviders = await failedCalls.providers
-        try expect(fallback.provider == "KissKH" && failedProviders == ["VixSrc", "KissKH"], "missing VixSrc video falls back to KissKH")
+        try expect(fallback.provider == "KissKH" && failedProviders == ["NetMirror", "VixSrc", "KissKH"], "missing NetMirror and VixSrc video falls back to KissKH")
         let captionCalls = Attempts()
         let captionFallback = try await StreamSelection.resolve(korean) { provider in
             await captionCalls.append(provider)
+            if provider == "NetMirror" { throw StreamFailure() }
             return provider == "VixSrc" ? withoutEnglish : kiss
         }
         let captionProviders = await captionCalls.providers
-        try expect(captionFallback.provider == "KissKH" && captionProviders == ["VixSrc", "KissKH"], "missing English subtitles falls back to KissKH")
+        try expect(captionFallback.provider == "KissKH" && captionProviders == ["NetMirror", "VixSrc", "KissKH"], "missing English subtitles falls back to KissKH")
         let retained = try await StreamSelection.resolve(korean) { provider in
             guard provider == "VixSrc" else { throw StreamFailure() }; return withoutEnglish
         }
@@ -66,7 +68,7 @@ import FoundationNetworking
         try expect(!forced.hasNativeEnglishSubtitles, "forced language suffix must not count as full dialogue")
         var mp4 = kiss; mp4.hls = false
         try expect(!mp4.hasNativeEnglishSubtitles, "MP4 external subtitles are not native HLS subtitles")
-        print("PASS: VixSrc first for Korean titles, KissKH fallback for video/subtitles, no unnecessary browser, usable-video preservation")
+        print("PASS: NetMirror first, VixSrc and KissKH fallback for Korean video/subtitles, no unnecessary browser, usable-video preservation")
         try expect(StreamTools.normalized("Frieren: Beyond Journey’s End [Japanese]") == StreamTools.normalized("Frieren Beyond Journeys End"), "title normalization")
         let largeID = try StreamJSON(data: Data(#"{"id":1234567890123456789}"#.utf8))
         try expect(largeID["id"].string == "1234567890123456789", "IDs must not lose integer precision")
@@ -116,6 +118,12 @@ import FoundationNetworking
         print("PASS: provider matching, routing, IDs, media URL validation, all HLS URI forms, track defaults, subtitle conversion")
         if let flag = CommandLine.arguments.firstIndex(of: "--fixture"), flag + 1 < CommandLine.arguments.count {
             let base = CommandLine.arguments[flag + 1]
+            var customized = URLRequest(url: URL(string: base + "/headers")!)
+            customized.setValue("ProviderFixture/1.0", forHTTPHeaderField: "User-Agent")
+            let (echo, _) = try await StreamHTTP.load(customized)
+            try expect(try StreamJSON(data: echo)["agent"].string == "ProviderFixture/1.0", "provider user agent survives HTTP loader")
+            let (_, redirect) = try await StreamHTTP.load(URLRequest(url: URL(string: base + "/redirect")!), followRedirects: false)
+            try expect(redirect.statusCode == 302, "session handshake does not visit advertising redirect")
             let large = URLRequest(url: URL(string: base + "/large")!)
             let (sample, _) = try await StreamHTTP.load(large, limit: 1024, sample: true)
             try expect(sample.count == 1024, "stop sampling when the upstream ignores Range")

@@ -1,0 +1,272 @@
+import Foundation
+#if canImport(FoundationNetworking)
+import FoundationNetworking
+#endif
+
+/// Native HTTP provider. The session is issued by NetMirror and kept only in memory.
+/// No WebKit, external playback server, or saved browser cookies are involved.
+actor NetMirrorStreamProvider {
+    typealias HTTPTransport = @Sendable (URLRequest, Int, Bool) async throws -> (Data, HTTPURLResponse)
+    static let shared = NetMirrorStreamProvider()
+    static let userAgent = "Mozilla/5.0 (Linux; Android 12; RMX2117 Build/SP1A.210812.016; wv) AppleWebKit/537.36 (KHTML, like Gecko) Version/4.0 Chrome/147.0.7727.55 Mobile Safari/537.36 /OS.Gatu v3.0"
+    private static let appID = "app.netmirror.netmirrornew"
+    private let origin: URL
+    private let pollInterval: Duration
+    private let load: HTTPTransport
+    private let verify: @Sendable (StreamSource) async throws -> StreamSource
+    private var cookies: [String: HTTPCookie] = [:]
+    private var sessionExpires = Date.distantPast
+    private var creatingSession = false
+    private var generation = 0
+
+    /// The transport overrides make session/episode fixtures independent of external services.
+    init(origin: URL = URL(string: "https://net52.cc")!, pollInterval: Duration = .seconds(4),
+         load: @escaping HTTPTransport = { try await StreamHTTP.load($0, limit: $1, followRedirects: $2) },
+         verify: @escaping @Sendable (StreamSource) async throws -> StreamSource = { try await StreamTools.verifyHLS($0) }) {
+        self.origin = origin; self.pollInterval = pollInterval
+        self.load = load; self.verify = verify
+    }
+
+    private enum Failure: Error { case session }
+    private enum Catalog: String, CaseIterable, Sendable {
+        case netflix = "nf", prime = "pv", hotstar = "hs"
+        var directory: String { self == .netflix ? "/mobile" : "/mobile/\(rawValue)" }
+    }
+
+    func resolve(_ media: StreamMedia) async throws -> StreamSource {
+        for attempt in 0...1 {
+            try await ensureSession()
+            let current = generation
+            do { return try await findSource(media) }
+            catch Failure.session {
+                // Another concurrent playback/download may already have renewed this session.
+                if generation == current { sessionExpires = .distantPast; cookies.removeAll() }
+                if attempt == 1 { throw StreamFailure("NetMirror couldn't establish a working playback session.") }
+            }
+        }
+        throw StreamFailure()
+    }
+
+    private func ensureSession() async throws {
+        // Actor reentrancy must not start a new verification for each concurrent playback job.
+        // Waiting callers remain independently cancellable, unlike awaiting a shared unstructured task.
+        while creatingSession { try await Task.sleep(for: .milliseconds(100)) }
+        if sessionExpires > .now, cookies["t_hash_t"] != nil { return }
+        creatingSession = true
+        defer { creatingSession = false }
+        cookies.removeAll()
+        let home = try await request("/mobile/home", params: ["app": "1"])
+        guard let hash = StreamTools.capture(#"data-addhash\s*=\s*["']([^"']+)"#, in: home),
+              let parameter = StreamTools.capture(#"\bQury\s*=\s*["']([^"']+)"#, in: home),
+              let server = StreamTools.capture(#"\bVsite2\s*=\s*["']([^"']+)"#, in: home),
+              server.range(of: #"^[a-zA-Z0-9-]+$"#, options: .regularExpression) != nil,
+              let host = origin.host else {
+            throw StreamFailure("NetMirror's HTTP session is unavailable. Try another source.")
+        }
+        let handshake = try StreamTools.url("https://\(server).\(host)/", [
+            parameter: hash, "a": "y", "t": String(Int(Date.now.timeIntervalSince1970 * 1000)),
+        ])
+        var ping = URLRequest(url: handshake)
+        ping.allHTTPHeaderFields = mediaHeaders
+        // The redirect points to an advertising site. Its body and redirect target aren't needed.
+        _ = try await load(ping, 4096, false)
+        for _ in 0..<12 {
+            try await Task.sleep(for: pollInterval)
+            let body = try await request("/mobile/verify2.php", form: ["verify": hash], ajax: true)
+            guard let data = body.data(using: .utf8), let result = try? StreamJSON(data: data) else { continue }
+            if result["statusup"].string == "All Done", let cookie = cookies["t_hash_t"] {
+                sessionExpires = min(cookie.expiresDate ?? .now.addingTimeInterval(12 * 3600), .now.addingTimeInterval(12 * 3600))
+                guard sessionExpires > .now else { break }
+                generation += 1
+                return
+            }
+        }
+        throw StreamFailure("NetMirror's session verification took too long. Try again or use another source.")
+    }
+
+    private func findSource(_ media: StreamMedia) async throws -> StreamSource {
+        var seen: Set<String> = []
+        let aliases = ([media.title] + media.aliases).filter { !$0.isEmpty && seen.insert(StreamTools.normalized($0)).inserted }
+        for catalog in Catalog.allCases {
+            var checked: Set<String> = []
+            for alias in aliases.prefix(3) {
+                let result = try await json(catalog.directory + "/search.php", params: ["s": alias], catalog: catalog)
+                let exact = result["searchResult"].array.filter { item in
+                    ([media.title] + media.aliases).contains { StreamTools.normalized($0) == StreamTools.normalized(item["t"].string) }
+                }
+                for item in exact.prefix(4) {
+                    let id = item["id"].string
+                    guard !id.isEmpty, checked.insert(id).inserted else { continue }
+                    let details = try await json(catalog.directory + "/post.php", params: ["id": id], catalog: catalog)
+                    guard Self.matches(details, media: media) else { continue }
+                    let episode: String
+                    if media.type == "movie" { episode = id }
+                    else {
+                        guard let found = try await episodeID(details: details, id: id, catalog: catalog, media: media) else { continue }
+                        episode = found
+                    }
+                    do { return try await stream(episode: episode, catalog: catalog) }
+                    catch is CancellationError { throw CancellationError() }
+                    catch Failure.session { throw Failure.session }
+                    catch { try Task.checkCancellation() }
+                }
+            }
+        }
+        throw StreamFailure("NetMirror has no matching movie or episode available.")
+    }
+
+    static func matches(_ details: StreamJSON, media: StreamMedia) -> Bool {
+        guard details["type"].string == (media.type == "movie" ? "m" : "t"),
+              ([media.title] + media.aliases).contains(where: {
+                  StreamTools.normalized($0) == StreamTools.normalized(details["title"].string)
+              }) else { return false }
+        let year = Int(details["year"].string.prefix(4)) ?? 0
+        return year == 0 || media.year == 0 || year == media.year
+    }
+
+    static func episode(in data: StreamJSON, season: Int, number: Int) -> String? {
+        data["episodes"].array.first {
+            $0["s"].string.replacingOccurrences(of: "S", with: "").replacingOccurrences(of: "s", with: "") == String(season)
+                && $0["ep"].string.replacingOccurrences(of: "E", with: "").replacingOccurrences(of: "e", with: "") == String(number)
+                && !$0["id"].string.isEmpty
+        }?["id"].string
+    }
+
+    private func episodeID(details: StreamJSON, id: String, catalog: Catalog, media: StreamMedia) async throws -> String? {
+        if let found = Self.episode(in: details, season: media.season, number: media.episode) { return found }
+        guard let season = details["season"].array.first(where: { $0["s"].string == String(media.season) }),
+              !season["id"].string.isEmpty else { return nil }
+        for page in 1...40 {
+            let result = try await json(catalog.directory + "/episodes.php", params: [
+                "s": season["id"].string, "series": id, "page": String(page),
+            ], catalog: catalog)
+            if let found = Self.episode(in: result, season: media.season, number: media.episode) { return found }
+            if result["nextPageShow"].int != 1 || result["episodes"].array.isEmpty { return nil }
+        }
+        return nil
+    }
+
+    private func stream(episode: String, catalog: Catalog) async throws -> StreamSource {
+        let playlist = try await json(catalog.directory + "/playlist.php", params: ["id": episode], catalog: catalog)
+        var seen: Set<URL> = []
+        var qualities: [StreamQuality] = []
+        var subtitles: [StreamSubtitle] = []
+        for entry in playlist.array {
+            for item in entry["sources"].array {
+                let raw = item["file"].string.replacingOccurrences(of: "\\", with: "")
+                guard !raw.isEmpty else { continue }
+                if (raw.removingPercentEncoding ?? raw).contains("unknown::") { throw Failure.session }
+                let url = try StreamTools.mediaURL(raw, relativeTo: origin)
+                guard seen.insert(url).inserted else { continue }
+                let label = item["label"].string
+                let height = Int(StreamTools.capture(#"(\d{3,4})p"#, in: raw + " " + label) ?? "")
+                    ?? (label.localizedCaseInsensitiveContains("Full") ? 1080 : label.localizedCaseInsensitiveContains("Mid") ? 720 : label.localizedCaseInsensitiveContains("Low") ? 480 : 0)
+                qualities.append(StreamQuality(height: height, url: url, headers: mediaHeaders))
+            }
+            for track in entry["tracks"].array where track["kind"].string == "captions" {
+                guard let url = try? StreamTools.mediaURL(track["file"].string.replacingOccurrences(of: "\\", with: ""), relativeTo: origin),
+                      !subtitles.contains(where: { $0.url == url }) else { continue }
+                let label = track["label"].string
+                let language = track["language"].string
+                subtitles.append(StreamSubtitle(language: language.isEmpty ? Self.language(label) : language,
+                                                label: label.isEmpty ? "Subtitles" : label, url: url, headers: mediaHeaders))
+            }
+        }
+        qualities.sort { $0.height < $1.height }
+        guard let chosen = qualities.last(where: { $0.height <= 720 }) ?? qualities.first else { throw StreamFailure() }
+        // Fetch the signed root while the session is available. Only public playback headers,
+        // never the session cookie, travel to the CDN through the relay or downloader.
+        let master = try await requestURL(chosen.url, catalog: catalog)
+        guard master.trimmingCharacters(in: .whitespacesAndNewlines).hasPrefix("#EXTM3U") else { throw Failure.session }
+        if (master.removingPercentEncoding ?? master).contains("unknown::") { throw Failure.session }
+        // Keep a separate complete master for each manual quality, including audio. The relay
+        // can add the same sidecar captions to each root without treating HLS as an MP4 URL.
+        var prepared: [StreamQuality] = []
+        for var quality in qualities where quality.height > 0 && !prepared.contains(where: { $0.height == quality.height }) {
+            let text: String
+            if quality.url == chosen.url { text = master }
+            else {
+                do { text = try await requestURL(quality.url, catalog: catalog) }
+                catch { try Task.checkCancellation(); continue }
+            }
+            guard text.hasPrefix("#EXTM3U"), !(text.removingPercentEncoding ?? text).contains("unknown::") else { continue }
+            quality.master = text; prepared.append(quality)
+        }
+        // The relay exposes up to three sidecars. Keep usable English dialogue among them.
+        subtitles.sort { a, b in
+            func rank(_ track: StreamSubtitle) -> Int {
+                ["en", "eng"].contains(track.language.lowercased()) ? (track.label.localizedCaseInsensitiveContains("forced") ? 1 : 0) : 2
+            }
+            return rank(a) < rank(b)
+        }
+        let source = StreamSource(provider: "NetMirror", url: chosen.url, hls: true, headers: mediaHeaders,
+                                  master: master, subtitles: subtitles, qualities: prepared)
+        return try await verify(source)
+    }
+
+    private static func language(_ label: String) -> String {
+        let text = label.lowercased()
+        if text.contains("english") { return "en" }
+        if text.contains("korean") { return "ko" }
+        if text.contains("japanese") { return "ja" }
+        return "und"
+    }
+
+    private var mediaHeaders: [String: String] {
+        ["User-Agent": Self.userAgent, "X-Requested-With": Self.appID,
+         "Referer": origin.appendingPathComponent("mobile/home").absoluteString + "?app=1", "Accept": "*/*"]
+    }
+
+    private func json(_ path: String, params: [String: String], catalog: Catalog) async throws -> StreamJSON {
+        let body = try await request(path, params: params.merging(["t": String(Int(Date.now.timeIntervalSince1970)),
+                                                                 "tm": String(Int(Date.now.timeIntervalSince1970))]) { a, _ in a }, catalog: catalog)
+        guard let data = body.data(using: .utf8), let result = try? StreamJSON(data: data) else { throw Failure.session }
+        if result["status"].string == "n" || result["error"].string.localizedCaseInsensitiveContains("Invalid User") { throw Failure.session }
+        return result
+    }
+
+    private func request(_ path: String, params: [String: String] = [:], form: [String: String]? = nil,
+                         catalog: Catalog = .netflix, ajax: Bool = false) async throws -> String {
+        try await requestURL(StreamTools.url(origin.absoluteString + path, params), form: form, catalog: catalog, ajax: ajax)
+    }
+
+    private func requestURL(_ url: URL, form: [String: String]? = nil, catalog: Catalog, ajax: Bool = false) async throws -> String {
+        try Task.checkCancellation()
+        var request = URLRequest(url: url)
+        request.allHTTPHeaderFields = mediaHeaders
+        if url.host == origin.host {
+            let applicable = cookies.values.filter {
+                ($0.expiresDate == nil || $0.expiresDate! > .now) && url.path.hasPrefix($0.path) && !["ott", "hd"].contains($0.name)
+            }.map { "\($0.name)=\($0.value)" }
+            request.setValue((applicable + ["ott=\(catalog.rawValue)", "hd=on"]).joined(separator: "; "), forHTTPHeaderField: "Cookie")
+        }
+        if ajax { request.setValue("XMLHttpRequest", forHTTPHeaderField: "X-Requested-With") }
+        if let form {
+            var components = URLComponents()
+            components.queryItems = form.sorted { $0.key < $1.key }.map { URLQueryItem(name: $0.key, value: $0.value) }
+            request.httpMethod = "POST"; request.httpBody = components.percentEncodedQuery?.data(using: .utf8)
+            request.setValue("application/x-www-form-urlencoded", forHTTPHeaderField: "Content-Type")
+        }
+        let data: Data
+        let response: HTTPURLResponse
+        do { (data, response) = try await load(request, 512 * 1024, true) }
+        catch let error as StreamFailure {
+            // Some expired sessions are rejected with HTTP 403 instead of an Invalid User body.
+            // Network URLErrors and failures from a CDN remain ordinary provider errors.
+            if url.host == origin.host, sessionExpires > .now,
+               error.message == "The video source could not be reached." { throw Failure.session }
+            throw error
+        }
+        if response.url?.host == origin.host {
+            let fields = response.allHeaderFields.reduce(into: [String: String]()) { result, entry in
+                if let key = entry.key as? String { result[key] = String(describing: entry.value) }
+            }
+            for cookie in HTTPCookie.cookies(withResponseHeaderFields: fields, for: url) {
+                let domain = cookie.domain.trimmingCharacters(in: CharacterSet(charactersIn: "."))
+                if domain == origin.host { cookies[cookie.name] = cookie }
+            }
+        }
+        guard let text = String(data: data, encoding: .utf8) else { throw StreamFailure("NetMirror returned invalid text.") }
+        return text
+    }
+}

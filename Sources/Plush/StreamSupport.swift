@@ -41,9 +41,9 @@ struct StreamMedia: Sendable {
     var episode: Int
     var isKorean: Bool { language == "ko" || countries.contains("KR") }
     var providers: [String] {
-        if isKorean { return ["VixSrc", "KissKH", "MovieBox"] }
-        if anime || ["hi", "ur", "ta", "te", "ml", "kn", "bn", "mr", "pa"].contains(language) { return ["MovieBox", "VixSrc"] }
-        return ["VixSrc", "MovieBox"]
+        if isKorean { return ["NetMirror", "VixSrc", "KissKH", "MovieBox"] }
+        if anime || ["hi", "ur", "ta", "te", "ml", "kn", "bn", "mr", "pa"].contains(language) { return ["NetMirror", "MovieBox", "VixSrc"] }
+        return ["NetMirror", "VixSrc", "MovieBox"]
     }
 }
 
@@ -57,6 +57,7 @@ struct StreamQuality: Sendable {
     var height: Int
     var url: URL
     var headers: [String: String]
+    var master: String? = nil
 }
 struct StreamSource: Sendable {
     var provider: String
@@ -151,7 +152,9 @@ enum StreamTools {
     }
     static func verifyHLS(_ input: StreamSource) async throws -> StreamSource {
         var source = input
-        let master = try await text(source.url, headers: source.headers)
+        let master: String
+        if let resolved = source.master { master = resolved }
+        else { master = try await text(source.url, headers: source.headers) }
         guard master.trimmingCharacters(in: .whitespacesAndNewlines).hasPrefix("#EXTM3U") else { throw StreamFailure() }
         source.master = master
         var playlist = master, base = source.url
@@ -183,18 +186,24 @@ final class StreamHTTP: NSObject, URLSessionDataDelegate, @unchecked Sendable {
     private let lock = NSLock()
     private let limit: Int
     private let sample: Bool
+    private let followRedirects: Bool
     private var buffer = Data()
     private var response: HTTPURLResponse?
     private var continuation: CheckedContinuation<(Data, HTTPURLResponse), any Error>?
     private var session: URLSession?
     private var task: URLSessionDataTask?
     private var finished = false
-    init(limit: Int, sample: Bool) { self.limit = limit; self.sample = sample }
-    static func load(_ input: URLRequest, limit: Int = 2 * 1024 * 1024, sample: Bool = false) async throws -> (Data, HTTPURLResponse) {
-        let loader = StreamHTTP(limit: limit, sample: sample)
+    init(limit: Int, sample: Bool, followRedirects: Bool = true) {
+        self.limit = limit; self.sample = sample; self.followRedirects = followRedirects
+    }
+    static func load(_ input: URLRequest, limit: Int = 2 * 1024 * 1024, sample: Bool = false,
+                     followRedirects: Bool = true) async throws -> (Data, HTTPURLResponse) {
+        let loader = StreamHTTP(limit: limit, sample: sample, followRedirects: followRedirects)
         var request = input; request.timeoutInterval = 12
         request.cachePolicy = .reloadIgnoringLocalCacheData
-        request.setValue(StreamTools.userAgent, forHTTPHeaderField: "User-Agent")
+        if request.value(forHTTPHeaderField: "User-Agent") == nil {
+            request.setValue(StreamTools.userAgent, forHTTPHeaderField: "User-Agent")
+        }
         return try await withTaskCancellationHandler {
             try Task.checkCancellation()
             return try await withCheckedThrowingContinuation { continuation in loader.start(request, continuation) }
@@ -221,11 +230,17 @@ final class StreamHTTP: NSObject, URLSessionDataDelegate, @unchecked Sendable {
         session?.invalidateAndCancel(); continuation?.resume(with: result)
     }
     func urlSession(_ session: URLSession, dataTask: URLSessionDataTask, didReceive response: URLResponse, completionHandler: @escaping @Sendable (URLSession.ResponseDisposition) -> Void) {
-        guard let http = response as? HTTPURLResponse, (200...299).contains(http.statusCode), response.url?.scheme == "https" || response.url?.host == "127.0.0.1" else {
+        guard let http = response as? HTTPURLResponse,
+              (200...299).contains(http.statusCode) || (!followRedirects && (300...399).contains(http.statusCode)),
+              response.url?.scheme == "https" || response.url?.host == "127.0.0.1" else {
             completionHandler(.cancel); finish(.failure(StreamFailure("The video source could not be reached."))); return
         }
         lock.withLock { self.response = http }
         completionHandler(.allow)
+    }
+    func urlSession(_ session: URLSession, task: URLSessionTask, willPerformHTTPRedirection response: HTTPURLResponse,
+                    newRequest request: URLRequest, completionHandler: @escaping @Sendable (URLRequest?) -> Void) {
+        completionHandler(followRedirects ? request : nil)
     }
     func urlSession(_ session: URLSession, dataTask: URLSessionDataTask, didReceive data: Data) {
         lock.lock()

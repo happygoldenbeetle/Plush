@@ -14,6 +14,9 @@ import Darwin
         do { try await checks() } catch { print("FAIL: \(error.localizedDescription)"); exit(1) }
     }
     static func checks() async throws {
+        let resource = DownloadPlan.Resource(name: "video.ts", url: URL(string: "https://cdn.example/video.jpg")!,
+                                             headers: ["User-Agent": "ProviderFixture/1.0"], kind: .segment)
+        try expect(resource.request(allowsCellular: false).value(forHTTPHeaderField: "User-Agent") == "ProviderFixture/1.0", "provider user agent survives download requests")
         let origin = URL(string: "https://media.example/master.m3u8?token=secret")!
         let vod = "#EXTM3U\n#EXT-X-VERSION:3\n#EXT-X-MEDIA-SEQUENCE:5\n#EXT-X-KEY:METHOD=AES-128,URI=\"key.bin\"\n#EXT-X-MAP:URI=\"init.mp4\",BYTERANGE=\"64@0\"\n#EXTINF:6,\n#EXT-X-BYTERANGE:188@64\nmedia.mp4\n#EXTINF:6,\n#EXT-X-BYTERANGE:188@252\nmedia.mp4\n#EXT-X-ENDLIST\n"
         let audio = "#EXTM3U\n#EXTINF:12,\naudio.aac\n#EXT-X-ENDLIST\n"

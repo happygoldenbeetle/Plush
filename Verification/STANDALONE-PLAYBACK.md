@@ -5,8 +5,10 @@ Consumet playback server or derives a playback address from the update server. J
 an embedded Node runtime are not required. App installation updates still use the existing
 update server.
 
-Korean titles use VixSrc first, KissKH second, then MovieBox as a last option;
-anime and Indian languages use MovieBox then VixSrc; other titles use VixSrc then MovieBox.
+All categories use NetMirror first. Korean titles then try VixSrc, KissKH, and MovieBox;
+anime and Indian languages then try MovieBox and VixSrc; other titles then try VixSrc and MovieBox.
+NetMirror's native HTTP session flow, endpoints,
+source display integration, quality handling and verification are documented in [NETMIRROR.md](NETMIRROR.md).
 For Korean titles, usable native English subtitles are preferred: if VixSrc only has
 non-English or forced-only tracks, try KissKH. If no provider has native English
 subtitles, retain the first working video rather than rejecting an available episode.

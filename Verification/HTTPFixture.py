@@ -1,5 +1,6 @@
 """Exercise Swift HTTP memory bounds and cancellation without external services."""
 import http.server
+import json
 import subprocess
 import sys
 import threading
@@ -11,6 +12,22 @@ class Handler(http.server.BaseHTTPRequestHandler):
         pass
 
     def do_GET(self):
+        if self.path == "/headers":
+            body = json.dumps({'agent': self.headers.get('User-Agent')}).encode()
+            self.send_response(200)
+            self.send_header('Content-Length', str(len(body)))
+            self.end_headers()
+            self.wfile.write(body)
+            return
+        if self.path == "/redirect":
+            self.send_response(302)
+            self.send_header('Location', '/redirect-target')
+            self.send_header('Content-Length', '0')
+            self.end_headers()
+            return
+        if self.path == "/redirect-target":
+            self.send_error(500, 'The verification handshake must not follow this redirect')
+            return
         if self.path == "/slow":
             time.sleep(3)
         self.send_response(200)
