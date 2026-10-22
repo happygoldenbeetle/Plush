@@ -1,0 +1,15 @@
+{
+  "originHash" : "410c4c18a98d21417560cbe34fe91604c271897492ca3966bfd241bb8d2427ea",
+  "pins" : [
+    {
+      "identity" : "h",
+      "kind" : "remoteSourceControl",
+      "location" : "https://github.com/rarestype/h",
+      "state" : {
+        "revision" : "aa3626829160917d4378330617971977cbd78f5b",
+        "version" : "1.0.1"
+      }
+    }
+  ],
+  "version" : 3
+}

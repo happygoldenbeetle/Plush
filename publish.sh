@@ -38,6 +38,21 @@ echo "==> Building build $BUILD (server http://$IP:$PORT)"
 
 xtool dev build 2>&1 | grep -vE '^\[[0-9]+ / [0-9]+\]'
 
+# Liquid Glass app icon: Icon/Compiled comes from Icon/make-icon.sh (AssetKit compile of AppIcon.icon).
+if [ -f Icon/Compiled/Assets.car ]; then
+  cp Icon/Compiled/Assets.car Icon/Compiled/*.png xtool/Plush.app/
+  python3 - <<'EOF'
+import plistlib
+with open("Icon/Compiled/IconInfo.plist", "rb") as f:
+    icon = plistlib.load(f)
+with open("xtool/Plush.app/Info.plist", "rb") as f:
+    info = plistlib.load(f)
+info.update(icon)
+with open("xtool/Plush.app/Info.plist", "wb") as f:
+    plistlib.dump(info, f, fmt=plistlib.FMT_BINARY)
+EOF
+fi
+
 mkdir -p server
 rm -rf xtool/Payload
 mkdir xtool/Payload
