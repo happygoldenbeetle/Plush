@@ -7,15 +7,44 @@ enum NetflixTop10 {
     static func movies() async throws -> [MediaItem] { try await list("films", type: .movie) }
     static func shows() async throws -> [MediaItem] { try await list("tv", type: .tv) }
 
-    /// Netflix changes the list once a week and each page is a couple of megabytes, so a matched
-    /// list is kept for a few hours rather than fetched on every refresh of Home.
-    private static let lifetime: TimeInterval = 6 * 60 * 60
-    private static let kept = OSAllocatedUnfairLock<[String: (saved: Date, items: [MediaItem])]>(initialState: [:])
+    /// Each page is a few hundred kilobytes, so a matched list is saved on the phone and fetched
+    /// again only once a day, not on every launch or refresh of Home.
+    private static let lifetime: TimeInterval = 24 * 60 * 60
+    private static let kept = OSAllocatedUnfairLock<[String: Saved]>(initialState: [:])
+
+    private struct Saved: Codable, Sendable {
+        let saved: Date
+        let items: [MediaItem]
+    }
+
+    private static func file(_ page: String) -> URL {
+        FileManager.default.urls(for: .cachesDirectory, in: .userDomainMask)[0]
+            .appending(path: "Feeds", directoryHint: .isDirectory)
+            .appending(path: "Netflix-Pakistan-\(page).json")
+    }
+
+    /// The saved list, from memory or else from disk, if it's less than a day old.
+    private static func fresh(_ page: String) -> [MediaItem]? {
+        let saved = kept.withLock { $0[page] } ?? (try? Data(contentsOf: file(page))).flatMap { data in
+            let saved = try? JSONDecoder().decode(Saved.self, from: data)
+            if let saved { kept.withLock { $0[page] = saved } }
+            return saved
+        }
+        guard let saved, Date.now.timeIntervalSince(saved.saved) < lifetime else { return nil }
+        return saved.items
+    }
+
+    private static func save(_ items: [MediaItem], for page: String) {
+        let saved = Saved(saved: .now, items: items)
+        kept.withLock { $0[page] = saved }
+        let url = file(page)
+        guard let data = try? JSONEncoder().encode(saved) else { return }
+        try? FileManager.default.createDirectory(at: url.deletingLastPathComponent(), withIntermediateDirectories: true)
+        try? data.write(to: url, options: .atomic)
+    }
 
     private static func list(_ page: String, type: MediaType) async throws -> [MediaItem] {
-        if let kept = kept.withLock({ $0[page] }), Date.now.timeIntervalSince(kept.saved) < lifetime {
-            return kept.items
-        }
+        if let items = fresh(page) { return items }
         let names = try await ranking(page)
         // Matched side by side, then put back in Netflix's order; a name TMDB doesn't know is left out.
         let found = await withTaskGroup(of: (Int, MediaItem?).self) { group in
@@ -28,7 +57,7 @@ enum NetflixTop10 {
         }
         var seen = Set<String>()
         let items = found.keys.sorted().compactMap { found[$0] }.filter { seen.insert($0.id).inserted }
-        if !items.isEmpty { kept.withLock { $0[page] = (.now, items) } }
+        if !items.isEmpty { save(items, for: page) }
         return items
     }
 
