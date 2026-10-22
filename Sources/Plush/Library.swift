@@ -300,9 +300,10 @@ enum Category: String, CaseIterable, Identifiable, Sendable {
     /// Where the hero banner is picked from.
     var heroSource: RowSpec {
         switch self {
-        case .all: RowSpec(title: "") { try await TMDB.list("/trending/all/week") }
-        case .movies: RowSpec(title: "") { try await TMDB.list("/trending/movie/week", type: .movie) }
-        case .shows: RowSpec(title: "") { try await TMDB.list("/trending/tv/week", type: .tv) }
+        // Anime has its own tab, so it isn't the hero anywhere else.
+        case .all: RowSpec(title: "") { try await TMDB.list("/trending/all/week", skipAnime: true) }
+        case .movies: RowSpec(title: "") { try await TMDB.list("/trending/movie/week", type: .movie, skipAnime: true) }
+        case .shows: RowSpec(title: "") { try await TMDB.list("/trending/tv/week", type: .tv, skipAnime: true) }
         case .anime: RowSpec(title: "") {
             try await TMDB.list("/discover/tv", Self.animeTV.merging(["sort_by": "popularity.desc"]) { $1 }, type: .tv)
         }

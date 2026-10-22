@@ -153,9 +153,12 @@ enum TMDB {
     }
 
     /// Fetches a TMDB list endpoint. `type` is required for endpoints whose results lack `media_type`.
-    static func list(_ path: String, _ params: [String: String] = [:], type: MediaType? = nil) async throws -> [MediaItem] {
+    /// `skipAnime` leaves out Japanese animation.
+    static func list(_ path: String, _ params: [String: String] = [:], type: MediaType? = nil, skipAnime: Bool = false) async throws -> [MediaItem] {
         let page: Page = try await get(path, params)
-        return page.results.compactMap { $0.item(defaultType: type) }
+        return page.results
+            .filter { !skipAnime || !($0.originalLanguage == "ja" && ($0.genreIds ?? []).contains(16)) }
+            .compactMap { $0.item(defaultType: type) }
     }
 
     static func search(_ query: String) async throws -> [MediaItem] {
@@ -254,6 +257,7 @@ private struct RawItem: Decodable, Sendable {
     let releaseDate: String?
     let firstAirDate: String?
     let genreIds: [Int]?
+    let originalLanguage: String?
 
     func item(defaultType: MediaType?) -> MediaItem? {
         // search/multi also returns people; skip anything that isn't a movie or show.
