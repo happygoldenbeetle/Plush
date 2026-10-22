@@ -32,6 +32,13 @@ struct PlushApp: App {
             URLCache.shared.removeAllCachedResponses()
             UserDefaults.standard.set(true, forKey: "PlushImageCacheMoved")
         }
+        // iOS keeps a snapshot of the launch screen and goes on showing an old one after an
+        // update. Bump this when the launch screen changes so the next launch draws it fresh.
+        let launchScreenVersion = 2
+        if UserDefaults.standard.integer(forKey: "PlushLaunchScreen") < launchScreenVersion {
+            try? FileManager.default.removeItem(at: .libraryDirectory.appending(path: "SplashBoard"))
+            UserDefaults.standard.set(launchScreenVersion, forKey: "PlushLaunchScreen")
+        }
         NotificationCenter.default.addObserver(
             forName: UIApplication.didReceiveMemoryWarningNotification, object: nil, queue: .main
         ) { _ in ImageCache.removeAll() }
