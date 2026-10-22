@@ -20,7 +20,7 @@ struct HomeView: View {
     /// Lets the poster cards (and their hold-menu previews) push a title in code.
     @State private var path = NavigationPath()
     /// Playback started from a card's hold menu or Continue Watching.
-    @State private var cardPlayback: PlaybackRequest?
+    @Binding var cardPlayback: PlaybackRequest?
 
     private var feed: BrowseFeed { feeds.feed(for: category) }
 
@@ -92,7 +92,6 @@ struct HomeView: View {
             .environment(\.openTitle) { path.append($0) }
             .environment(\.playTitle) { cardPlayback = $0 }
         }
-        .fullScreenCover(item: $cardPlayback) { PlaybackScreen(request: $0) }
         // Tapping Home again, like Apple's apps: back out of a details page first, then scroll to the top.
         .onChange(of: reselected) {
             if !path.isEmpty {

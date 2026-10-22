@@ -10,6 +10,7 @@ final class MediaRelay: @unchecked Sendable {
         var kind: StreamResourceKind
         var headers: [String: String]
         var cached: Data? = nil
+        var qualityRoot = false
     }
     fileprivate let queue = DispatchQueue(label: "Plush.MediaRelay", qos: .userInitiated)
     private let listener: NWListener
@@ -80,6 +81,7 @@ final class MediaRelay: @unchecked Sendable {
                         path = try prepareHLS(master, base: quality.url)
                     } else {
                         path = try register(quality.url, kind: source.hls ? .playlist : .video, headers: quality.headers)
+                        if source.hls { resources[path]?.qualityRoot = true }
                     }
                     qualityURLs[quality.height] = URL(string: path, relativeTo: base)!.absoluteURL
                 }
@@ -179,7 +181,14 @@ final class MediaRelay: @unchecked Sendable {
                     self?.queue.async { [weak self, weak client] in
                         guard let self, let client, !client.closed, !self.stopped else { return }
                         do {
-                            let text = try resource.kind == .subtitle ? StreamPlaylist.webVTT(raw) : self.rewrite(raw, base: resource.url)
+                            let text: String
+                            if resource.qualityRoot && raw.contains("#EXT-X-STREAM-INF:") {
+                                let root = try self.prepareHLS(raw, base: resource.url)
+                                guard let body = self.resources[root]?.cached else { throw StreamFailure() }
+                                text = String(decoding: body, as: UTF8.self)
+                            } else {
+                                text = try resource.kind == .subtitle ? StreamPlaylist.webVTT(raw) : self.rewrite(raw, base: resource.url)
+                            }
                             if resource.kind == .playlist && !raw.trimmingCharacters(in: .whitespacesAndNewlines).hasPrefix("#EXTM3U") { throw StreamFailure() }
                             let data = Data(text.utf8)
                             if resource.kind == .subtitle || raw.contains("#EXT-X-ENDLIST") || raw.contains("#EXT-X-STREAM-INF:") { self.resources[path]?.cached = data }

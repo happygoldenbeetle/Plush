@@ -5,6 +5,23 @@ import FoundationNetworking
 
 /// Compiles with StreamSupport.swift and NetMirrorStreamProvider.swift. Fixtures never use the network.
 @main struct NetMirrorChecks {
+    final class SessionCache: @unchecked Sendable {
+        private let lock = NSLock()
+        private var data: Data?
+        private var removals = 0
+        var clearCount: Int { lock.withLock { removals } }
+        var store: NetMirrorSessionStore {
+            NetMirrorSessionStore(read: { [self] in lock.withLock { data } },
+                                  write: { [self] value in lock.withLock { data = value; if value == nil { removals += 1 } } })
+        }
+        func expire() throws {
+            try lock.withLock {
+                var saved = try JSONSerialization.jsonObject(with: data!) as! [String: Any]
+                saved["expires"] = Date.now.addingTimeInterval(-1).timeIntervalSinceReferenceDate
+                data = try JSONSerialization.data(withJSONObject: saved)
+            }
+        }
+    }
     static func expect(_ value: @autoclosure () throws -> Bool, _ message: String) throws {
         if try !value() { throw StreamFailure("CHECK FAILED: " + message) }
     }
@@ -15,6 +32,7 @@ import FoundationNetworking
 
     actor Server {
         var homes = 0, polls = 0, pingCount = 0, playlistCount = 0
+        var masterReads = 0
         var requestedEpisodes: [String] = []
         var seenPages: [String] = []
         var seenCatalogs: [String] = []
@@ -28,6 +46,7 @@ import FoundationNetworking
             self.rejectOnce = rejectOnce
         }
         func counts() -> (Int, Int, Int) { (homes, polls, pingCount) }
+        func masterCount() -> Int { masterReads }
         func snapshots() -> ([String], [String], [String]) { (requestedEpisodes, seenPages, seenCatalogs) }
 
         func request(_ request: URLRequest, limit: Int, redirects: Bool) throws -> (Data, HTTPURLResponse) {
@@ -94,6 +113,7 @@ import FoundationNetworking
                                          ["label": "Low HD", "file": "/mobile/hls/\(param("id")).m3u8?q=480p&in=\(token)"]],
                              "tracks": [["kind": "captions", "file": "https://cdn.fixture/english.vtt", "label": "English"]]]]
                 } else if path.hasSuffix(".m3u8") {
+                    masterReads += 1
                     text = "#EXTM3U\n#EXT-X-MEDIA:TYPE=AUDIO,GROUP-ID=\"aac\",LANGUAGE=\"eng\",NAME=\"English\",DEFAULT=YES,URI=\"https://cdn.fixture/audio.m3u8\"\n#EXT-X-STREAM-INF:BANDWIDTH=400000,AUDIO=\"aac\",RESOLUTION=854x480\nhttps://cdn.fixture/video.m3u8\n"
                 } else { throw StreamFailure("Unexpected fixture path: " + path) }
             }
@@ -103,8 +123,10 @@ import FoundationNetworking
         }
     }
 
-    static func client(_ server: Server, interval: Duration = .milliseconds(2)) -> NetMirrorStreamProvider {
+    static func client(_ server: Server, interval: Duration = .milliseconds(2), store: NetMirrorSessionStore = .transient,
+                       broker: @escaping @Sendable () async -> Data? = { nil }) -> NetMirrorStreamProvider {
         NetMirrorStreamProvider(origin: URL(string: "https://netmirror.fixture")!, pollInterval: interval,
+            store: store, broker: broker,
             load: { try await server.request($0, limit: $1, redirects: $2) }, verify: { source in
                 try expect(source.provider == "NetMirror", "source name for the player's Show Video Source setting")
                 try expect(source.headers["Cookie"] == nil, "session credentials must not reach unrelated CDN hosts")
@@ -121,15 +143,70 @@ import FoundationNetworking
         let (film, episode) = try await (a, b)
         try expect(film.provider == "NetMirror" && episode.provider == "NetMirror", "resolved provider identity")
         try expect(film.qualities.map(\.height) == [480, 720, 1080], "all HLS quality choices")
-        try expect(film.qualities.allSatisfy { $0.master?.hasPrefix("#EXTM3U") == true }, "quality roots retain complete audio masters")
+        try expect(film.qualities.first(where: { $0.height == 720 })?.master?.hasPrefix("#EXTM3U") == true, "selected quality retains complete audio master")
+        try expect(film.qualities.filter { $0.master != nil }.count == 1, "unused quality masters must not delay startup")
         try expect(film.subtitles.first?.language == "en", "caption language inference")
         let counts = await server.counts(), snapshots = await server.snapshots()
         try expect(counts.0 == 1 && counts.2 == 1, "concurrent resolutions reuse one session")
+        let reads = await server.masterCount()
+        try expect(reads == 2, "one root request per playback instead of fetching every quality")
         try expect(snapshots.0.contains("950149") && snapshots.0.contains("wed-1-2") && !snapshots.0.contains("wrong-season"), "movie and requested episode IDs")
         try expect(snapshots.1 == ["1", "2"], "episode pagination")
         _ = try await provider.resolve(movie)
         let reused = await server.counts()
         try expect(reused.0 == 1, "subsequent resolutions reuse the issued session")
+        let cache = SessionCache(), cachedServer = Server()
+        let warming = client(cachedServer, interval: .milliseconds(5), store: cache.store)
+        await warming.prepareSession()
+        _ = try await warming.resolve(movie)
+        let warmed = await cachedServer.counts()
+        try expect(warmed.0 == 1, "preparation and playback share the same verification")
+        let cloudData = cache.store.read()!
+        let guestURL = URL(string: "https://plush-fixture.workers.dev/v1/session")!
+        let guestSession = await NetMirrorSessionBroker.fetch(url: guestURL, load: { request, limit, redirects in
+            try expect(request.value(forHTTPHeaderField: "Authorization") == nil && request.value(forHTTPHeaderField: "Cookie") == nil, "guest broker never requires or sends account credentials")
+            try expect(limit == 32 * 1024 && !redirects, "guest broker response is bounded and never follows redirects")
+            return (cloudData, HTTPURLResponse(url: guestURL, statusCode: 200, httpVersion: "HTTP/1.1", headerFields: [:])!)
+        })
+        try expect(guestSession == cloudData, "guest fetch returns a prepared session without any AccountSync dependency")
+        let slowGuestStart = Date.now
+        let slowGuest = await NetMirrorSessionBroker.fetch(url: guestURL, timeout: .milliseconds(20), load: { _, _, _ in
+            try await Task.sleep(for: .seconds(10))
+            throw StreamFailure()
+        })
+        try expect(slowGuest == nil && Date.now.timeIntervalSince(slowGuestStart) < 0.5, "slow guest broker is cancelled promptly for native fallback")
+        let cloudServer = Server(), cloudCache = SessionCache()
+        _ = try await client(cloudServer, store: cloudCache.store, broker: { cloudData }).resolve(movie)
+        let cloudCounts = await cloudServer.counts()
+        try expect(cloudCounts.0 == 0 && cloudCache.store.read() != nil, "cloud prepared session skips device verification and persists locally")
+        let invalidCloud = Server()
+        _ = try await client(invalidCloud, broker: { Data("{}".utf8) }).resolve(movie)
+        let invalidCloudCounts = await invalidCloud.counts()
+        try expect(invalidCloudCounts.0 == 1, "invalid cloud data falls back to native preparation")
+        let rejectedCloud = Server(rejectOnce: true)
+        _ = try await client(rejectedCloud, broker: { cloudData }).resolve(movie)
+        let rejectedCloudCounts = await rejectedCloud.counts()
+        try expect(rejectedCloudCounts.0 == 1, "a rejected cloud session renews on device instead of fetching the rejected cloud session again")
+        _ = try await client(cachedServer, store: cache.store).resolve(movie)
+        let restored = await cachedServer.counts()
+        try expect(restored.0 == 1, "restored session skips verification after a provider/app restart")
+        let revoked = Server(rejectOnce: true)
+        _ = try await client(revoked, store: cache.store).resolve(movie)
+        let revokedCounts = await revoked.counts()
+        try expect(revokedCounts.0 == 1 && cache.clearCount == 1, "rejected restored session is removed and renewed instead of replayed")
+        try cache.expire()
+        _ = try await client(cachedServer, store: cache.store).resolve(movie)
+        let expired = await cachedServer.counts()
+        try expect(expired.0 == 2, "expired persisted session must renew")
+        let sharedWarmServer = Server(), sharedWarm = client(sharedWarmServer, interval: .milliseconds(50))
+        await sharedWarm.prepareSession()
+        let cancelWaiting = Task { try await sharedWarm.resolve(movie) }
+        try await Task.sleep(for: .milliseconds(20)); cancelWaiting.cancel()
+        do { _ = try await cancelWaiting.value; throw StreamFailure("cancelled preparation waiter succeeded") }
+        catch is CancellationError {}
+        _ = try await sharedWarm.resolve(movie)
+        let warmAfterCancel = await sharedWarmServer.counts()
+        try expect(warmAfterCancel.0 == 1, "cancelling a player must not restart app session preparation")
         let stale = Server(staleOnce: true)
         _ = try await client(stale).resolve(movie)
         let renewed = await stale.counts()
@@ -156,20 +233,44 @@ import FoundationNetworking
         var mismatched = movie; mismatched.year = 2019
         let details = try StreamJSON(data: Data(#"{"title":"Seven","type":"m","year":"1995"}"#.utf8))
         try expect(!NetMirrorStreamProvider.matches(details, media: mismatched), "wrong year release rejected")
-        print("PASS: native session bootstrap, concurrency/reuse, renewal, catalog fallback, exact title/year, TV season mapping/pagination, cancellation, headers, captions, HLS qualities and provider identity")
+        print("PASS: prepared/persisted sessions, restart reuse, expiry, independent cancellation, lazy quality roots, renewal, matching, episode mapping, headers, captions and provider identity")
+
+        // A cloud session must work from this different network without silently renewing here.
+        if let option = CommandLine.arguments.firstIndex(of: "--cloud-session"), CommandLine.arguments.count > option + 1 {
+            let data = try Data(contentsOf: URL(fileURLWithPath: CommandLine.arguments[option + 1]))
+            let imported = NetMirrorStreamProvider(store: NetMirrorSessionStore(read: { data }, write: { _ in }), load: { request, limit, redirects in
+                if request.url?.path == "/mobile/home" { throw StreamFailure("Cloud session rejected: device verification was required") }
+                return try await StreamHTTP.load(request, limit: limit, followRedirects: redirects)
+            })
+            for target in [movie, show] {
+                let started = Date.now
+                let source = try await imported.resolve(target)
+                try expect(source.duration > 300, "cloud session returned playable HLS")
+                print("PASS CLOUD: \(target.title) resolution=\(String(format: "%.2f", Date.now.timeIntervalSince(started))) seconds, duration=\(Int(source.duration)); no device bootstrap; only 1024 media bytes")
+            }
+        }
 
         if CommandLine.arguments.contains("--live") {
-            let native = NetMirrorStreamProvider.shared
+            let liveCache = SessionCache()
+            let native = NetMirrorStreamProvider(store: liveCache.store)
+            let coldStart = Date.now
+            await native.prepareSession()
             for target in [movie, show] {
+                let started = Date.now
                 let source = try await native.resolve(target)
+                let elapsed = Date.now.timeIntervalSince(started)
                 try expect(source.provider == "NetMirror" && source.master != nil && source.duration > 300, "live source validation")
                 // Exercise each root without session cookies, as the native relay's quality menu does.
                 for quality in source.qualities {
                     let text = try await StreamTools.text(quality.url, headers: quality.headers)
                     try expect(text.hasPrefix("#EXTM3U") && !text.contains("unknown::"), "live quality playlist")
                 }
-                print("PASS LIVE: \(target.title) S\(target.season)E\(target.episode), provider=\(source.provider), duration=\(Int(source.duration)), qualities=\(source.qualities.map(\.height)), subtitles=\(source.subtitles.count); media probe limited to 1024 bytes")
+                print("PASS LIVE: \(target.title) S\(target.season)E\(target.episode), resolution=\(String(format: "%.2f", elapsed)) seconds, provider=\(source.provider), duration=\(Int(source.duration)), qualities=\(source.qualities.map(\.height)), subtitles=\(source.subtitles.count); media probe limited to 1024 bytes")
             }
+            let restoredProvider = NetMirrorStreamProvider(store: liveCache.store)
+            let restart = Date.now
+            _ = try await restoredProvider.resolve(movie)
+            print("PASS LIVE: restored session movie resolution=\(String(format: "%.2f", Date.now.timeIntervalSince(restart))) seconds; total probe time=\(String(format: "%.2f", Date.now.timeIntervalSince(coldStart))) seconds")
         }
     }
 }

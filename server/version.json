@@ -1,6 +1,6 @@
 {
-  "build": 265,
-  "version": "1.0.265",
-  "notes": "NetMirror first for all media, native HTTP streaming without a webview, current provider display, HLS quality choices and captions.",
+  "build": 269,
+  "version": "1.0.269",
+  "notes": "Address Continue Watching rotation restarts: stable player presentation, serialized UIKit geometry transitions, and steady glass controls during rotation. Added rotation diagnostics.",
   "ipa": "com.spotify.client.ipa"
 }

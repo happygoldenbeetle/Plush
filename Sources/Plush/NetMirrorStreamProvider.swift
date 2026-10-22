@@ -3,34 +3,69 @@ import Foundation
 import FoundationNetworking
 #endif
 
-/// Native HTTP provider. The session is issued by NetMirror and kept only in memory.
+/// Native HTTP provider. Issued sessions are reused in memory and the device's Keychain.
 /// No WebKit, external playback server, or saved browser cookies are involved.
 actor NetMirrorStreamProvider {
     typealias HTTPTransport = @Sendable (URLRequest, Int, Bool) async throws -> (Data, HTTPURLResponse)
-    static let shared = NetMirrorStreamProvider()
+    static let shared = NetMirrorStreamProvider(store: .secure, broker: {
+        await NetMirrorSessionBroker.fetch()
+    })
     static let userAgent = "Mozilla/5.0 (Linux; Android 12; RMX2117 Build/SP1A.210812.016; wv) AppleWebKit/537.36 (KHTML, like Gecko) Version/4.0 Chrome/147.0.7727.55 Mobile Safari/537.36 /OS.Gatu v3.0"
     private static let appID = "app.netmirror.netmirrornew"
     private let origin: URL
     private let pollInterval: Duration
     private let load: HTTPTransport
     private let verify: @Sendable (StreamSource) async throws -> StreamSource
+    private let store: NetMirrorSessionStore
+    private let broker: @Sendable () async -> Data?
+    private var brokerAttempted = false
     private var cookies: [String: HTTPCookie] = [:]
     private var sessionExpires = Date.distantPast
     private var creatingSession = false
     private var generation = 0
+    private var restoredSession = false
+    private var preparing: Task<Void, Never>?
+    private var prepareRetryAt = Date.distantPast
 
     /// The transport overrides make session/episode fixtures independent of external services.
     init(origin: URL = URL(string: "https://net52.cc")!, pollInterval: Duration = .seconds(4),
+         store: NetMirrorSessionStore = .transient,
+         broker: @escaping @Sendable () async -> Data? = { nil },
          load: @escaping HTTPTransport = { try await StreamHTTP.load($0, limit: $1, followRedirects: $2) },
          verify: @escaping @Sendable (StreamSource) async throws -> StreamSource = { try await StreamTools.verifyHLS($0) }) {
         self.origin = origin; self.pollInterval = pollInterval
         self.load = load; self.verify = verify
+        self.store = store
+        self.broker = broker
     }
 
     private enum Failure: Error { case session }
     private enum Catalog: String, CaseIterable, Sendable {
         case netflix = "nf", prime = "pv", hotstar = "hs"
         var directory: String { self == .netflix ? "/mobile" : "/mobile/\(rawValue)" }
+    }
+
+    /// Start the small session handshake while the catalog is visible, without waiting to open a player.
+    /// It is app scoped, so navigating or cancelling a player doesn't discard completed verification.
+    func prepareSession() {
+        guard preparing == nil, prepareRetryAt <= .now else { return }
+        restoreSession()
+        guard sessionExpires <= .now || cookies["t_hash_t"] == nil else { return }
+        guard !creatingSession else { return }
+        // Reserve ownership before returning so a simultaneous Play tap cannot take over
+        // verification and cancel it when that player closes.
+        creatingSession = true
+        preparing = Task { [weak self] in
+            guard let self else { return }
+            do { try await self.acquireSession(); await self.preparationFinished(failed: false) }
+            catch { await self.preparationFinished(failed: true) }
+        }
+    }
+
+    private func preparationFinished(failed: Bool) {
+        creatingSession = false
+        preparing = nil
+        prepareRetryAt = failed ? .now.addingTimeInterval(30) : .distantPast
     }
 
     func resolve(_ media: StreamMedia) async throws -> StreamSource {
@@ -40,7 +75,7 @@ actor NetMirrorStreamProvider {
             do { return try await findSource(media) }
             catch Failure.session {
                 // Another concurrent playback/download may already have renewed this session.
-                if generation == current { sessionExpires = .distantPast; cookies.removeAll() }
+                if generation == current { sessionExpires = .distantPast; cookies.removeAll(); store.write(nil) }
                 if attempt == 1 { throw StreamFailure("NetMirror couldn't establish a working playback session.") }
             }
         }
@@ -51,9 +86,34 @@ actor NetMirrorStreamProvider {
         // Actor reentrancy must not start a new verification for each concurrent playback job.
         // Waiting callers remain independently cancellable, unlike awaiting a shared unstructured task.
         while creatingSession { try await Task.sleep(for: .milliseconds(100)) }
+        restoreSession()
         if sessionExpires > .now, cookies["t_hash_t"] != nil { return }
         creatingSession = true
         defer { creatingSession = false }
+        try await acquireSession()
+    }
+
+    private func acquireSession() async throws {
+        if !brokerAttempted {
+            brokerAttempted = true
+            if let data = await broker(), importSession(data) {
+                store.write(data)
+                log("Using a cloud prepared session")
+                return
+            }
+        }
+        try await createSession()
+    }
+
+    private func log(_ message: String) {
+        #if canImport(UIKit)
+        Task { @MainActor in RemoteLog.info("netmirror", message) }
+        #endif
+    }
+
+    private func createSession() async throws {
+        let started = Date.now
+        log("Preparing a session on this device")
         cookies.removeAll()
         let home = try await request("/mobile/home", params: ["app": "1"])
         guard let hash = StreamTools.capture(#"data-addhash\s*=\s*["']([^"']+)"#, in: home),
@@ -78,10 +138,65 @@ actor NetMirrorStreamProvider {
                 sessionExpires = min(cookie.expiresDate ?? .now.addingTimeInterval(12 * 3600), .now.addingTimeInterval(12 * 3600))
                 guard sessionExpires > .now else { break }
                 generation += 1
+                saveSession()
+                log("Session ready after \(String(format: "%.1f", Date.now.timeIntervalSince(started))) seconds")
                 return
             }
         }
         throw StreamFailure("NetMirror's session verification took too long. Try again or use another source.")
+    }
+
+    private struct SavedSession: Codable {
+        struct Cookie: Codable {
+            let name: String
+            let value: String
+            let domain: String
+            let path: String
+            let secure: Bool
+            let expires: Date?
+        }
+        let origin: String
+        let userAgent: String
+        let expires: Date
+        let cookies: [Cookie]
+    }
+
+    private func saveSession() {
+        let saved = SavedSession(origin: origin.absoluteString, userAgent: Self.userAgent, expires: sessionExpires,
+                                 cookies: cookies.values.map {
+            SavedSession.Cookie(name: $0.name, value: $0.value, domain: $0.domain, path: $0.path,
+                                secure: $0.isSecure, expires: $0.expiresDate)
+        })
+        if let data = try? JSONEncoder().encode(saved) { store.write(data) }
+    }
+
+    private func restoreSession() {
+        guard !restoredSession else { return }
+        restoredSession = true
+        guard let data = store.read() else { return }
+        if importSession(data) { log("Reusing a saved session") }
+        else { store.write(nil) }
+    }
+
+    private func importSession(_ data: Data) -> Bool {
+        guard let saved = try? JSONDecoder().decode(SavedSession.self, from: data),
+              saved.origin == origin.absoluteString, saved.userAgent == Self.userAgent,
+              saved.expires > .now, saved.expires <= .now.addingTimeInterval(12 * 3600),
+              let host = origin.host else { return false }
+        var restored: [String: HTTPCookie] = [:]
+        for item in saved.cookies {
+            guard item.domain.trimmingCharacters(in: CharacterSet(charactersIn: ".")) == host,
+                  item.expires == nil || item.expires! > .now else { continue }
+            var properties: [HTTPCookiePropertyKey: Any] = [
+                .name: item.name, .value: item.value, .domain: item.domain, .path: item.path,
+                .secure: item.secure ? "TRUE" : "FALSE",
+            ]
+            if let expires = item.expires { properties[.expires] = expires }
+            if let cookie = HTTPCookie(properties: properties) { restored[cookie.name] = cookie }
+        }
+        guard restored["t_hash_t"] != nil else { return false }
+        cookies = restored; sessionExpires = saved.expires; generation += 1
+        return true
     }
 
     private func findSource(_ media: StreamMedia) async throws -> StreamSource {
@@ -179,18 +294,12 @@ actor NetMirrorStreamProvider {
         let master = try await requestURL(chosen.url, catalog: catalog)
         guard master.trimmingCharacters(in: .whitespacesAndNewlines).hasPrefix("#EXTM3U") else { throw Failure.session }
         if (master.removingPercentEncoding ?? master).contains("unknown::") { throw Failure.session }
-        // Keep a separate complete master for each manual quality, including audio. The relay
-        // can add the same sidecar captions to each root without treating HLS as an MP4 URL.
+        // Only the selected quality blocks startup. Other complete roots load through the relay
+        // on selection, including audio/captions, without two more network round trips before Play.
         var prepared: [StreamQuality] = []
         for var quality in qualities where quality.height > 0 && !prepared.contains(where: { $0.height == quality.height }) {
-            let text: String
-            if quality.url == chosen.url { text = master }
-            else {
-                do { text = try await requestURL(quality.url, catalog: catalog) }
-                catch { try Task.checkCancellation(); continue }
-            }
-            guard text.hasPrefix("#EXTM3U"), !(text.removingPercentEncoding ?? text).contains("unknown::") else { continue }
-            quality.master = text; prepared.append(quality)
+            if quality.url == chosen.url { quality.master = master }
+            prepared.append(quality)
         }
         // The relay exposes up to three sidecars. Keep usable English dialogue among them.
         subtitles.sort { a, b in

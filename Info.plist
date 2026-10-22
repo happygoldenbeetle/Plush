@@ -5,9 +5,9 @@
 	<key>CFBundleDisplayName</key>
 	<string>Plush</string>
 	<key>CFBundleShortVersionString</key>
-	<string>1.0.265</string>
+	<string>1.0.269</string>
 	<key>CFBundleVersion</key>
-	<string>265</string>
+	<string>269</string>
 	<key>HGUpdateServer</key>
 	<string>http://192.168.1.8:8080</string>
 	<key>NSAppTransportSecurity</key>
@@ -17,6 +17,8 @@
 	</dict>
 	<key>NSLocalNetworkUsageDescription</key>
 	<string>Plush connects to your computer to install app updates.</string>
+	<key>NetMirrorSessionBroker</key>
+	<string>https://plush-netmirror-session.plush-abdullah1215x.workers.dev/v1/session</string>
 	<key>UILaunchScreen</key>
 	<dict>
 		<key>UIColorName</key>

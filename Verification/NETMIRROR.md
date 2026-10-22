@@ -40,9 +40,24 @@ domain. The adapter rejects these, renews the issued session once, and retries.
 
 ## Playback behavior
 
-* Session creation is shared across concurrent jobs. Waiters and session requests support
-  cancellation. Issued cookies remain in memory until their expiration, capped at 12 hours.
-  A fresh process normally needs approximately 35 to 40 seconds for the initial verification.
+* A Cloudflare Worker now prepares a session independently of the phone and refreshes it every
+  six hours. Guests and signed-in users can import it through the read-only session endpoint
+  when no valid Keychain session exists. Fetching has a four-second total deadline; unavailable,
+  malformed, rate limited or rejected cloud sessions fall back to native verification. The guest
+  broker never reads account credentials or sends an account token. Firebase stays on Spark;
+  no Cloud Functions or database-rule changes are used. See `backend/netmirror-worker/README.md`.
+
+* Session preparation starts on app activation while the user browses, without waiting for Play.
+  Session creation is shared across concurrent jobs. Cancelling a player does not cancel that
+  app scoped preparation. Playback waiters remain independently cancellable.
+* Valid issued cookies are reused in memory and saved in the device's Keychain, excluded from
+  iCloud synchronization and device migration/backups. Their origin, user agent, cookie domain
+  and expiration are checked on restore. Expired/rejected sessions are removed and renewed.
+  If Keychain is unavailable, playback still works with an in memory session.
+* The first uncached session still has the provider's roughly 35 to 40 second verification delay,
+  if no usable cloud session is available, now performed while browsing. Restarting the app reuses the saved session until its expiration,
+  capped at 12 hours. A live restored session probe resolved Se7en in 3.06 seconds on the test connection;
+  this is HTTP resolution timing, not a physical iPhone startup measurement.
 * The automatic source deadline is 110 seconds to allow the first NetMirror session.
   Explicitly selected older providers retain their 45 second deadline.
 * Match title aliases, release year, and movie/series type before resolving playback.
@@ -51,7 +66,9 @@ domain. The adapter rejects these, renews the issued session once, and retries.
 * The source retains the provider's user agent, referer, and request header. The HTTP loader,
   relay, and download resource builder preserve explicit provider user agents and keep the
   existing default for other sources. Session cookies are not forwarded to unrelated CDN hosts.
-* Quality roots retain full HLS audio playlists and available captions. The existing quality
+* Only the selected quality master is fetched before playback. Unused quality roots load when
+  selected in the existing quality menu, and the relay then attaches their audio and captions.
+  Quality roots retain full HLS audio playlists and available captions. The existing quality
   menu receives 480p, 720p, and 1080p options when supplied by the provider. Initial selection
   follows the app's existing preference for at most 720p. Unknown Auto labels are not
   mislabeled as another 480p option.
@@ -62,11 +79,33 @@ domain. The adapter rejects these, renews the issued session once, and retries.
 
 ## Verification
 
+### Verification shortcut investigation
+
+On October 22, 2026, fresh HTTP clients tested the public alternative routes without
+browser cookies or a saved NetMirror session. No working verification shortcut was found:
+
+* The NewTV discovery endpoint resolved `https://tv.imgcdn.kim`. Search and title details
+  worked immediately, but `newtv/player.php` returned `status: otp`; its HLS response
+  contained `unknown::kp::t` video placeholders. A nonempty `video_link` is not proof of playback.
+* The correct CDN video playlist without an issued token returned HTML stating
+  `Only Valid Users Allowed. error: pk`, despite HTTP 200. The separate audio playlist
+  remained accessible, which does not establish video availability.
+* The legacy handshake parameter `a=2` still needed about 37 seconds to issue a session.
+  The home page's commented `/v.php` route returned HTTP 404 and did not establish one.
+* The public `net27.cc/api/embed-tmdb/807` endpoint reported no source for Se7en.
+  Its Wednesday response used `hakunaymatata.com` and MovieBox-style subject IDs;
+  it must not be presented as verified playback from the existing NetMirror CDN provider.
+
+These probes did not change the app's provider order or UI and downloaded no video.
+The existing session reuse remains necessary for the verified mobile route.
+
 Run in WSL from `/mnt/d/ipa/Plush`:
 
 ```bash
 /opt/swift/usr/bin/swiftc -swift-version 6 \
-  Sources/Plush/StreamSupport.swift Sources/Plush/NetMirrorStreamProvider.swift \
+  Sources/Plush/StreamSupport.swift Sources/Plush/NetMirrorSessionStore.swift \
+  Sources/Plush/NetMirrorSessionBroker.swift \
+  Sources/Plush/NetMirrorStreamProvider.swift \
   Verification/NetMirrorChecks.swift -o .build/netmirror-checks
 .build/netmirror-checks
 # Optional live HTTP probes: about one new session wait, then only 1 KiB of video per title.
@@ -74,7 +113,9 @@ Run in WSL from `/mnt/d/ipa/Plush`:
 bash build.sh
 ```
 
-Fixtures cover concurrent session creation/reuse, placeholder renewal, catalog fallback,
+Fixtures cover app scoped preparation, persisted session restoration after a new provider instance,
+expired/rejected saved sessions, cancellation without restarting preparation, lazy quality roots,
+concurrent session creation/reuse, placeholder renewal, catalog fallback,
 title/year matching, TV season selection and pagination, cancellation, header propagation,
 caption language, complete quality masters, and the provider name used by the player.
 The existing HTTP fixture also checks provider user agents and no redirect following.

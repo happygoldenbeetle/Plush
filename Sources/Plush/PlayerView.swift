@@ -492,6 +492,7 @@ struct PlayerView: View {
     /// Where the video comes from ("VixSrc", "Downloaded"), shown when Settings asks for it.
     var source: String?
     let landscape: Bool
+    var rotating = false
     let rotate: () -> Void
     let close: () -> Void
     @State private var visible = true
@@ -559,16 +560,15 @@ struct PlayerView: View {
         .animation(.easeInOut(duration: 0.2), value: skipFlash)
         .sensoryFeedback(.impact(flexibility: .soft), trigger: backSpins + forwardSpins)
         .onAppear(perform: scheduleHide)
-        .onChange(of: landscape) {
-            guard !locked else { return }
+        .onChange(of: rotating) { _, inTransition in
             hideTask?.cancel()
-            hideTask = Task {
-                try? await Task.sleep(for: .milliseconds(500))
-                guard !Task.isCancelled else { return }
-                poke()
+            if !inTransition {
+                if !model.isPlaying, !locked { visible = true }
+                scheduleHide()
             }
         }
         .onChange(of: model.isPlaying) { _, playing in
+            guard !rotating else { hideTask?.cancel(); return }
             // Paused video keeps its controls up, like the system player (unless the screen is locked).
             if playing { scheduleHide() } else if !locked { hideTask?.cancel(); visible = true }
         }
@@ -747,9 +747,10 @@ struct PlayerView: View {
         VStack(alignment: .trailing, spacing: 10) {
             HStack(spacing: 10) {
                 glassCircle(landscape ? "rectangle.portrait.rotate" : "rectangle.landscape.rotate",
+                            animatePress: false,
                             label: landscape ? "Rotate to portrait" : "Rotate to landscape") {
-                    // Fade the glass controls out for the rotation; they return once it lands.
-                    hide()
+                    // Keep the same glass surfaces alive while UIKit rotates the window.
+                    hideTask?.cancel()
                     rotate()
                 }
                 HStack(spacing: 0) {
@@ -853,8 +854,9 @@ struct PlayerView: View {
     }
 
     private func glassCircle(_ symbol: String, size: CGFloat = 44, font: Font = .body.weight(.semibold),
+                             animatePress: Bool = true,
                              label: String, action: @escaping () -> Void) -> some View {
-        GlassCircleButton(symbol: symbol, size: size, font: font, label: label, action: action)
+        GlassCircleButton(symbol: symbol, size: size, font: font, animatePress: animatePress, label: label, action: action)
     }
 
     private func clock(_ seconds: Double) -> String {
@@ -983,13 +985,14 @@ private struct GlassCircleButton: View {
     let symbol: String
     let size: CGFloat
     let font: Font
+    let animatePress: Bool
     let label: String
     let action: () -> Void
     @State private var taps = 0
 
     var body: some View {
         Button {
-            taps += 1
+            if animatePress { taps += 1 }
             action()
         } label: {
             Image(systemName: symbol)

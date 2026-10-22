@@ -1,0 +1,17 @@
+{
+  "name": "plush-netmirror-session",
+  "account_id": "dfe93ec4adec0d689265404712034c7c",
+  "main": "src/index.js",
+  "compatibility_date": "2026-10-22",
+  "workers_dev": true,
+  "send_metrics": false,
+  "triggers": {
+    "crons": ["0 */6 * * *"]
+  },
+  "kv_namespaces": [
+    { "binding": "SESSIONS", "id": "a90bff456c974b9aa4ed2b84c6486037" }
+  ],
+  "ratelimits": [
+    { "name": "SESSION_LIMITER", "namespace_id": "1001", "simple": { "limit": 60, "period": 60 } }
+  ]
+}

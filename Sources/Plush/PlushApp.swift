@@ -69,6 +69,7 @@ struct PlushApp: App {
                     // Look for a new build whenever the app comes to the foreground, unless that's
                     // turned off in Settings (then only Check for Updates looks).
                     guard phase == .active else { return }
+                    Task { await NetMirrorStreamProvider.shared.prepareSession() }
                     DownloadManager.shared.processQueue()
                     if UpdateService.checksAutomatically { Task { await updates.checkForUpdates() } }
                 }
@@ -107,6 +108,8 @@ struct RootView: View {
     @State private var selectedTab: TabID = .home
     /// Build the user already answered the alert for, so it doesn't pop up again on every check.
     @State private var showSettings = false
+    /// The player remains above the TabView while Continue Watching and Home relayout.
+    @State private var cardPlayback: PlaybackRequest?
     /// Bumped when the already-selected tab is tapped again (Home scrolls up, Search focuses its field).
     @State private var homeReselected = 0
     @State private var searchReselected = 0
@@ -135,7 +138,7 @@ struct RootView: View {
 
     var body: some View {
         TabView(selection: tabSelection) {
-            Tab(value: .home) { HomeView(showSettings: $showSettings, reselected: homeReselected) } label: { tabLabel("Home", image: Image(uiImage: TabIcon.home)) }
+            Tab(value: .home) { HomeView(showSettings: $showSettings, reselected: homeReselected, cardPlayback: $cardPlayback) } label: { tabLabel("Home", image: Image(uiImage: TabIcon.home)) }
             Tab(value: .myList) { MyListView() } label: { tabLabel("My List", image: Image(uiImage: TabIcon.myList)) }
             Tab(value: .downloads) { DownloadsView() } label: { tabLabel("Downloads", image: Image(uiImage: TabIcon.downloads)) }
                 // How many are still on their way.
@@ -156,6 +159,7 @@ struct RootView: View {
         }
         .sensoryFeedback(.selection, trigger: selectedTab)
         .sheet(isPresented: $showSettings) { SettingsView() }
+        .fullScreenCover(item: $cardPlayback) { PlaybackScreen(request: $0) }
         .alert(
             "Update available",
             isPresented: Binding(

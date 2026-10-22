@@ -25,67 +25,6 @@ struct PlaybackRequest: Identifiable {
     }
 }
 
-/// The app is portrait-only; the player widens this while it's open. The app delegate reads `mask`.
-@MainActor enum PlayerOrientation {
-    static let landscapeKey = "PlushPlayerLandscape"
-    static var mask: UIInterfaceOrientationMask = .portrait
-
-    private static var lastForced = Date.distantPast
-    /// A rotation asked for too soon after the last one, made once that one has had time to land.
-    private static var pendingMask: UIInterfaceOrientationMask?
-    private static var pendingTask: Task<Void, Never>?
-    private static let spacing: TimeInterval = 0.6
-
-    /// Lets the system rotate on its own within `newMask` (used when the phone itself turns).
-    /// No forced geometry request, so it never fights a rotation iOS is already animating.
-    static func allow(_ newMask: UIInterfaceOrientationMask) {
-        guard newMask != mask else { return }
-        mask = newMask
-        refreshSupportedOrientations()
-    }
-
-    /// Rotates to `newMask`, even with the system rotation lock on. Requests are kept at least a
-    /// rotation animation apart (stacking them mid-rotation can crash SpringBoard): one that comes
-    /// too soon waits its turn rather than being dropped, and only the latest waiting one is made.
-    static func force(_ newMask: UIInterfaceOrientationMask) {
-        pendingMask = newMask
-        let wait = spacing - Date.now.timeIntervalSince(lastForced)
-        guard wait > 0 else { return applyPending() }
-        guard pendingTask == nil else { return }
-        pendingTask = Task {
-            try? await Task.sleep(for: .seconds(wait))
-            pendingTask = nil
-            applyPending()
-        }
-    }
-
-    /// Forgets a waiting rotation into landscape (the player closed before it was made).
-    static func cancelPendingLandscape() {
-        if pendingMask != .portrait { pendingMask = nil }
-    }
-
-    private static func applyPending() {
-        guard let newMask = pendingMask else { return }
-        pendingMask = nil
-        lastForced = .now
-        mask = newMask
-        refreshSupportedOrientations()
-        scene?.requestGeometryUpdate(.iOS(interfaceOrientations: newMask)) { _ in }
-    }
-
-    private static var scene: UIWindowScene? {
-        let scenes = UIApplication.shared.connectedScenes.compactMap { $0 as? UIWindowScene }
-        return scenes.first(where: { $0.activationState == .foregroundActive }) ?? scenes.first
-    }
-
-    private static func refreshSupportedOrientations() {
-        // Only the topmost presented controller decides orientation.
-        var controller = scene?.keyWindow?.rootViewController
-        while let next = controller?.presentedViewController { controller = next }
-        controller?.setNeedsUpdateOfSupportedInterfaceOrientations()
-    }
-}
-
 struct PlaybackScreen: View {
     let request: PlaybackRequest
     @Environment(\.dismiss) private var dismiss
@@ -106,11 +45,12 @@ struct PlaybackScreen: View {
     @State private var knownLength: Double = 0
     /// Set while closing so the rotation back to portrait isn't remembered as the user's choice.
     @State private var closing = false
+    @State private var rotating = false
     var body: some View {
         ZStack {
             Color.black.ignoresSafeArea()
             if let model {
-                PlayerView(model: model, title: request.title, source: playback?.provider, landscape: landscape, rotate: rotate, close: close)
+                PlayerView(model: model, title: request.title, source: playback?.provider, landscape: landscape, rotating: rotating, rotate: rotate, close: close)
             }
             if let failure {
                 VStack(spacing: 16) {
@@ -140,6 +80,7 @@ struct PlaybackScreen: View {
         .foregroundStyle(.white)
         .statusBarHidden()
         .persistentSystemOverlays(.hidden)
+        .background(PlayerOrientationObserver(id: request.id, opensLandscape: opensLandscape, rotating: $rotating))
         .task(id: attempt) { await load() }
         // Note how far it's got every few seconds, so a crash or a killed app loses little.
         .task(id: model.map(ObjectIdentifier.init)) {
@@ -153,32 +94,13 @@ struct PlaybackScreen: View {
         .onGeometryChange(for: Bool.self) { $0.size.width > $0.size.height } action: { isWide in
             if !closing { landscape = isWide }
         }
-        .onAppear {
-            UIDevice.current.beginGeneratingDeviceOrientationNotifications()
-            if UIDevice.current.orientation.isLandscape {
-                // Already holding the phone sideways means rotation lock is off: just follow it.
-                PlayerOrientation.allow(.allButUpsideDown)
-            } else {
-                PlayerOrientation.force(opensLandscape ? .landscape : .portrait)
-            }
-        }
-        .onReceive(NotificationCenter.default.publisher(for: UIDevice.orientationDidChangeNotification)) { _ in
-            // Only arrives when rotation lock is off. Hand rotation back to iOS once and let it
-            // follow the phone; further turns need nothing from us.
-            let device = UIDevice.current.orientation
-            guard !closing, device.isLandscape || device == .portrait else { return }
-            PlayerOrientation.allow(.allButUpsideDown)
-        }
         .onDisappear {
             saveProgress(final: true)
             model?.stop()
             model = nil
             playback?.stop()
             playback = nil
-            UIDevice.current.endGeneratingDeviceOrientationNotifications()
             try? AVAudioSession.sharedInstance().setActive(false, options: .notifyOthersOnDeactivation)
-            PlayerOrientation.cancelPendingLandscape()
-            if PlayerOrientation.mask != .portrait { PlayerOrientation.allow(.portrait) }
         }
     }
     private func saveProgress(final: Bool) {
@@ -187,23 +109,13 @@ struct PlaybackScreen: View {
     }
 
     private func rotate() {
-        PlayerOrientation.force(landscape ? .portrait : .landscape)
+        guard !closing else { return }
+        PlayerOrientation.force(landscape ? .portrait : .landscape, for: request.id)
     }
     private func close() {
         guard !closing else { return }
         closing = true
-        guard landscape else {
-            PlayerOrientation.allow(.portrait)
-            dismiss()
-            return
-        }
-        // Rotate back first and dismiss once that animation is done, rather than both at once.
-        PlayerOrientation.force(.portrait)
-        PlayerOrientation.allow(.portrait)
-        Task {
-            try? await Task.sleep(for: .milliseconds(450))
-            dismiss()
-        }
+        PlayerOrientation.close(for: request.id) { dismiss() }
     }
     private func load() async {
         // Opening a film or episode that was left part way through starts where it stopped.
