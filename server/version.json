@@ -1,6 +1,6 @@
 {
-  "build": 287,
-  "version": "1.0.287",
-  "notes": "Clear Cache on the Home Screen icon",
+  "build": 288,
+  "version": "1.0.288",
+  "notes": "Clear Cache asks first",
   "ipa": "com.spotify.client.ipa"
 }

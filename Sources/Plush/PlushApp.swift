@@ -75,6 +75,15 @@ struct PlushApp: App {
                     DownloadManager.shared.processQueue()
                     if UpdateService.checksAutomatically { Task { await updates.checkForUpdates() } }
                 }
+                .alert("Clear Cache?", isPresented: Binding(
+                    get: { QuickActions.shared.confirmingClear },
+                    set: { QuickActions.shared.confirmingClear = $0 }
+                )) {
+                    Button("Clear", role: .destructive) { QuickActions.shared.clearCache() }
+                    Button("Cancel", role: .cancel) {}
+                } message: {
+                    Text("Saved pictures and Home rows are removed. Downloads, My List and progress stay.")
+                }
                 // Clear Cache from the Home Screen icon: Home loads afresh.
                 .onChange(of: QuickActions.shared.cacheCleared) {
                     for category in Category.allCases where !homeFeeds.feed(for: category).rows.isEmpty {

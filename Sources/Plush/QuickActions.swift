@@ -11,7 +11,9 @@ final class QuickActions {
 
     /// The tab an action asked for, until RootView switches to it.
     var requested: RootView.TabID?
-    /// Bumped by Clear Cache, so Home reloads what it's showing.
+    /// Clear Cache was picked; the app asks before doing it.
+    var confirmingClear = false
+    /// Bumped once the cache is cleared, so Home reloads what it's showing.
     var cacheCleared = 0
     private static let clearCacheType = "plush.clearCache"
 
@@ -33,8 +35,7 @@ final class QuickActions {
     /// False for an action that isn't Plush's (one of Spotify's, from before these replaced them).
     func handle(_ item: UIApplicationShortcutItem) -> Bool {
         if item.type == Self.clearCacheType {
-            Self.clearCache()
-            cacheCleared += 1
+            confirmingClear = true
             return true
         }
         let tabs: [RootView.TabID] = [.search, .myList, .downloads]
@@ -44,7 +45,12 @@ final class QuickActions {
     }
 
     /// Pictures, TMDB answers and saved Home rows. Downloads, My List, progress and settings stay.
-    private static func clearCache() {
+    func clearCache() {
+        Self.removeCaches()
+        cacheCleared += 1
+    }
+
+    private static func removeCaches() {
         ImageLoader.session.configuration.urlCache?.removeAllCachedResponses()
         URLCache.shared.removeAllCachedResponses()
         ImageCache.removeAll()
