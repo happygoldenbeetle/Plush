@@ -42,7 +42,7 @@ struct PlaybackScreen: View {
     /// overwrites `landscape` before the player has turned.
     @State private var opensLandscape = UserDefaults.standard.bool(forKey: PlayerOrientation.landscapeKey)
     /// Quality, speed and tracks to keep across Try Again.
-    @State private var choices: PlayerModel.Choices?
+    @State private var choices = PlayerModel.Choices.saved
     @State private var model: PlayerModel?
     @State private var playback: LocalPlayback?
     @State private var failure: String?
@@ -106,6 +106,7 @@ struct PlaybackScreen: View {
         .onDisappear {
             PlayerPresence.shared.open = false
             saveProgress(final: true)
+            model?.choices.save()
             model?.stop()
             model = nil
             playback?.stop()

@@ -21,6 +21,24 @@ struct QualityOption: Hashable {
         var subtitle: String?
         /// False when the tracks hadn't loaded yet, so there's no audio/subtitle choice to restore.
         var hasTracks = false
+
+        private static let savedKey = "PlushPlayerChoices"
+
+        /// Quality, audio and subtitles as last left, for the next video. Speed starts at 1x.
+        static var saved: Choices? {
+            guard let stored = UserDefaults.standard.dictionary(forKey: savedKey) else { return nil }
+            let height = stored["quality"] as? Int ?? 0
+            return Choices(quality: height > 0 ? QualityOption(height: height) : nil,
+                           audio: stored["audio"] as? String, subtitle: stored["subtitle"] as? String, hasTracks: true)
+        }
+
+        func save() {
+            guard hasTracks else { return }
+            var stored: [String: Any] = ["quality": quality?.height ?? 0]
+            if let audio { stored["audio"] = audio }
+            if let subtitle { stored["subtitle"] = subtitle }
+            UserDefaults.standard.set(stored, forKey: Self.savedKey)
+        }
     }
 
     var choices: Choices {
@@ -75,6 +93,8 @@ struct QualityOption: Hashable {
     @ObservationIgnored private var switchTask: Task<Void, Never>?
     /// A quality carried over by Try Again, locked once the new stream's qualities are known.
     @ObservationIgnored private var pendingLock: QualityOption?
+    /// Set by a quality switch made while playing: the new item plays once it's ready.
+    @ObservationIgnored private var playWhenReady = false
     /// How long the player may sit buffering before it's treated as a lost connection.
     private static let stallLimit: Duration = .seconds(30)
 
@@ -172,6 +192,10 @@ struct QualityOption: Hashable {
                     }
                 }
                 if status == .readyToPlay {
+                    if let self, self.playWhenReady {
+                        self.playWhenReady = false
+                        self.player.play()
+                    }
                     if let start = self?.startAt {
                         self?.startAt = nil
                         self?.seek(to: start)
@@ -184,6 +208,7 @@ struct QualityOption: Hashable {
 
     /// Play after the end starts the video over.
     func togglePlay() {
+        playWhenReady = false
         if isPlaying {
             player.pause()
         } else {
@@ -266,15 +291,20 @@ struct QualityOption: Hashable {
             // A different playlist has its own track objects: matched by name once they load.
             pendingTracks = carried
         }
+        // A new item can come up paused (a stream that's slow to answer), so playing carries over.
+        let wasPlaying = player.timeControlStatus != .paused
         resumeAt = time.seconds
         switchID += 1
         let id = switchID
         observe(item)
         player.replaceCurrentItem(with: item)
+        playWhenReady = wasPlaying
+        if wasPlaying { player.play() }
         player.seek(to: time, toleranceBefore: Self.seekTolerance, toleranceAfter: Self.seekTolerance) { [weak self] _ in
             Task { @MainActor in
                 guard let self, self.switchID == id else { return }
                 self.resumeAt = nil
+                if wasPlaying, self.player.timeControlStatus == .paused { self.player.play() }
             }
         }
     }
@@ -386,7 +416,13 @@ struct QualityOption: Hashable {
                 self.qualities = heights.union(self.qualityURLs.keys).map { QualityOption(height: $0) }.sorted { $0.height > $1.height }
                 if let quality = self.pendingLock {
                     self.pendingLock = nil
-                    self.apply(quality)
+                    if self.qualities.contains(quality) {
+                        self.apply(quality)
+                    } else {
+                        // A remembered quality this stream doesn't have: Auto instead.
+                        self.selectedQuality = nil
+                        item.preferredMaximumResolution = .zero
+                    }
                 }
             }
         }

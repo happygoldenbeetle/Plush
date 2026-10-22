@@ -1,6 +1,6 @@
 {
-  "build": 277,
-  "version": "1.0.277",
-  "notes": "Cleanup: original glow blur and player controls back, rotation layer log removed",
+  "build": 278,
+  "version": "1.0.278",
+  "notes": "Quality switch keeps playing; player remembers last quality, audio and subtitles",
   "ipa": "com.spotify.client.ipa"
 }
