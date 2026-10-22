@@ -9,8 +9,6 @@ struct MyListView: View {
     enum Tab: String, CaseIterable, Identifiable {
         case watchlist = "Watchlist"
         case watched = "Watched"
-        /// Manga saved from the Manga tab.
-        case manga = "Manga"
         var id: String { rawValue }
     }
 
@@ -21,13 +19,11 @@ struct MyListView: View {
     @State private var arranger = Arranger<ListSlot>()
     /// The new folder whose name is being typed.
     @State private var naming: UUID?
-    @State private var shelf = MangaShelf.shared
 
     private var isEmpty: Bool {
         switch tab {
         case .watchlist: myList.layout.isEmpty
         case .watched: myList.watched.isEmpty
-        case .manga: shelf.items.isEmpty
         }
     }
 
@@ -46,7 +42,6 @@ struct MyListView: View {
                         switch tab {
                         case .watchlist: watchlist
                         case .watched: watched
-                        case .manga: mangaGrid
                         }
                     }
                 }
@@ -92,13 +87,11 @@ struct MyListView: View {
             // Back out of a folder (button or swipe) with titles in hand: they come out with you.
             .onChange(of: path.count) { old, new in if new < old { bringOut() } }
             .navigationDestination(for: MediaItem.self) { DetailView(item: $0) }
-            .navigationDestination(for: Manga.self) { MangaDetailView(manga: $0) }
             // Arranging is one state across the Watchlist and its folders, and so is a drag.
             .navigationDestination(for: FolderRoute.self) { FolderView(id: $0.id, editing: $editing, arranger: arranger) }
         }
         // On the stack, so titles in folders open too.
         .environment(\.openTitle) { path.append($0) }
-        .environment(\.openManga) { path.append($0) }
     }
 
     /// Titles and folders, in the order the user arranged them.
@@ -214,23 +207,12 @@ struct MyListView: View {
         .padding(.horizontal)
     }
 
-    private var mangaGrid: some View {
-        LazyVGrid(columns: listColumns, spacing: 8) {
-            ForEach(shelf.items) { manga in
-                MangaHoldCard(manga: manga) { MangaGridCover(manga: manga) }
-            }
-        }
-        .padding(.horizontal)
-    }
-
     @ViewBuilder
     private var empty: some View {
         switch tab {
         // The same bookmark as the My List tab in the tab bar.
         case .watchlist: emptyState("Nothing to watch yet", Image(uiImage: TabIcon.myList).renderingMode(.template))
         case .watched: emptyState("Nothing watched yet", Image(systemName: "checkmark.circle"))
-        // The same books icon as the Manga tab in the tab bar.
-        case .manga: emptyState("No manga yet", Image(uiImage: TabIcon.books).renderingMode(.template))
         }
     }
 
