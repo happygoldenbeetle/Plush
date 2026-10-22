@@ -18,5 +18,6 @@ if [ ! -d "$deps/AssetKit" ]; then
     "$deps/AssetKit/Package.swift"
 fi
 
+cp Tool/Patches/*.swift "$deps/AssetKit/Sources/AssetKit/IconComposer/"
 swift build -c release --package-path Tool --scratch-path "$deps/build"
 "$deps/build/release/plushicon" AppIcon.icon Compiled

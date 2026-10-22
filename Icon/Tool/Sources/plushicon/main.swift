@@ -36,4 +36,11 @@ for file in bundle.looseFiles {
 let plist = try PropertyListSerialization.data(
     fromPropertyList: bundle.infoPlistAdditions as [String: Any], format: .xml, options: 0)
 try plist.write(to: out.appendingPathComponent("IconInfo.plist"))
-print("compiled \(name): \(result.renditionCount) renditions, \(bundle.looseFiles.map(\.name))")
+
+// Full-size renders for looking at the icon (not shipped).
+let preview = out.deletingLastPathComponent().appendingPathComponent("Preview")
+try fm.createDirectory(at: preview, withIntermediateDirectories: true)
+for (look, png) in try IconComposerCompiler.previews(IconComposerCompiler.Input(name: name, directory: icon, idioms: ["iphone"])) {
+    try png.write(to: preview.appendingPathComponent("\(name)-\(look).png"))
+}
+print("compiled \(name):\(result.renditionCount) renditions, \(bundle.looseFiles.map(\.name))")
