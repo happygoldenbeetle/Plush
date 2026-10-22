@@ -111,7 +111,7 @@ actor ImageLoader {
 
     /// Decodes up front (off the main thread), so drawing it later doesn't hitch, optionally
     /// shrinking it to `maxPixel` on its longer side as it's read.
-    private static func decode(_ data: Data, maxPixel: Int?) -> UIImage? {
+    static func decode(_ data: Data, maxPixel: Int?) -> UIImage? {
         guard let source = CGImageSourceCreateWithData(data as CFData, [kCGImageSourceShouldCache: false] as CFDictionary)
         else { return nil }
         var options: [CFString: Any] = [

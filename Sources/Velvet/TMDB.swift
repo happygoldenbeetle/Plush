@@ -492,6 +492,13 @@ enum LogoChoice {
             return logo
         }
     }
+
+    /// The same, for a logo saved with a download (read back at launch).
+    static func remember(id: String, _ logo: LogoArt?) {
+        picks.withLock { picks in
+            if picks[id] == nil { picks[id] = .some(logo) }
+        }
+    }
 }
 
 /// The backdrop first seen for each title. TMDB's lists don't always agree on a title's backdrop

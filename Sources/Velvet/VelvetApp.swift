@@ -15,6 +15,8 @@ struct VelvetApp: App {
         URLCache.shared = URLCache(memoryCapacity: 8 * 1024 * 1024, diskCapacity: 50 * 1024 * 1024)
         // Reattach background transfers on every launch, even before Downloads is opened.
         _ = DownloadManager.shared
+        // Downloaded titles' covers and stills, into memory before Downloads is opened.
+        Task { await DownloadArt.preload() }
         // Launches, playback, downloads and crash reports go to the laptop's logs.
         RemoteLog.shared.start()
         // Pictures cached by earlier builds sat in the shared cache: clear them out once.

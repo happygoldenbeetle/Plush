@@ -77,6 +77,12 @@ struct DownloadsView: View {
             .background(Color.velvetBackground)
             .pageTitle("Downloads")
             .navigationDestination(for: MediaItem.self) { ShowDownloadsView(item: $0) }
+            // Keep every download's pictures saved on the phone (and drop deleted ones'), once the
+            // list has been read back; before that it's empty, not deleted.
+            .task(id: downloads.isRestoring ? nil : downloads.records.map(\.item.id)) {
+                guard !downloads.isRestoring else { return }
+                await DownloadArt.save(for: downloads.records)
+            }
         }
         // On the stack itself, so a show's episode list (a pushed screen) can play too.
         .environment(\.playTitle) { playback = $0 }
@@ -237,6 +243,7 @@ private struct ShowDownloadsView: View {
         .contentMargins(.top, 14, for: .scrollContent)
         .task(id: Set(seasons)) {
             info = await EpisodeStills.load(for: item, seasons: Set(seasons))
+            await DownloadArt.save(for: downloads.records, episodes: info)
         }
         .listStyle(.plain)
         .scrollContentBackground(.hidden)

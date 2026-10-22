@@ -220,8 +220,10 @@ struct ReleaseCover: View {
             .clipShape(.rect(cornerRadius: radius))
             .task(id: item.id) {
                 guard art == nil else { return }
-                let meta = try? await TMDB.heroArt(for: item)
-                let loaded = await LoadedArt.load(artwork: TMDB.image(CoverChoice.backdrop(for: item), size: "w780"), logo: meta?.logo)
+                // A logo already chosen (or saved with a download) needn't wait on TMDB.
+                var logo = LogoChoice.known(for: item)
+                if logo == nil { logo = .some((try? await TMDB.heroArt(for: item))?.logo) }
+                let loaded = await LoadedArt.load(artwork: TMDB.image(CoverChoice.backdrop(for: item), size: "w780"), logo: logo ?? nil)
                 withAnimation(.easeOut(duration: 0.25)) { art = loaded }
             }
     }
