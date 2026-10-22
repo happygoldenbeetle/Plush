@@ -1,6 +1,6 @@
 {
-  "build": 279,
-  "version": "1.0.279",
-  "notes": "Remembered subtitles and audio match by language",
+  "build": 280,
+  "version": "1.0.280",
+  "notes": "Source picker in the player's quality menu",
   "ipa": "com.spotify.client.ipa"
 }

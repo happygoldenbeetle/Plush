@@ -555,10 +555,13 @@ struct PlayerView: View {
     let title: String
     /// Where the video comes from ("VixSrc", "Downloaded"), shown when Settings asks for it.
     var source: String?
+    /// Other places this title can play from, listed under Quality.
+    var sources: [String] = []
     let landscape: Bool
     var rotating = false
     let rotate: () -> Void
     let close: () -> Void
+    var switchSource: (String) -> Void = { _ in }
     @State private var visible = true
     @State private var hideTask: Task<Void, Never>?
     @State private var scrubValue: Double = 0
@@ -856,11 +859,17 @@ struct PlayerView: View {
         let defaultName = model.hasAdaptiveQuality ? "Auto" : "Default"
         let auto = model.playingHeight > 0 ? "\(defaultName) (\(model.playingHeight)p)" : defaultName
         // A single rung would just repeat Auto, so it's only listed when there's a real choice.
-        return menu("gearshape", title: "Quality",
+        var sections = [PlayerMenuSection(title: "", inline: true,
                     [PlayerMenuChoice(title: auto, selected: model.selectedQuality == nil) { model.selectQuality(nil) }]
                     + (model.qualities.count > 1 ? model.qualities : []).map { option in
                         PlayerMenuChoice(title: option.label, selected: model.selectedQuality == option) { model.selectQuality(option) }
-                    })
+                    })]
+        if sources.count > 1 {
+            sections.append(PlayerMenuSection(title: "Source", subtitle: source, inline: false, sources.map { name in
+                PlayerMenuChoice(title: name, selected: name == source) { switchSource(name) }
+            }))
+        }
+        return menu("gearshape", title: "Quality", sections)
     }
 
     private var speedMenu: some View {
