@@ -18,6 +18,9 @@ struct HoldMenuCard<Card: View>: UIViewRepresentable {
     var tapPlays = false
     /// Adds a red Remove to the menu.
     var remove: (@MainActor () -> Void)?
+    /// Remove from My List goes last, in red, rather than first (in a folder, where every title
+    /// is on My List and removing is the odd one out).
+    var removeFromListLast = false
     @ViewBuilder let card: () -> Card
 
     @Environment(MyList.self) private var myList
@@ -25,10 +28,12 @@ struct HoldMenuCard<Card: View>: UIViewRepresentable {
     @Environment(\.openTitle) private var openTitle
     @Environment(\.playTitle) private var playTitle
 
-    init(item: MediaItem, tapPlays: Bool = false, remove: (@MainActor () -> Void)? = nil, @ViewBuilder card: @escaping () -> Card) {
+    init(item: MediaItem, tapPlays: Bool = false, remove: (@MainActor () -> Void)? = nil, removeFromListLast: Bool = false,
+         @ViewBuilder card: @escaping () -> Card) {
         self.item = item
         self.tapPlays = tapPlays
         self.remove = remove
+        self.removeFromListLast = removeFromListLast
         self.card = card
     }
 
@@ -184,7 +189,16 @@ struct HoldMenuCard<Card: View>: UIViewRepresentable {
                     self?.open()
                 })
             }
-            actions += [toggle, watched, trailer, download(), share]
+            if parent.removeFromListLast, inList {
+                actions += [watched, trailer, download(), share]
+                actions.append(UIAction(title: "Remove from My List", image: UIImage(systemName: "minus.circle"),
+                                        attributes: .destructive) { [weak self] _ in
+                    guard let self else { return }
+                    withAnimation { self.parent.myList.toggle(self.item) }
+                })
+            } else {
+                actions += [toggle, watched, trailer, download(), share]
+            }
             if let remove = parent.remove {
                 actions.append(UIAction(title: "Remove", image: UIImage(systemName: "xmark"), attributes: .destructive) { _ in
                     withAnimation(.smooth) { remove() }

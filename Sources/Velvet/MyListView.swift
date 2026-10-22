@@ -137,12 +137,24 @@ struct MyListView: View {
             }
         case .folder(let id):
             if let folder = myList.folder(id) {
-                FolderTile(folder: folder, items: myList.items(in: folder), highlighted: arranger.folderTarget == id,
-                           naming: naming == id) { name in
-                    myList.rename(id, to: name)
-                    naming = nil
+                let items = myList.items(in: folder)
+                if naming == id {
+                    FolderTile(folder: folder, items: items, highlighted: arranger.folderTarget == id, naming: true) { name in
+                        myList.rename(id, to: name)
+                        naming = nil
+                    }
+                } else {
+                    // Tap to open; hold for Open, Rename and Delete over a bigger look at it.
+                    DownloadHoldCard(title: folder.name, open: { path.append(FolderRoute(id: id)) }) {
+                        folderMenu(id)
+                    } card: {
+                        FolderTile(folder: folder, items: items, highlighted: arranger.folderTarget == id)
+                    } preview: {
+                        FolderTile(folder: folder, items: items)
+                            .frame(width: 180)
+                            .padding(16)
+                    }
                 }
-                .onTapGesture { if naming != id { path.append(FolderRoute(id: id)) } }
             }
         }
     }
@@ -157,6 +169,23 @@ struct MyListView: View {
             let items = folder.map(myList.items(in:)) ?? []
             return .folder(name: folder?.name ?? "", posters: items.prefix(FolderStack.cards.count).map(\.posterURL))
         }
+    }
+
+    private func folderMenu(_ id: UUID) -> [UIMenuElement] {
+        [
+            UIAction(title: "Open", image: UIImage(systemName: "folder")) { _ in path.append(FolderRoute(id: id)) },
+            UIAction(title: "Rename", image: UIImage(systemName: "pencil")) { _ in
+                // After the menu has closed, so the name field can take the keyboard.
+                Task {
+                    try? await Task.sleep(for: .milliseconds(350))
+                    withAnimation(.snappy) { naming = id }
+                }
+            },
+            // Its titles stay on My List, where the folder was.
+            UIAction(title: "Delete Folder", image: UIImage(systemName: "folder.badge.minus"), attributes: .destructive) { _ in
+                withAnimation(.snappy) { myList.deleteFolder(id) }
+            },
+        ]
     }
 
     /// Opens a folder; titles being dragged go in with you, still under the finger. Not while a
@@ -266,7 +295,7 @@ struct FolderView: View {
             LazyVGrid(columns: listColumns, spacing: 8) {
                 ForEach(Array(items.enumerated()), id: \.element.id) { index, item in
                     let slot = ListSlot.title(item.id)
-                    HoldMenuCard(item: item) { GridPoster(item: item) }
+                    HoldMenuCard(item: item, removeFromListLast: true) { GridPoster(item: item) }
                         .overlay {
                             if editing {
                                 DragSource(id: slot.id, picture: .poster(item.posterURL)) {
