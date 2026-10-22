@@ -172,10 +172,13 @@ struct ReleaseCover: View {
     var logoHeight: CGFloat = 52
     var inset: CGFloat = 14
     var radius: CGFloat = 10
+    /// The title as text when there's no logo; off where the title is written beside the cover.
+    var titleFallback = true
     @State private var art: LoadedArt?
 
-    init(item: MediaItem, logoWidth: CGFloat = 160, logoHeight: CGFloat = 52, inset: CGFloat = 14, radius: CGFloat = 10) {
+    init(item: MediaItem, logoWidth: CGFloat = 160, logoHeight: CGFloat = 52, inset: CGFloat = 14, radius: CGFloat = 10, titleFallback: Bool = true) {
         self.item = item
+        self.titleFallback = titleFallback
         self.logoWidth = logoWidth
         self.logoHeight = logoHeight
         self.inset = inset
@@ -206,10 +209,12 @@ struct ReleaseCover: View {
                     }
                     .overlay(alignment: .bottomLeading) {
                         LogoImage(logo: art.logo, maxWidth: logoWidth, height: logoHeight, alignment: .bottomLeading) {
-                            Text(item.title)
-                                .font(logoHeight < 40 ? .subheadline.weight(.bold) : .title3.weight(.bold))
-                                .foregroundStyle(.white)
-                                .lineLimit(2)
+                            if titleFallback {
+                                Text(item.title)
+                                    .font(logoHeight < 40 ? .subheadline.weight(.bold) : .title3.weight(.bold))
+                                    .foregroundStyle(.white)
+                                    .lineLimit(2)
+                            }
                         }
                             .shadow(color: .black.opacity(0.4), radius: 8)
                             .padding(inset)

@@ -150,7 +150,7 @@ struct SearchView: View {
     private func titleRow(_ item: MediaItem) -> some View {
         HStack(spacing: 12) {
             // Cover and logo appear together, as on Downloads.
-            ReleaseCover(item: item, logoWidth: 72, logoHeight: 24, inset: 7, radius: 6)
+            ReleaseCover(item: item, logoWidth: 72, logoHeight: 24, inset: 7, radius: 6, titleFallback: false)
                 .frame(width: 130, height: 73)
             VStack(alignment: .leading, spacing: 4) {
                 Text(item.title)
