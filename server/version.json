@@ -1,6 +1,6 @@
 {
-  "build": 281,
-  "version": "1.0.281",
-  "notes": "Smoother Home scrolling past the hero glow",
+  "build": 282,
+  "version": "1.0.282",
+  "notes": "Removed the source picker",
   "ipa": "com.spotify.client.ipa"
 }

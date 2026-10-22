@@ -54,14 +54,11 @@ struct PlaybackScreen: View {
     /// Set while closing so the rotation back to portrait isn't remembered as the user's choice.
     @State private var closing = false
     @State private var rotating = false
-    /// A source picked from the player's menu; nil lets the app choose.
-    @State private var provider: String?
     var body: some View {
         ZStack {
             Color.black.ignoresSafeArea()
             if let model {
-                PlayerView(model: model, title: request.title, source: playback?.provider, sources: playback?.providers ?? [],
-                           landscape: landscape, rotating: rotating, rotate: rotate, close: close, switchSource: switchSource)
+                PlayerView(model: model, title: request.title, source: playback?.provider, landscape: landscape, rotating: rotating, rotate: rotate, close: close)
             }
             if let failure {
                 VStack(spacing: 16) {
@@ -126,12 +123,6 @@ struct PlaybackScreen: View {
         guard !closing else { return }
         PlayerOrientation.force(landscape ? .portrait : .landscape, for: request.id)
     }
-    /// Reopens the title from another source, at the same moment and with the same settings.
-    private func switchSource(_ name: String) {
-        guard !closing, name != playback?.provider else { return }
-        provider = name
-        attempt += 1
-    }
     private func close() {
         guard !closing else { return }
         closing = true
@@ -161,7 +152,7 @@ struct PlaybackScreen: View {
         let started = ContinuousClock.now
         RemoteLog.info("playback", "Opening \(request.title)")
         do {
-            let resolved = try await LocalPlayback.resolve(request, provider: provider)
+            let resolved = try await LocalPlayback.resolve(request)
             guard !Task.isCancelled, !closing else {
                 resolved.stop()
                 RemoteLog.info("playback", "\(request.title): closed before it started")

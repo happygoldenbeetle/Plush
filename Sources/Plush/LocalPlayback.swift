@@ -6,21 +6,18 @@ struct LocalPlayback: Sendable {
     let qualityURLs: [Int: URL]
     let preferredAudioLanguage: String
     let relay: MediaRelay?
-    /// The sources this title can be played from, for the player's Source menu.
-    var providers: [String] = []
     func stop() { relay?.stop() }
 
-    @MainActor static func resolve(_ request: PlaybackRequest, provider: String? = nil) async throws -> LocalPlayback {
-        if provider == nil, let offline = try await DownloadManager.shared.offlinePlayback(for: request) { return offline }
-        let (target, source) = try await resolveSource(request, provider: provider)
+    @MainActor static func resolve(_ request: PlaybackRequest) async throws -> LocalPlayback {
+        if let offline = try await DownloadManager.shared.offlinePlayback(for: request) { return offline }
+        let (target, source) = try await resolveSource(request)
         try Task.checkCancellation()
         let relay = try MediaRelay(source: source)
         do {
             let started = try await relay.start()
             try Task.checkCancellation()
             return LocalPlayback(url: started.url, provider: source.provider, qualityURLs: started.qualityURLs,
-                                 preferredAudioLanguage: target.isKorean ? (target.language.isEmpty ? "ko" : target.language) : "en", relay: relay,
-                                 providers: target.providers)
+                                 preferredAudioLanguage: target.isKorean ? (target.language.isEmpty ? "ko" : target.language) : "en", relay: relay)
         } catch { relay.stop(); throw error }
     }
 
