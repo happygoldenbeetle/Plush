@@ -34,7 +34,7 @@ struct PlushApp: App {
         }
         // iOS keeps a snapshot of the launch screen and goes on showing an old one after an
         // update. Bump this when the launch screen changes so the next launch draws it fresh.
-        let launchScreenVersion = 2
+        let launchScreenVersion = 3
         if UserDefaults.standard.integer(forKey: "PlushLaunchScreen") < launchScreenVersion {
             try? FileManager.default.removeItem(at: .libraryDirectory.appending(path: "SplashBoard"))
             UserDefaults.standard.set(launchScreenVersion, forKey: "PlushLaunchScreen")
@@ -156,7 +156,7 @@ struct RootView: View {
             if tab == .search { searchReselected += 1 }
         }
         .overlay(alignment: .bottom) {
-            // Debug readout (Settings → App), floating just above the tab bar on every tab.
+            // Debug readout (Settings â†’ App), floating just above the tab bar on every tab.
             if showMemoryMeter {
                 MemoryMeter().padding(.bottom, 92)
             }
