@@ -1,11 +1,11 @@
 import AssetKit
 import Foundation
 
-// plushicon <AppIcon.icon> <output dir>
+// plushicon <AppIcon.icon> <output dir> [catalog.xcassets]
 // Writes Assets.car, the loose home-screen PNGs and IconInfo.plist (keys to merge into Info.plist).
 let args = CommandLine.arguments
-guard args.count == 3 else {
-    print("usage: plushicon <AppIcon.icon> <output dir>")
+guard args.count == 3 || args.count == 4 else {
+    print("usage: plushicon <AppIcon.icon> <output dir> [catalog.xcassets]")
     exit(2)
 }
 let icon = URL(fileURLWithPath: args[1])
@@ -13,10 +13,11 @@ let out = URL(fileURLWithPath: args[2])
 let fm = FileManager.default
 
 // The compiler wants a catalog; an empty one is enough when the icon is the only asset.
-let catalog = fm.temporaryDirectory.appendingPathComponent("plushicon-\(UUID().uuidString).xcassets")
-try fm.createDirectory(at: catalog, withIntermediateDirectories: true)
-try Data(#"{"info":{"author":"xcode","version":1}}"#.utf8).write(to: catalog.appendingPathComponent("Contents.json"))
-defer { try? fm.removeItem(at: catalog) }
+let emptyCatalog = fm.temporaryDirectory.appendingPathComponent("plushicon-\(UUID().uuidString).xcassets")
+try fm.createDirectory(at: emptyCatalog, withIntermediateDirectories: true)
+try Data(#"{"info":{"author":"xcode","version":1}}"#.utf8).write(to: emptyCatalog.appendingPathComponent("Contents.json"))
+defer { try? fm.removeItem(at: emptyCatalog) }
+let catalog = args.count == 4 ? URL(fileURLWithPath: args[3]) : emptyCatalog
 
 let name = icon.deletingPathExtension().lastPathComponent
 let result = try await XCAssetCompiler(deploymentTarget: "26.0").compile(

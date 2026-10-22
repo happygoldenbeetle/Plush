@@ -23,4 +23,5 @@ cp Tool/Patches/*.swift "$deps/AssetKit/Sources/AssetKit/IconComposer/"
 sed -i 's#^\( *\)applyRim(&canvas, uncovered: covered, dark: appearance == .dark, systemBackground: system)#\1_ = system // Plush: rim disabled#' \
   "$deps/AssetKit/Sources/AssetKit/IconComposer/GlassRender.swift"
 swift build -c release --package-path Tool --scratch-path "$deps/build"
-"$deps/build/release/plushicon" AppIcon.icon Compiled
+# Catalog.xcassets holds the launch screen's background color.
+"$deps/build/release/plushicon" AppIcon.icon Compiled Catalog.xcassets

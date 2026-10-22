@@ -7,6 +7,8 @@ struct PlushApp: App {
     @State private var updates: UpdateService
     @State private var myList: MyList
     @State private var homeFeeds: HomeFeeds
+    /// The opening animation, once per launch.
+    @State private var showSplash = true
     @Environment(\.scenePhase) private var scenePhase
 
     init() {
@@ -42,6 +44,9 @@ struct PlushApp: App {
                 .environment(myList)
                 .environment(homeFeeds)
                 .preferredColorScheme(.dark)
+                .overlay {
+                    if showSplash { LaunchSplash { showSplash = false } }
+                }
                 .onChange(of: scenePhase, initial: true) { _, phase in
                     // Send waiting logs before iOS suspends the app.
                     if phase == .background { Task { await RemoteLog.shared.flush() } }

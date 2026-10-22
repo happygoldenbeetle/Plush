@@ -17,6 +17,11 @@
 	</dict>
 	<key>NSLocalNetworkUsageDescription</key>
 	<string>Plush connects to your computer to install app updates.</string>
+	<key>UILaunchScreen</key>
+	<dict>
+		<key>UIColorName</key>
+		<string>LaunchBackground</string>
+	</dict>
 	<key>UISupportedInterfaceOrientations</key>
 	<array>
 		<string>UIInterfaceOrientationPortrait</string>
