@@ -218,7 +218,7 @@ struct HoldMenuCard<Card: View>: UIViewRepresentable {
                     Task { @MainActor in
                         let seasons = (try? await TMDB.details(item))?.seasons ?? []
                         let actions = seasons.map { season in
-                            UIAction(title: seasons.count == 1 ? "Download Season" : season.name,
+                            UIAction(title: seasons.count == 1 ? "Download" : season.name,
                                      image: seasons.count == 1 ? image : nil) { _ in
                                 Self.downloadSeason(season.seasonNumber, of: item)
                             }
