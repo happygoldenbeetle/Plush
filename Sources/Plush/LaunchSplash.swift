@@ -11,7 +11,7 @@ struct LaunchSplash: View {
     @State private var blinking = false
     @State private var leaving = false
 
-    /// The icon's background.
+    /// The icon's pink, drawn on black as on the icon.
     static let pink = Color(red: 1, green: 0.42, blue: 0.53)
     /// Seconds from setting off until the pieces meet.
     private static let meet = 0.36
@@ -30,10 +30,10 @@ struct LaunchSplash: View {
             let push = 0.12 * x
 
             ZStack {
-                Self.pink
+                Color.black
                 ZStack {
                     PlushWordmark()
-                        .fill(.white)
+                        .fill(Self.pink)
                         .frame(width: wordWidth, height: wordHeight)
                         .keyframeAnimator(initialValue: Motion(), trigger: started) { view, motion in
                             view
@@ -129,16 +129,16 @@ private struct WinkFace: View {
         let line = StrokeStyle(lineWidth: 0.19 * x, lineCap: .round)
         ZStack {
             Circle()
-                .fill(.white)
+                .fill(LaunchSplash.pink)
                 .frame(width: 0.36 * x, height: 0.36 * x)
                 .scaleEffect(x: 1, y: blinking ? 0.12 : 1)
                 .offset(x: -0.46 * x, y: -0.23 * x)
             Arc(from: 200, to: 340)
-                .stroke(.white, style: line)
+                .stroke(LaunchSplash.pink, style: line)
                 .frame(width: 0.44 * x, height: 0.44 * x)
                 .offset(x: 0.46 * x, y: -0.13 * x)
             Arc(from: 35, to: 145)
-                .stroke(.white, style: line)
+                .stroke(LaunchSplash.pink, style: line)
                 .frame(width: 0.7 * x, height: 0.7 * x)
                 .offset(y: -0.03 * x)
         }
