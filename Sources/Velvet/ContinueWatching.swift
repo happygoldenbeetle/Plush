@@ -120,8 +120,15 @@ final class WatchProgress {
         save()
     }
 
+    /// Puts progress from the account in place of this phone's.
+    func replace(_ entries: [Entry]) {
+        self.entries = Array(entries.sorted { $0.updated > $1.updated }.prefix(Self.limit))
+        save()
+    }
+
     private func save() {
         UserDefaults.standard.set(try? JSONEncoder().encode(entries), forKey: Self.key)
+        AccountSync.shared.noteChange()
     }
 }
 

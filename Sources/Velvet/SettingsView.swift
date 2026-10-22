@@ -24,6 +24,8 @@ struct SettingsView: View {
     var body: some View {
         NavigationStack {
             List {
+                AccountSection()
+
                 Section("Appearance") {
                     ColorPicker("Tab bar color", selection: pickedColor, supportsOpacity: false)
                     Toggle("Show tab labels", isOn: $showTabLabels)

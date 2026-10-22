@@ -80,6 +80,7 @@ final class MyList {
         if let data = try? JSONEncoder().encode(list) {
             UserDefaults.standard.set(data, forKey: key)
         }
+        AccountSync.shared.noteChange()
     }
 
     func contains(_ item: MediaItem) -> Bool {
@@ -222,6 +223,18 @@ final class MyList {
     private func storeArrangement() {
         if let data = try? JSONEncoder().encode(folders) { UserDefaults.standard.set(data, forKey: Self.foldersKey) }
         if let data = try? JSONEncoder().encode(layout) { UserDefaults.standard.set(data, forKey: Self.layoutKey) }
+        AccountSync.shared.noteChange()
+    }
+
+    /// Puts a library from the account in place of this phone's.
+    func replace(items: [MediaItem], watched: [MediaItem], folders: [ListFolder], layout: [ListSlot]) {
+        self.items = items
+        self.watched = watched
+        self.folders = folders
+        self.layout = layout
+        save()
+        Self.write(watched, Self.watchedKey)
+        arrange()
     }
 
     private static func decode<T: Decodable>(_ type: T.Type, _ key: String) -> T? {

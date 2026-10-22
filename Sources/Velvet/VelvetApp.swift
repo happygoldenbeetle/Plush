@@ -39,6 +39,8 @@ struct VelvetApp: App {
                 .onChange(of: scenePhase, initial: true) { _, phase in
                     // Send waiting logs before iOS suspends the app.
                     if phase == .background { Task { await RemoteLog.shared.flush() } }
+                    // Pick up another phone's changes on opening; send this one's on leaving.
+                    if phase == .active || phase == .background { Task { await AccountSync.shared.sync() } }
                     // Look for a new build whenever the app comes to the foreground.
                     guard phase == .active else { return }
                     DownloadManager.shared.processQueue()
