@@ -19,5 +19,8 @@ if [ ! -d "$deps/AssetKit" ]; then
 fi
 
 cp Tool/Patches/*.swift "$deps/AssetKit/Sources/AssetKit/IconComposer/"
+# No baked-in edge rim on the pre-rendered copies; iOS draws its own on the live icon.
+sed -i 's#^\( *\)applyRim(&canvas, uncovered: covered, dark: appearance == .dark, systemBackground: system)#\1_ = system // Plush: rim disabled#' \
+  "$deps/AssetKit/Sources/AssetKit/IconComposer/GlassRender.swift"
 swift build -c release --package-path Tool --scratch-path "$deps/build"
 "$deps/build/release/plushicon" AppIcon.icon Compiled
