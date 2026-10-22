@@ -1,6 +1,6 @@
 {
-  "build": 291,
-  "version": "1.0.291",
-  "notes": "No title text on search covers without a logo",
+  "build": 292,
+  "version": "1.0.292",
+  "notes": "Hero also skips anime made in Japan",
   "ipa": "com.spotify.client.ipa"
 }

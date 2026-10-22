@@ -153,11 +153,13 @@ enum TMDB {
     }
 
     /// Fetches a TMDB list endpoint. `type` is required for endpoints whose results lack `media_type`.
-    /// `skipAnime` leaves out Japanese animation.
+    /// `skipAnime` leaves out Japanese animation: in Japanese, or made in Japan (Cyberpunk:
+    /// Edgerunners is listed as English).
     static func list(_ path: String, _ params: [String: String] = [:], type: MediaType? = nil, skipAnime: Bool = false) async throws -> [MediaItem] {
         let page: Page = try await get(path, params)
         return page.results
-            .filter { !skipAnime || !($0.originalLanguage == "ja" && ($0.genreIds ?? []).contains(16)) }
+            .filter { !skipAnime || !(($0.genreIds ?? []).contains(16)
+                && ($0.originalLanguage == "ja" || ($0.originCountry ?? []).contains("JP"))) }
             .compactMap { $0.item(defaultType: type) }
     }
 
@@ -258,6 +260,7 @@ private struct RawItem: Decodable, Sendable {
     let firstAirDate: String?
     let genreIds: [Int]?
     let originalLanguage: String?
+    let originCountry: [String]?
 
     func item(defaultType: MediaType?) -> MediaItem? {
         // search/multi also returns people; skip anything that isn't a movie or show.
