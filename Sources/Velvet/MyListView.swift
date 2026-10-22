@@ -138,22 +138,26 @@ struct MyListView: View {
         case .folder(let id):
             if let folder = myList.folder(id) {
                 let items = myList.items(in: folder)
-                if naming == id {
-                    FolderTile(folder: folder, items: items, highlighted: arranger.folderTarget == id, naming: true) { name in
-                        myList.rename(id, to: name)
-                        naming = nil
-                    }
-                } else {
+                // The stack and the name apart: renaming turns only the name into a field, while
+                // the stack stays the same view. (Swapping the whole tile for one that could take
+                // typing made it blink.)
+                VStack(spacing: 0) {
                     // Tap to open; hold for Rename and Delete over a bigger look at it.
                     DownloadHoldCard(title: folder.name, open: { path.append(FolderRoute(id: id)) }) {
                         folderMenu(id)
                     } card: {
-                        FolderTile(folder: folder, items: items, highlighted: arranger.folderTarget == id)
+                        FolderTile(folder: folder, items: items, highlighted: arranger.folderTarget == id, part: .stack)
                     } preview: {
                         FolderTile(folder: folder, items: items)
                             .frame(width: 180)
                             .padding(16)
                     }
+                    FolderTile(folder: folder, items: items, naming: naming == id, part: .name) { name in
+                        myList.rename(id, to: name)
+                        naming = nil
+                    }
+                    .onTapGesture { if naming != id { path.append(FolderRoute(id: id)) } }
+                    .accessibilityHidden(naming != id)
                 }
             }
         }
@@ -177,7 +181,7 @@ struct MyListView: View {
                 // After the menu has closed, so the name field can take the keyboard.
                 Task {
                     try? await Task.sleep(for: .milliseconds(350))
-                    withAnimation(.snappy) { naming = id }
+                    naming = id
                 }
             },
             // Its titles stay on My List, where the folder was.
@@ -410,47 +414,59 @@ private struct FolderTile: View {
     var highlighted = false
     /// Just made: the name is a field, ready to type.
     var naming = false
+    /// The whole tile, or just its stack or its name (My List holds the stack and names apart).
+    var part: Part = .whole
     var named: (String) -> Void = { _ in }
+
+    enum Part { case whole, stack, name }
 
     var body: some View {
         VStack(spacing: 0) {
-            Color.clear
-                .aspectRatio(2 / 3, contentMode: .fit)
-                .overlay {
-                    GeometryReader { proxy in
-                        let width = proxy.size.width
-                        ZStack {
-                            ForEach(FolderStack.shown(items.count).reversed(), id: \.self) { index in
-                                let card = FolderStack.cards[index]
-                                self.card(index)
-                                    .scaleEffect(card.scale)
-                                    .rotationEffect(.degrees(card.tilt))
-                                    .offset(x: card.shift.width * width, y: card.shift.height * width)
-                            }
-                        }
-                        .frame(width: proxy.size.width, height: proxy.size.height)
-                    }
-                }
-                .scaleEffect(highlighted ? 1.06 : 1)
-                .animation(.snappy, value: highlighted)
-            Group {
-                if naming {
-                    FolderNameField(name: folder.name, done: named)
-                } else {
-                    Text(folder.name)
-                        .font(.caption.weight(.medium))
-                        .foregroundStyle(.white)
-                }
-            }
-            .lineLimit(1)
-            .multilineTextAlignment(.center)
-            .frame(maxWidth: .infinity)
-            .frame(height: FolderStack.label, alignment: .bottom)
+            if part != .name { stack }
+            if part != .stack { name }
         }
         .contentShape(.rect)
         .accessibilityElement(children: naming ? .contain : .ignore)
         .accessibilityLabel("\(folder.name), folder, \(items.count) titles")
         .accessibilityAddTraits(.isButton)
+    }
+
+    private var stack: some View {
+        Color.clear
+            .aspectRatio(2 / 3, contentMode: .fit)
+            .overlay {
+                GeometryReader { proxy in
+                    let width = proxy.size.width
+                    ZStack {
+                        ForEach(FolderStack.shown(items.count).reversed(), id: \.self) { index in
+                            let card = FolderStack.cards[index]
+                            self.card(index)
+                                .scaleEffect(card.scale)
+                                .rotationEffect(.degrees(card.tilt))
+                                .offset(x: card.shift.width * width, y: card.shift.height * width)
+                        }
+                    }
+                    .frame(width: proxy.size.width, height: proxy.size.height)
+                }
+            }
+            .scaleEffect(highlighted ? 1.06 : 1)
+            .animation(.snappy, value: highlighted)
+    }
+
+    private var name: some View {
+        Group {
+            if naming {
+                FolderNameField(name: folder.name, done: named)
+            } else {
+                Text(folder.name)
+                    .font(.caption.weight(.medium))
+                    .foregroundStyle(.white)
+            }
+        }
+        .lineLimit(1)
+        .multilineTextAlignment(.center)
+        .frame(maxWidth: .infinity)
+        .frame(height: FolderStack.label, alignment: .bottom)
     }
 
     private func card(_ index: Int) -> some View {
