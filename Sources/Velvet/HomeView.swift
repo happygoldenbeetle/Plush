@@ -297,9 +297,11 @@ struct HeroCarousel<Hero: HeroContent, Page: View, Actions: View>: View {
                                             .overlay(Color.black.opacity(0.2))
                                             .mask {
                                                 LinearGradient(stops: [
-                                                    .init(color: .clear, location: 0.38),
-                                                    .init(color: .black.opacity(0.6), location: 0.58),
-                                                    .init(color: .black, location: 0.78),
+                                                    // Only where the artwork is already fading
+                                                    // out, so the picture itself stays sharp.
+                                                    .init(color: .clear, location: 0.6),
+                                                    .init(color: .black.opacity(0.5), location: 0.72),
+                                                    .init(color: .black, location: 0.86),
                                                 ], startPoint: .top, endPoint: .bottom)
                                             }
                                             .transition(.opacity)
