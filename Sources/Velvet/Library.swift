@@ -296,8 +296,8 @@ enum Category: String, CaseIterable, Identifiable, Sendable {
         case .all: [
             RowSpec(title: "Top 10 Movies in Pakistan", ranked: true) { try await NetflixTop10.movies() },
             RowSpec(title: "Top 10 Shows in Pakistan", ranked: true) { try await NetflixTop10.shows() },
-            RowSpec(title: "New on Netflix") { try await Self.newOnNetflix() },
-            RowSpec(title: "Only on Netflix") { try await Self.onlyOnNetflix() },
+            RowSpec(title: "New Releases") { try await Self.newOnNetflix() },
+            RowSpec(title: "Streaming Originals") { try await Self.onlyOnNetflix() },
             RowSpec(title: "Pakistani Dramas") { try await Self.pakistaniDramas() },
             RowSpec(title: "Bollywood Movies") { try await Self.netflix(.movie, ["with_original_language": "hi", "vote_count.gte": "20"]) },
             RowSpec(title: "Bingeworthy TV Shows") { try await Self.netflix(.tv, ["vote_average.gte": "8", "vote_count.gte": "500"]) },
@@ -312,7 +312,7 @@ enum Category: String, CaseIterable, Identifiable, Sendable {
         ]
         case .movies: [
             RowSpec(title: "Top 10 Movies in Pakistan", ranked: true) { try await NetflixTop10.movies() },
-            RowSpec(title: "New on Netflix") { try await Self.newOnNetflix(.movie) },
+            RowSpec(title: "New Releases") { try await Self.newOnNetflix(.movie) },
             RowSpec(title: "Bollywood Movies") { try await Self.netflix(.movie, ["with_original_language": "hi", "vote_count.gte": "20"]) },
             RowSpec(title: "Hollywood Movies") { try await Self.netflix(.movie, ["with_original_language": "en", "vote_count.gte": "300"]) },
             RowSpec(title: "Action & Adventure") { try await Self.netflix(.movie, ["with_genres": "28", "vote_count.gte": "100"]) },
@@ -326,8 +326,8 @@ enum Category: String, CaseIterable, Identifiable, Sendable {
         ]
         case .shows: [
             RowSpec(title: "Top 10 Shows in Pakistan", ranked: true) { try await NetflixTop10.shows() },
-            RowSpec(title: "New on Netflix") { try await Self.newOnNetflix(.tv) },
-            RowSpec(title: "Only on Netflix") { try await Self.onlyOnNetflix() },
+            RowSpec(title: "New Releases") { try await Self.newOnNetflix(.tv) },
+            RowSpec(title: "Streaming Originals") { try await Self.onlyOnNetflix() },
             RowSpec(title: "Pakistani Dramas") { try await Self.pakistaniDramas() },
             RowSpec(title: "Indian TV Shows") { try await Self.netflix(.tv, ["with_origin_country": "IN"]) },
             RowSpec(title: "Korean TV Shows") { try await Self.netflix(.tv, ["with_origin_country": "KR", "vote_count.gte": "20"]) },
