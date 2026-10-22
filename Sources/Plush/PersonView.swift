@@ -12,6 +12,8 @@ enum PersonCache {
         people[id] = details
         return details
     }
+
+    static func removeAll() { people = [:] }
 }
 
 /// A cast or crew member's page: photo, who they are, a short biography, then everything they're

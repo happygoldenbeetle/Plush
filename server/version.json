@@ -1,6 +1,6 @@
 {
-  "build": 286,
-  "version": "1.0.286",
-  "notes": "Hero frosting lower",
+  "build": 287,
+  "version": "1.0.287",
+  "notes": "Clear Cache on the Home Screen icon",
   "ipa": "com.spotify.client.ipa"
 }

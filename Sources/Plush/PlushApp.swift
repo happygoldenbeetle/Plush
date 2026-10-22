@@ -75,6 +75,12 @@ struct PlushApp: App {
                     DownloadManager.shared.processQueue()
                     if UpdateService.checksAutomatically { Task { await updates.checkForUpdates() } }
                 }
+                // Clear Cache from the Home Screen icon: Home loads afresh.
+                .onChange(of: QuickActions.shared.cacheCleared) {
+                    for category in Category.allCases where !homeFeeds.feed(for: category).rows.isEmpty {
+                        Task { await homeFeeds.feed(for: category).load() }
+                    }
+                }
         }
     }
 }

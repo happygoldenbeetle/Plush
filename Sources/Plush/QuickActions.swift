@@ -11,12 +11,17 @@ final class QuickActions {
 
     /// The tab an action asked for, until RootView switches to it.
     var requested: RootView.TabID?
+    /// Bumped by Clear Cache, so Home reloads what it's showing.
+    var cacheCleared = 0
+    private static let clearCacheType = "plush.clearCache"
 
     static func install() {
         UIApplication.shared.shortcutItems = [
             item(.search, "Search", symbol: "magnifyingglass"),
             item(.myList, "My List", symbol: "bookmark"),
             item(.downloads, "Downloads", symbol: "arrow.down.circle"),
+            UIApplicationShortcutItem(type: clearCacheType, localizedTitle: "Clear Cache", localizedSubtitle: nil,
+                                      icon: UIApplicationShortcutIcon(systemImageName: "trash")),
         ]
     }
 
@@ -27,10 +32,26 @@ final class QuickActions {
 
     /// False for an action that isn't Plush's (one of Spotify's, from before these replaced them).
     func handle(_ item: UIApplicationShortcutItem) -> Bool {
+        if item.type == Self.clearCacheType {
+            Self.clearCache()
+            cacheCleared += 1
+            return true
+        }
         let tabs: [RootView.TabID] = [.search, .myList, .downloads]
         guard let tab = tabs.first(where: { item.type == "plush.\($0)" }) else { return false }
         requested = tab
         return true
+    }
+
+    /// Pictures, TMDB answers and saved Home rows. Downloads, My List, progress and settings stay.
+    private static func clearCache() {
+        ImageLoader.session.configuration.urlCache?.removeAllCachedResponses()
+        URLCache.shared.removeAllCachedResponses()
+        ImageCache.removeAll()
+        PersonCache.removeAll()
+        let caches = FileManager.default.urls(for: .cachesDirectory, in: .userDomainMask)[0]
+        try? FileManager.default.removeItem(at: caches.appending(path: "Feeds", directoryHint: .isDirectory))
+        RemoteLog.info("cache", "Cleared from the Home Screen")
     }
 }
 
