@@ -149,9 +149,9 @@ struct SearchView: View {
 
     private func titleRow(_ item: MediaItem) -> some View {
         HStack(spacing: 12) {
-            RemoteImage(url: TMDB.image(item.backdropPath, size: "w300"), fallbackText: item.title)
+            // Cover and logo appear together, as on Downloads.
+            ReleaseCover(item: item, logoWidth: 72, logoHeight: 24, inset: 7, radius: 6)
                 .frame(width: 130, height: 73)
-                .clipShape(.rect(cornerRadius: 6))
             VStack(alignment: .leading, spacing: 4) {
                 Text(item.title)
                     .font(.subheadline.weight(.semibold))

@@ -1,6 +1,6 @@
 {
-  "build": 288,
-  "version": "1.0.288",
-  "notes": "Clear Cache asks first",
+  "build": 289,
+  "version": "1.0.289",
+  "notes": "Search covers show title logos; plainer Clear Cache prompt",
   "ipa": "com.spotify.client.ipa"
 }

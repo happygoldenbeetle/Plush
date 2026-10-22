@@ -81,8 +81,6 @@ struct PlushApp: App {
                 )) {
                     Button("Clear", role: .destructive) { QuickActions.shared.clearCache() }
                     Button("Cancel", role: .cancel) {}
-                } message: {
-                    Text("Saved pictures and Home rows are removed. Downloads, My List and progress stay.")
                 }
                 // Clear Cache from the Home Screen icon: Home loads afresh.
                 .onChange(of: QuickActions.shared.cacheCleared) {
