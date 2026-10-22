@@ -1,7 +1,7 @@
 import SwiftUI
 
-/// Settings › Account: signed out, a way in; signed in, who it is, when it last synced, Sync Now
-/// and Sign Out.
+/// Settings › Account: signed out, a way in; signed in, who it is and Sign Out. Syncing needs no
+/// button: changes go up as they're made and come down as Firebase announces them.
 struct AccountSection: View {
     @State private var account = AccountSync.shared
     @State private var confirmingSignOut = false
@@ -10,16 +10,6 @@ struct AccountSection: View {
         Section {
             if let email = account.email {
                 LabeledContent("Signed in as", value: email)
-                Button {
-                    Task { await account.sync() }
-                } label: {
-                    HStack {
-                        Label("Sync Now", systemImage: "arrow.triangle.2.circlepath")
-                        Spacer()
-                        if account.status == .syncing { ProgressView() }
-                    }
-                }
-                .disabled(account.status == .syncing)
                 Button("Sign Out", role: .destructive) { confirmingSignOut = true }
                     .confirmationDialog("Sign out?", isPresented: $confirmingSignOut, titleVisibility: .visible) {
                         Button("Sign Out", role: .destructive) { account.signOut() }

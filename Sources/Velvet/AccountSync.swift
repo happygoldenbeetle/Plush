@@ -32,6 +32,8 @@ final class AccountSync {
     @ObservationIgnored private var applying = false
     @ObservationIgnored private var pushTask: Task<Void, Never>?
     @ObservationIgnored private var syncTask: Task<Void, Never>?
+    @ObservationIgnored private var syncAgain = false
+    @ObservationIgnored private var listenTask: Task<Void, Never>?
 
     private static let emailKey = "VelvetAccountEmail"
     private static let userKey = "VelvetAccountUser"
@@ -76,6 +78,7 @@ final class AccountSync {
         lastSynced = 0
         dirty = false
         await sync()
+        listen()
     }
 
     func sendPasswordReset(to email: String) async throws {
@@ -88,6 +91,7 @@ final class AccountSync {
     /// Signs out; what's on the phone stays.
     func signOut() {
         pushTask?.cancel()
+        stopListening()
         Keychain.set(nil, for: Self.refreshKey)
         UserDefaults.standard.removeObject(forKey: Self.userKey)
         UserDefaults.standard.removeObject(forKey: Self.emailKey)
@@ -135,11 +139,70 @@ final class AccountSync {
     /// changed it, sends this phone's if it changed, and combines the two if both did.
     func sync() async {
         guard isSignedIn else { return }
-        if let syncTask { return await syncTask.value }
-        let task = Task { await runSync() }
-        syncTask = task
-        await task.value
-        syncTask = nil
+        // One at a time; asked again meanwhile (another phone's change arriving), it runs once more.
+        if let syncTask {
+            syncAgain = true
+            return await syncTask.value
+        }
+        repeat {
+            syncAgain = false
+            let task = Task { await runSync() }
+            syncTask = task
+            await task.value
+            syncTask = nil
+        } while syncAgain && isSignedIn
+    }
+
+    // MARK: Listening
+
+    /// Keeps a stream open to the account's document while the app is open: Firebase sends an
+    /// event whenever it changes (another phone saved something), and this phone syncs at once.
+    /// iOS closes it in the background; opening the app syncs and listens again.
+    func listen() {
+        guard isSignedIn, listenTask == nil else { return }
+        listenTask = Task {
+            while !Task.isCancelled, isSignedIn {
+                do { try await stream() } catch {}
+                guard !Task.isCancelled else { return }
+                // Dropped (no signal, or the token ran out): wait a little and reconnect.
+                try? await Task.sleep(for: .seconds(5))
+            }
+        }
+    }
+
+    func stopListening() {
+        listenTask?.cancel()
+        listenTask = nil
+    }
+
+    /// One connection, read until it ends. Firebase's events are Server-Sent Events: an
+    /// "event: …" line, then a "data: …" line. The first "put" is the document as it is now.
+    private func stream() async throws {
+        guard let userID else { throw SyncError.signedOut }
+        let token = try await token()
+        var request = URLRequest(url: Self.database.appending(path: "users/\(userID).json").appending(queryItems: [URLQueryItem(name: "auth", value: token)]))
+        request.setValue("text/event-stream", forHTTPHeaderField: "Accept")
+        // Firebase sends a keep-alive every 30 seconds, so silence for longer means it's gone.
+        request.timeoutInterval = 75
+        let (bytes, response) = try await URLSession.shared.bytes(for: request)
+        guard (response as? HTTPURLResponse)?.statusCode == 200 else { throw SyncError.firebase("Stream refused") }
+        var event = ""
+        for try await line in bytes.lines {
+            if line.hasPrefix("event:") {
+                event = line.dropFirst(6).trimmingCharacters(in: .whitespaces)
+            } else if line.hasPrefix("data:") {
+                switch event {
+                case "put", "patch":
+                    Task { await sync() }
+                case "auth_revoked", "cancel":
+                    // The hour's token ran out (or access was lost): reconnect with a new one.
+                    idToken = nil
+                    return
+                default:
+                    break
+                }
+            }
+        }
     }
 
     private func runSync() async {
