@@ -248,6 +248,35 @@ enum Category: String, CaseIterable, Identifiable, Sendable {
     private static let animeTV = ["with_genres": "16", "with_original_language": "ja"]
     private static let animeMovie = ["with_genres": "16", "with_original_language": "ja"]
 
+    /// What's on Netflix in Pakistan matching `filters`, most popular first.
+    private static func netflix(_ type: MediaType, _ filters: [String: String], sort: String = "popularity.desc") async throws -> [MediaItem] {
+        let path = type == .movie ? "/discover/movie" : "/discover/tv"
+        return try await TMDB.list(path, filters.merging(["with_watch_providers": "8", "watch_region": "PK", "sort_by": sort]) { $1 }, type: type)
+    }
+
+    /// The newest films and series on Netflix in Pakistan (out already, with a few votes, so it's
+    /// not unreleased or obscure titles), films and series alternating when both are wanted.
+    private static func newOnNetflix(_ only: MediaType? = nil) async throws -> [MediaItem] {
+        let today = Date.now.formatted(.iso8601.year().month().day())
+        async let movies = only == .tv ? [] : netflix(.movie, ["primary_release_date.lte": today, "vote_count.gte": "10"], sort: "primary_release_date.desc")
+        async let shows = only == .movie ? [] : netflix(.tv, ["first_air_date.lte": today, "vote_count.gte": "5"], sort: "first_air_date.desc")
+        let (films, series) = try await (movies, shows)
+        return (0..<max(films.count, series.count)).flatMap { index in
+            [films.indices.contains(index) ? films[index] : nil, series.indices.contains(index) ? series[index] : nil].compactMap { $0 }
+        }
+    }
+
+    /// Netflix's own series, from the last decade and well known (older and licensed ones are
+    /// listed under Netflix too).
+    private static func onlyOnNetflix() async throws -> [MediaItem] {
+        try await TMDB.list("/discover/tv", ["with_networks": "213", "first_air_date.gte": "2016-01-01", "vote_count.gte": "200", "sort_by": "popularity.desc"], type: .tv)
+    }
+
+    /// Pakistan's own dramas, wherever they're shown (Netflix carries few).
+    private static func pakistaniDramas() async throws -> [MediaItem] {
+        try await TMDB.list("/discover/tv", ["with_origin_country": "PK", "with_genres": "18", "sort_by": "popularity.desc"], type: .tv)
+    }
+
     /// Where the hero banner is picked from.
     var heroSource: RowSpec {
         switch self {
@@ -262,57 +291,50 @@ enum Category: String, CaseIterable, Identifiable, Sendable {
 
     var rows: [RowSpec] {
         switch self {
+        // As Netflix's home in Pakistan: its Top 10s, what's new, its originals, then what's on
+        // Netflix there by kind (`netflix` keeps a list to Netflix's Pakistan catalogue).
         case .all: [
             RowSpec(title: "Top 10 Movies in Pakistan", ranked: true) { try await NetflixTop10.movies() },
             RowSpec(title: "Top 10 Shows in Pakistan", ranked: true) { try await NetflixTop10.shows() },
-            RowSpec(title: "Trending Now") { try await TMDB.list("/trending/all/week") },
-            RowSpec(title: "Popular Movies") { try await TMDB.list("/movie/popular", type: .movie) },
-            RowSpec(title: "Popular TV Shows") { try await TMDB.list("/tv/popular", type: .tv) },
-            RowSpec(title: "Action Movies") {
-                try await TMDB.list("/discover/movie", ["with_genres": "28", "sort_by": "popularity.desc", "vote_count.gte": "200"], type: .movie)
-            },
-            RowSpec(title: "K-Dramas") {
-                try await TMDB.list("/discover/tv", ["with_origin_country": "KR", "with_genres": "18", "sort_by": "popularity.desc", "vote_count.gte": "100"], type: .tv)
-            },
-            RowSpec(title: "Anime Spotlight") {
-                try await TMDB.list("/discover/tv", Self.animeTV.merging(["sort_by": "popularity.desc"]) { $1 }, type: .tv)
-            },
-            RowSpec(title: "Critically Acclaimed Movies") { try await TMDB.list("/movie/top_rated", type: .movie) },
-            RowSpec(title: "Critically Acclaimed Shows") { try await TMDB.list("/tv/top_rated", type: .tv) },
+            RowSpec(title: "New on Netflix") { try await Self.newOnNetflix() },
+            RowSpec(title: "Only on Netflix") { try await Self.onlyOnNetflix() },
+            RowSpec(title: "Pakistani Dramas") { try await Self.pakistaniDramas() },
+            RowSpec(title: "Bollywood Movies") { try await Self.netflix(.movie, ["with_original_language": "hi", "vote_count.gte": "20"]) },
+            RowSpec(title: "Bingeworthy TV Shows") { try await Self.netflix(.tv, ["vote_average.gte": "8", "vote_count.gte": "500"]) },
+            RowSpec(title: "Hollywood Movies") { try await Self.netflix(.movie, ["with_original_language": "en", "vote_count.gte": "300"]) },
+            RowSpec(title: "Korean TV Shows") { try await Self.netflix(.tv, ["with_origin_country": "KR", "vote_count.gte": "20"]) },
+            RowSpec(title: "Anime") { try await Self.netflix(.tv, Self.animeTV) },
+            RowSpec(title: "Thriller Movies") { try await Self.netflix(.movie, ["with_genres": "53", "vote_count.gte": "100"]) },
+            RowSpec(title: "Comedies") { try await Self.netflix(.movie, ["with_genres": "35", "vote_count.gte": "100"]) },
+            RowSpec(title: "Romantic Movies") { try await Self.netflix(.movie, ["with_genres": "10749", "vote_count.gte": "100"]) },
+            RowSpec(title: "Kids & Family") { try await Self.netflix(.movie, ["with_genres": "10751", "vote_count.gte": "100"]) },
+            RowSpec(title: "Critically Acclaimed Movies") { try await Self.netflix(.movie, ["vote_count.gte": "2000"], sort: "vote_average.desc") },
         ]
         case .movies: [
             RowSpec(title: "Top 10 Movies in Pakistan", ranked: true) { try await NetflixTop10.movies() },
-            RowSpec(title: "Popular Movies") { try await TMDB.list("/movie/popular", type: .movie) },
-            RowSpec(title: "Now Playing") { try await TMDB.list("/movie/now_playing", type: .movie) },
-            RowSpec(title: "Top Rated") { try await TMDB.list("/movie/top_rated", type: .movie) },
-            RowSpec(title: "Action Hits") {
-                try await TMDB.list("/discover/movie", ["with_genres": "28", "sort_by": "popularity.desc", "vote_count.gte": "200"], type: .movie)
-            },
-            RowSpec(title: "Crime Thrillers") {
-                try await TMDB.list("/discover/movie", ["with_genres": "80,53", "sort_by": "popularity.desc", "vote_count.gte": "200"], type: .movie)
-            },
-            RowSpec(title: "Sci-Fi Adventures") {
-                try await TMDB.list("/discover/movie", ["with_genres": "878,12", "sort_by": "popularity.desc", "vote_count.gte": "200"], type: .movie)
-            },
-            RowSpec(title: "Comedies") {
-                try await TMDB.list("/discover/movie", ["with_genres": "35", "sort_by": "popularity.desc", "vote_count.gte": "200"], type: .movie)
-            },
+            RowSpec(title: "New on Netflix") { try await Self.newOnNetflix(.movie) },
+            RowSpec(title: "Bollywood Movies") { try await Self.netflix(.movie, ["with_original_language": "hi", "vote_count.gte": "20"]) },
+            RowSpec(title: "Hollywood Movies") { try await Self.netflix(.movie, ["with_original_language": "en", "vote_count.gte": "300"]) },
+            RowSpec(title: "Action & Adventure") { try await Self.netflix(.movie, ["with_genres": "28", "vote_count.gte": "100"]) },
+            RowSpec(title: "Thriller Movies") { try await Self.netflix(.movie, ["with_genres": "53", "vote_count.gte": "100"]) },
+            RowSpec(title: "Comedies") { try await Self.netflix(.movie, ["with_genres": "35", "vote_count.gte": "100"]) },
+            RowSpec(title: "Romantic Movies") { try await Self.netflix(.movie, ["with_genres": "10749", "vote_count.gte": "100"]) },
+            RowSpec(title: "Horror Movies") { try await Self.netflix(.movie, ["with_genres": "27", "vote_count.gte": "100"]) },
+            RowSpec(title: "Sci-Fi Movies") { try await Self.netflix(.movie, ["with_genres": "878", "vote_count.gte": "100"]) },
+            RowSpec(title: "Kids & Family") { try await Self.netflix(.movie, ["with_genres": "10751", "vote_count.gte": "100"]) },
+            RowSpec(title: "Critically Acclaimed Movies") { try await Self.netflix(.movie, ["vote_count.gte": "2000"], sort: "vote_average.desc") },
         ]
         case .shows: [
             RowSpec(title: "Top 10 Shows in Pakistan", ranked: true) { try await NetflixTop10.shows() },
-            RowSpec(title: "Popular TV Shows") { try await TMDB.list("/tv/popular", type: .tv) },
-            RowSpec(title: "Airing Today") { try await TMDB.list("/tv/airing_today", type: .tv) },
-            RowSpec(title: "On The Air") { try await TMDB.list("/tv/on_the_air", type: .tv) },
-            RowSpec(title: "Top Rated") { try await TMDB.list("/tv/top_rated", type: .tv) },
-            RowSpec(title: "K-Dramas") {
-                try await TMDB.list("/discover/tv", ["with_origin_country": "KR", "with_genres": "18", "sort_by": "popularity.desc", "vote_count.gte": "100"], type: .tv)
-            },
-            RowSpec(title: "Crime Series") {
-                try await TMDB.list("/discover/tv", ["with_genres": "80", "sort_by": "popularity.desc", "vote_count.gte": "100"], type: .tv)
-            },
-            RowSpec(title: "Sci-Fi & Fantasy") {
-                try await TMDB.list("/discover/tv", ["with_genres": "10765", "sort_by": "popularity.desc", "vote_count.gte": "100"], type: .tv)
-            },
+            RowSpec(title: "New on Netflix") { try await Self.newOnNetflix(.tv) },
+            RowSpec(title: "Only on Netflix") { try await Self.onlyOnNetflix() },
+            RowSpec(title: "Pakistani Dramas") { try await Self.pakistaniDramas() },
+            RowSpec(title: "Indian TV Shows") { try await Self.netflix(.tv, ["with_origin_country": "IN"]) },
+            RowSpec(title: "Korean TV Shows") { try await Self.netflix(.tv, ["with_origin_country": "KR", "vote_count.gte": "20"]) },
+            RowSpec(title: "Bingeworthy TV Shows") { try await Self.netflix(.tv, ["vote_average.gte": "8", "vote_count.gte": "500"]) },
+            RowSpec(title: "Crime TV Shows") { try await Self.netflix(.tv, ["with_genres": "80", "vote_count.gte": "100"]) },
+            RowSpec(title: "Docuseries") { try await Self.netflix(.tv, ["with_genres": "99"]) },
+            RowSpec(title: "Sci-Fi & Fantasy") { try await Self.netflix(.tv, ["with_genres": "10765", "vote_count.gte": "100"]) },
         ]
         case .anime: [
             RowSpec(title: "Popular Anime Series", ranked: true) {
@@ -361,7 +383,7 @@ enum FeedStore {
         FileManager.default.urls(for: .cachesDirectory, in: .userDomainMask)[0]
             .appending(path: "Feeds", directoryHint: .isDirectory)
             // Numbered with the row list: saved rows are by position, so new rows need a new file.
-            .appending(path: "\(category.rawValue)-3.json")
+            .appending(path: "\(category.rawValue)-4.json")
     }
 
     static func read(_ category: Category) async -> Snapshot? {

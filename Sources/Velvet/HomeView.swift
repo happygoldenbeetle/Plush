@@ -27,6 +27,12 @@ struct HomeView: View {
         if case .available = updates.status { 1 } else { 0 }
     }
 
+    /// The first row shown at or after `index` in the category's list (an earlier one may be
+    /// missing or still on its way).
+    private func firstRow(from index: Int) -> Int? {
+        feed.rows.first { $0.id >= index }?.id
+    }
+
     var body: some View {
         NavigationStack(path: $path) {
             // The reader respects the safe area, so it knows the status bar + nav bar height;
@@ -41,9 +47,13 @@ struct HomeView: View {
                     } else if feed.rows.isEmpty {
                         SkeletonRows()
                     } else {
-                        ForEach(Array(feed.rows.enumerated()), id: \.element.id) { index, row in
-                            // Continue Watching is the third row on All.
-                            if category == .all, index == 2 { ContinueWatchingRow() }
+                        ForEach(feed.rows) { row in
+                            // As on Netflix: Continue Watching between the two Top 10s, then what's
+                            // like the last thing watched. Placed by row, since rows arrive in any order.
+                            if category == .all {
+                                if row.id == firstRow(from: 1) { ContinueWatchingRow() }
+                                if row.id == firstRow(from: 2) { BecauseYouWatchedRow() }
+                            }
                             MediaRow(title: row.title, items: row.items, ranked: row.ranked)
                         }
                     }

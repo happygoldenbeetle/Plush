@@ -185,3 +185,28 @@ private struct ContinueCard: View {
         .contentShape(.rect)
     }
 }
+
+/// Netflix's "Because You Watched": TMDB's suggestions for the title watched most recently (one in
+/// progress, else the last one finished). Hidden until there's something watched to go on.
+struct BecauseYouWatchedRow: View {
+    @Environment(MyList.self) private var myList
+    @State private var progress = WatchProgress.shared
+    /// The suggestions, with the title they're for.
+    @State private var found: (seed: MediaItem, items: [MediaItem])?
+
+    private var seed: MediaItem? { progress.entries.first?.item ?? myList.watched.first }
+
+    var body: some View {
+        Group {
+            if let found, found.seed.id == seed?.id, !found.items.isEmpty {
+                MediaRow(title: "Because You Watched \(found.seed.title)", items: found.items)
+            }
+        }
+        .task(id: seed?.id) {
+            guard let seed else { return }
+            let path = "/\(seed.mediaType.rawValue)/\(seed.tmdbID)/recommendations"
+            guard let items = try? await TMDB.list(path, type: seed.mediaType) else { return }
+            found = (seed, items.filter { $0.posterPath != nil && $0.id != seed.id })
+        }
+    }
+}
