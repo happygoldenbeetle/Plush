@@ -8,6 +8,7 @@ import UIKit
 /// stretch of that file to the laptop.
 @MainActor enum SessionTrail {
     private static let file = URL.applicationSupportDirectory.appending(path: "SessionTrail.txt")
+    private static let crashFileURL = URL.applicationSupportDirectory.appending(path: "CrashTrace.txt")
     /// Set while the app is on screen; cleared when it goes to the background normally.
     private static let runningKey = "PlushTrailRunning"
     /// About 30 seconds of heartbeats plus the events between them.
@@ -23,11 +24,17 @@ import UIKit
     }()
 
     static func start() {
+        let crash = (try? String(contentsOf: crashFileURL, encoding: .utf8)) ?? ""
         if UserDefaults.standard.bool(forKey: runningKey),
            let previous = try? String(contentsOf: file, encoding: .utf8), !previous.isEmpty {
             let last = previous.split(separator: "\n").suffix(4).joined(separator: " | ")
-            RemoteLog.error("trail", "Previous run ended without warning; last: \(last)", details: previous)
+            let cause = crash.isEmpty
+                ? "no crash recorded in the app (killed by the system)"
+                : crash.split(separator: "\n").first.map(String.init) ?? "crash"
+            RemoteLog.error("trail", "Previous run ended without warning: \(cause); last: \(last)",
+                            details: crash.isEmpty ? previous : previous + "\n\n--- crash ---\n" + crash)
         }
+        CrashCatcher.install(at: crashFileURL)
         lines = []
         running(true)
         note("launch")

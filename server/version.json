@@ -1,6 +1,6 @@
 {
-  "build": 271,
-  "version": "1.0.271",
-  "notes": "Flight recorder for crashes that restart the phone's screen",
+  "build": 272,
+  "version": "1.0.272",
+  "notes": "Crash catcher: records signals and exceptions with stack traces",
   "ipa": "com.spotify.client.ipa"
 }
