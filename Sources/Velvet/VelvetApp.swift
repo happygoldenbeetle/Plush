@@ -48,6 +48,17 @@ struct VelvetApp: App {
 
 /// Keeps the app portrait while letting the player rotate on demand.
 final class AppDelegate: NSObject, UIApplicationDelegate {
+    func application(_ application: UIApplication, didFinishLaunchingWithOptions launchOptions: [UIApplication.LaunchOptionsKey: Any]? = nil) -> Bool {
+        QuickActions.install()
+        return true
+    }
+    /// The scene delegate only hears the Home Screen's quick actions; SwiftUI still runs the window.
+    func application(_ application: UIApplication, configurationForConnecting connectingSceneSession: UISceneSession,
+                     options: UIScene.ConnectionOptions) -> UISceneConfiguration {
+        let configuration = UISceneConfiguration(name: nil, sessionRole: connectingSceneSession.role)
+        configuration.delegateClass = SceneDelegate.self
+        return configuration
+    }
     func application(_ application: UIApplication, handleEventsForBackgroundURLSession identifier: String, completionHandler: @escaping () -> Void) {
         DownloadManager.shared.handleBackgroundEvents(identifier: identifier, completion: completionHandler)
     }
@@ -71,6 +82,7 @@ struct RootView: View {
     /// Bumped when the already-selected tab is tapped again (Home scrolls up, Search focuses its field).
     @State private var homeReselected = 0
     @State private var searchReselected = 0
+    @State private var quickActions = QuickActions.shared
 
     /// Selection binding that also notices taps on the tab that's already showing.
     private var tabSelection: Binding<TabID> {
@@ -107,6 +119,13 @@ struct RootView: View {
         .id(showTabLabels)
         .tint(TabBarColor.decode(tabBarColor) ?? .velvetRed)
         .tabBarMinimizeBehavior(.never)
+        // A Home Screen quick action: its tab, with Search's field focused as a second tap does.
+        .onChange(of: quickActions.requested, initial: true) {
+            guard let tab = quickActions.requested else { return }
+            quickActions.requested = nil
+            selectedTab = tab
+            if tab == .search { searchReselected += 1 }
+        }
         .overlay(alignment: .bottom) {
             // Debug readout (Settings → App), floating just above the tab bar on every tab.
             if showMemoryMeter {
