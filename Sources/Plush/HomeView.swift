@@ -281,38 +281,17 @@ struct HeroCarousel<Hero: HeroContent, Page: View, Actions: View>: View {
             let fullWidth = width + seam
             ZStack(alignment: .leading) {
                 ForEach(0..<pageCount, id: \.self) { index in
-                    Group {
-                        if heroes.indices.contains(index), let artwork = heroes[index].art.artwork {
-                            Image(uiImage: artwork)
-                                .resizable()
-                                .scaledToFill()
-                                .overlay {
-                                    // Sharp at the top, frosting over towards the bottom, so the
-                                    // artwork melts into the glow instead of ending at a line.
-                                    if let blurred = frosted[heroes[index].id] {
-                                        Image(uiImage: blurred)
-                                            .resizable()
-                                            .scaledToFill()
-                                            .overlay(Color.black.opacity(0.2))
-                                            .mask {
-                                                LinearGradient(stops: [
-                                                    // Only where the artwork is already fading
-                                                    // out, so the picture itself stays sharp.
-                                                    .init(color: .clear, location: 0.6),
-                                                    .init(color: .black.opacity(0.5), location: 0.72),
-                                                    .init(color: .black, location: 0.86),
-                                                ], startPoint: .top, endPoint: .bottom)
-                                            }
-                                            .transition(.opacity)
-                                    }
-                                }
-                        } else {
-                            // A title still on its way.
-                            Color.plushCard.shimmer()
-                        }
+                    // The page is filled at the screen's width, so only the poster's shape decides
+                    // the crop; the strip it reaches under its neighbour mirrors its own edge, which
+                    // carries on seamlessly and only shows mid-swipe.
+                    HStack(spacing: 0) {
+                        heroPage(index, width: width, height: geo.size.height)
+                        heroPage(index, width: width, height: geo.size.height)
+                            .scaleEffect(x: -1, y: 1)
+                            .frame(width: seam, alignment: .leading)
+                            .clipped()
                     }
-                    .frame(width: fullWidth, height: geo.size.height)
-                    .clipped()
+                    .frame(width: fullWidth, height: geo.size.height, alignment: .leading)
                     .mask {
                         LinearGradient(
                             stops: [
@@ -334,6 +313,42 @@ struct HeroCarousel<Hero: HeroContent, Page: View, Actions: View>: View {
         // Apple Music-style stretchy header: pinned to the top edge while pulling, zooming into
         // the gap.
         .modifier(HeroStretch(pull: pull))
+    }
+
+    /// One title's artwork, filled to `width` × `height`.
+    private func heroPage(_ index: Int, width: CGFloat, height: CGFloat) -> some View {
+        Group {
+            if heroes.indices.contains(index), let artwork = heroes[index].art.artwork {
+                Image(uiImage: artwork)
+                    .resizable()
+                    .scaledToFill()
+                    .overlay {
+                        // Sharp down most of the picture, frosting over near the bottom, so the
+                        // artwork melts into the glow instead of ending at a line.
+                        if let blurred = frosted[heroes[index].id] {
+                            Image(uiImage: blurred)
+                                .resizable()
+                                .scaledToFill()
+                                .overlay(Color.black.opacity(0.2))
+                                .mask {
+                                    LinearGradient(stops: [
+                                        // Only where the artwork is already fading
+                                        // out, so the picture itself stays sharp.
+                                        .init(color: .clear, location: 0.74),
+                                        .init(color: .black.opacity(0.5), location: 0.84),
+                                        .init(color: .black, location: 0.94),
+                                    ], startPoint: .top, endPoint: .bottom)
+                                }
+                                .transition(.opacity)
+                        }
+                    }
+            } else {
+                // A title still on its way.
+                Color.plushCard.shimmer()
+            }
+        }
+        .frame(width: width, height: height)
+        .clipped()
     }
 
     private var pager: some View {

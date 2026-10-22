@@ -1,6 +1,6 @@
 {
-  "build": 284,
-  "version": "1.0.284",
-  "notes": "Cast in billing order",
+  "build": 285,
+  "version": "1.0.285",
+  "notes": "Hero cover cropped less, frosting lower",
   "ipa": "com.spotify.client.ipa"
 }
