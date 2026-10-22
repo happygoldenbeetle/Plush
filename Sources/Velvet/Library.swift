@@ -300,7 +300,6 @@ enum Category: String, CaseIterable, Identifiable, Sendable {
             RowSpec(title: "Thriller Movies") { try await Self.netflix(.movie, ["with_genres": "53", "vote_count.gte": "100"]) },
             RowSpec(title: "Comedies") { try await Self.netflix(.movie, ["with_genres": "35", "vote_count.gte": "100"]) },
             RowSpec(title: "Romantic Movies") { try await Self.netflix(.movie, ["with_genres": "10749", "vote_count.gte": "100"]) },
-            RowSpec(title: "Kids & Family") { try await Self.netflix(.movie, ["with_genres": "10751", "vote_count.gte": "100"]) },
             RowSpec(title: "Critically Acclaimed Movies") { try await Self.netflix(.movie, ["vote_count.gte": "2000"], sort: "vote_average.desc") },
         ]
         case .movies: [
@@ -313,7 +312,6 @@ enum Category: String, CaseIterable, Identifiable, Sendable {
             RowSpec(title: "Romantic Movies") { try await Self.netflix(.movie, ["with_genres": "10749", "vote_count.gte": "100"]) },
             RowSpec(title: "Horror Movies") { try await Self.netflix(.movie, ["with_genres": "27", "vote_count.gte": "100"]) },
             RowSpec(title: "Sci-Fi Movies") { try await Self.netflix(.movie, ["with_genres": "878", "vote_count.gte": "100"]) },
-            RowSpec(title: "Kids & Family") { try await Self.netflix(.movie, ["with_genres": "10751", "vote_count.gte": "100"]) },
             RowSpec(title: "Critically Acclaimed Movies") { try await Self.netflix(.movie, ["vote_count.gte": "2000"], sort: "vote_average.desc") },
         ]
         case .shows: [
@@ -374,7 +372,7 @@ enum FeedStore {
         FileManager.default.urls(for: .cachesDirectory, in: .userDomainMask)[0]
             .appending(path: "Feeds", directoryHint: .isDirectory)
             // Numbered with the row list: saved rows are by position, so new rows need a new file.
-            .appending(path: "\(category.rawValue)-5.json")
+            .appending(path: "\(category.rawValue)-6.json")
     }
 
     static func read(_ category: Category) async -> Snapshot? {
