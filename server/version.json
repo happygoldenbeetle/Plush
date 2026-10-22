@@ -1,6 +1,6 @@
 {
-  "build": 282,
-  "version": "1.0.282",
-  "notes": "Removed the source picker",
+  "build": 283,
+  "version": "1.0.283",
+  "notes": "More Like This uses TMDB recommendations",
   "ipa": "com.spotify.client.ipa"
 }

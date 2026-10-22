@@ -165,8 +165,8 @@ enum TMDB {
     static func details(_ item: MediaItem) async throws -> TitleDetails {
         let raw: RawDetails = try await get("/\(item.mediaType.rawValue)/\(item.tmdbID)", [
             "append_to_response": item.mediaType == .movie
-                ? "credits,videos,similar,release_dates,images"
-                : "credits,aggregate_credits,videos,similar,content_ratings,images",
+                ? "credits,videos,recommendations,similar,release_dates,images"
+                : "credits,aggregate_credits,videos,recommendations,similar,content_ratings,images",
             "include_image_language": "en,null",
         ])
         var details = raw.details(type: item.mediaType)
@@ -359,6 +359,9 @@ private struct RawDetails: Decodable, Sendable {
     /// A show's cast across every season (`credits` only has the latest season's regulars).
     let aggregateCredits: AggregateCredits?
     let videos: Videos?
+    /// What people who liked this also liked; `similar` (shared genres and keywords) only when
+    /// there are none, as it's a much looser match.
+    let recommendations: Page?
     let similar: Page?
     let releaseDates: ReleaseDates?
     let contentRatings: ContentRatings?
@@ -411,7 +414,11 @@ private struct RawDetails: Decodable, Sendable {
             },
             creators: Array(creators.prefix(3)),
             trailerKey: trailer?.key,
-            similar: (similar?.results ?? []).compactMap { $0.item(defaultType: type) }.filter { $0.posterPath != nil },
+            similar: {
+                let pick = { (page: Page?) in (page?.results ?? []).compactMap { $0.item(defaultType: type) }.filter { $0.posterPath != nil } }
+                let recommended = pick(recommendations)
+                return recommended.isEmpty ? pick(similar) : recommended
+            }(),
             logo: images.flatMap(TMDB.bestLogo)
         )
     }
