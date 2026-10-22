@@ -18,37 +18,11 @@ struct SearchView: View {
 
     var body: some View {
         NavigationStack(path: $path) {
-            ScrollView {
+            Group {
                 if trimmedQuery.isEmpty {
-                    VStack(alignment: .leading, spacing: 28) {
-                        if !recents.items.isEmpty { recentList }
-                        topSearchList
-                    }
-                } else if searchedQuery != trimmedQuery && results.isEmpty {
-                    LazyVGrid(columns: columns, spacing: 8) {
-                        ForEach(0..<9, id: \.self) { _ in
-                            Color.clear
-                                .aspectRatio(2 / 3, contentMode: .fit)
-                                .overlay { SkeletonBlock(radius: 8) }
-                        }
-                    }
-                    .padding(.horizontal)
-                    .accessibilityElement()
-                    .accessibilityLabel("Searching")
-                } else if let error, searchedQuery == trimmedQuery {
-                    ContentUnavailableView("Search failed", systemImage: "wifi.exclamationmark", description: Text(error))
-                        .padding(.top, 80)
-                } else if results.isEmpty {
-                    ContentUnavailableView.search(text: query)
-                        .padding(.top, 80)
+                    suggestions
                 } else {
-                    LazyVGrid(columns: columns, spacing: 8) {
-                        ForEach(results) { item in
-                            Button { open(item, remember: true) } label: { GridPoster(item: item) }
-                                .buttonStyle(.plain)
-                        }
-                    }
-                    .padding(.horizontal)
+                    ScrollView { resultsContent }
                 }
             }
             .scrollDismissesKeyboard(.immediately)
@@ -78,39 +52,71 @@ struct SearchView: View {
         }
     }
 
+    @ViewBuilder private var resultsContent: some View {
+        if searchedQuery != trimmedQuery && results.isEmpty {
+            LazyVGrid(columns: columns, spacing: 8) {
+                ForEach(0..<9, id: \.self) { _ in
+                    Color.clear
+                        .aspectRatio(2 / 3, contentMode: .fit)
+                        .overlay { SkeletonBlock(radius: 8) }
+                }
+            }
+            .padding(.horizontal)
+            .accessibilityElement()
+            .accessibilityLabel("Searching")
+        } else if let error, searchedQuery == trimmedQuery {
+            ContentUnavailableView("Search failed", systemImage: "wifi.exclamationmark", description: Text(error))
+                .padding(.top, 80)
+        } else if results.isEmpty {
+            ContentUnavailableView.search(text: query)
+                .padding(.top, 80)
+        } else {
+            // Tap to open, or hold for the title's preview and menu.
+            LazyVGrid(columns: columns, spacing: 8) {
+                ForEach(results) { item in
+                    HoldMenuCard(item: item) { GridPoster(item: item) }
+                }
+            }
+            .padding(.horizontal)
+            .environment(\.openTitle) { open($0, remember: true) }
+        }
+    }
+
     // MARK: - Lists
 
     private var trimmedQuery: String { query.trimmingCharacters(in: .whitespaces) }
 
-    private var recentList: some View {
-        VStack(alignment: .leading, spacing: 12) {
-            HStack(alignment: .firstTextBaseline) {
-                SectionHeader(title: "Recent Searches")
-                Spacer()
-                Button("Clear") {
-                    withAnimation(.smooth) { recents.clear() }
-                }
-                .font(.subheadline.weight(.semibold))
-                .foregroundStyle(.white)
-                .padding(.horizontal)
-            }
-            LazyVStack(spacing: 6) {
-                ForEach(recents.items) { item in
-                    titleRow(item, remember: true)
-                        .contextMenu {
-                            Button("Remove", systemImage: "xmark", role: .destructive) {
-                                withAnimation(.smooth) { recents.remove(item) }
+    /// Recent and top searches. A list rather than a scroll view so recents can be swiped away;
+    /// every row holds for the title's preview and menu, as cards do elsewhere.
+    private var suggestions: some View {
+        List {
+            if !recents.items.isEmpty {
+                Section {
+                    ForEach(recents.items) { item in
+                        HoldMenuCard(item: item, remove: { recents.remove(item) }) { titleRow(item) }
+                            .swipeActions {
+                                Button("Remove", systemImage: "trash", role: .destructive) {
+                                    withAnimation(.smooth) { recents.remove(item) }
+                                }
                             }
+                    }
+                    .searchRowStyle()
+                } header: {
+                    HStack(alignment: .firstTextBaseline) {
+                        SuggestionHeader(title: "Recent Searches")
+                        Spacer()
+                        Button("Clear") {
+                            withAnimation(.smooth) { recents.clear() }
                         }
+                        .font(.subheadline.weight(.semibold))
+                        .foregroundStyle(.white)
+                        .buttonStyle(.plain)
+                    }
+                    .listRowInsets(EdgeInsets(top: 0, leading: 16, bottom: 4, trailing: 16))
                 }
+                .environment(\.openTitle) { open($0, remember: true) }
             }
-        }
-    }
-
-    private var topSearchList: some View {
-        VStack(alignment: .leading, spacing: 12) {
-            SectionHeader(title: "Top Searches")
-            LazyVStack(spacing: 6) {
+            Section {
                 if topSearches.isEmpty {
                     ForEach(0..<8, id: \.self) { _ in
                         HStack(spacing: 12) {
@@ -121,36 +127,42 @@ struct SearchView: View {
                             }
                             Spacer()
                         }
-                        .padding(.horizontal)
                     }
+                    .searchRowStyle()
                 }
                 ForEach(topSearches) { item in
-                    titleRow(item, remember: false)
+                    HoldMenuCard(item: item) { titleRow(item) }
                 }
+                .searchRowStyle()
+            } header: {
+                SuggestionHeader(title: "Top Searches")
+                    .listRowInsets(EdgeInsets(top: recents.items.isEmpty ? 0 : 20, leading: 16, bottom: 4, trailing: 16))
             }
+            .environment(\.openTitle) { open($0, remember: false) }
         }
+        .listStyle(.plain)
+        .scrollContentBackground(.hidden)
+        // The first heading sits just under the search field.
+        .environment(\.defaultMinListHeaderHeight, 0)
+        .contentMargins(.top, 0, for: .scrollContent)
     }
 
-    private func titleRow(_ item: MediaItem, remember: Bool) -> some View {
-        Button { open(item, remember: remember) } label: {
-            HStack(spacing: 12) {
-                RemoteImage(url: TMDB.image(item.backdropPath, size: "w300"), fallbackText: item.title)
-                    .frame(width: 130, height: 73)
-                    .clipShape(.rect(cornerRadius: 6))
-                VStack(alignment: .leading, spacing: 4) {
-                    Text(item.title)
-                        .font(.subheadline.weight(.semibold))
-                        .foregroundStyle(.white)
-                        .lineLimit(2)
-                    MetadataLine(parts: [item.year, item.mediaType.label].compactMap { $0 })
-                        .font(.caption)
-                }
-                Spacer()
+    private func titleRow(_ item: MediaItem) -> some View {
+        HStack(spacing: 12) {
+            RemoteImage(url: TMDB.image(item.backdropPath, size: "w300"), fallbackText: item.title)
+                .frame(width: 130, height: 73)
+                .clipShape(.rect(cornerRadius: 6))
+            VStack(alignment: .leading, spacing: 4) {
+                Text(item.title)
+                    .font(.subheadline.weight(.semibold))
+                    .foregroundStyle(.white)
+                    .lineLimit(2)
+                MetadataLine(parts: [item.year, item.mediaType.label].compactMap { $0 })
+                    .font(.caption)
             }
-            .padding(.horizontal)
-            .contentShape(.rect)
+            Spacer(minLength: 0)
         }
-        .buttonStyle(.plain)
+        .contentShape(.rect)
     }
 
     /// Opens a title; ones picked from search results (or the recents) go to the top of the recents.
@@ -190,6 +202,26 @@ struct SearchView: View {
     private func loadTopSearches() async {
         guard topSearches.isEmpty else { return }
         topSearches = (try? await TMDB.list("/trending/all/day")) ?? []
+    }
+}
+
+private struct SuggestionHeader: View {
+    let title: String
+
+    var body: some View {
+        Text(title)
+            .font(.title3.bold())
+            .foregroundStyle(.white)
+            .textCase(nil)
+    }
+}
+
+extension View {
+    /// Rows sit straight on the page background, without separators.
+    fileprivate func searchRowStyle() -> some View {
+        listRowBackground(Color.clear)
+            .listRowSeparator(.hidden)
+            .listRowInsets(EdgeInsets(top: 3, leading: 16, bottom: 3, trailing: 16))
     }
 }
 
