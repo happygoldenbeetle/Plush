@@ -1,8 +1,8 @@
 # NetMirror in Plush
 
-NetMirror is the second native HTTP provider in every category, after VixSrc. Most titles,
-including anime and supported South Asian languages, then fall back to MovieBox;
-Korean titles then fall back to KissKH and MovieBox. There is no NetMirror
+NetMirror is the second native HTTP provider after VixSrc for most titles, including anime,
+with MovieBox third. Korean titles then fall back to KissKH and MovieBox. Supported South
+Asian languages retain NetMirror first, MovieBox second, and VixSrc third. There is no NetMirror
 webview, browser session import, separate server, or embedded video player.
 
 The provider sets `StreamSource.provider` to `NetMirror`. `LocalPlayback` carries that
@@ -52,7 +52,7 @@ domain. The adapter rejects these, renews the issued session once, and retries.
 * Session preparation starts on app activation while the user browses, without waiting for Play.
   Session creation is shared across concurrent jobs. Cancelling a player does not cancel that
   app scoped preparation. Playback waiters remain independently cancellable.
-* Automatic playback never waits on native verification: when VixSrc fails, a ready NetMirror
+* Automatic playback never waits on native verification: when selection reaches NetMirror, a ready
   session is tried; otherwise native preparation continues independently while source selection
   tries its next provider.
   Downloads and explicitly requested NetMirror resolution retain the option to await verification.

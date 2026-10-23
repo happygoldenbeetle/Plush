@@ -25,6 +25,12 @@ import FoundationNetworking
             #"{"title":"Solo Leveling Specials","subjectType":2,"genre":"Anime"}"#
         ] { try expect(MovieBoxStreamProvider.score(try StreamJSON(data: Data(json.utf8)), media: anime) < 0, "reject incorrect language, type or title") }
         try expect(anime.providers == ["VixSrc", "NetMirror", "MovieBox"], "anime routing")
+        for language in ["hi", "ur", "ta", "te", "ml", "kn", "bn", "mr", "pa"] {
+            var southAsian = anime
+            southAsian.language = language
+            southAsian.anime = false
+            try expect(southAsian.providers == ["NetMirror", "MovieBox", "VixSrc"], "South Asian routing: " + language)
+        }
         anime.language = "ko"
         try expect(anime.providers == ["VixSrc", "NetMirror", "KissKH", "MovieBox"], "Korean routing")
         let korean = anime

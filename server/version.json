@@ -1,6 +1,6 @@
 {
-  "build": 299,
-  "version": "1.0.299",
-  "notes": "Prefer VixSrc first with NetMirror second across all categories",
+  "build": 300,
+  "version": "1.0.300",
+  "notes": "Restore NetMirror then MovieBox then VixSrc for South Asian content; keep VixSrc first elsewhere",
   "ipa": "com.spotify.client.ipa"
 }

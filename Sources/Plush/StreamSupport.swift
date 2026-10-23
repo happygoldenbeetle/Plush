@@ -42,6 +42,7 @@ struct StreamMedia: Sendable {
     var isKorean: Bool { language == "ko" || countries.contains("KR") }
     var providers: [String] {
         if isKorean { return ["VixSrc", "NetMirror", "KissKH", "MovieBox"] }
+        if ["hi", "ur", "ta", "te", "ml", "kn", "bn", "mr", "pa"].contains(language) { return ["NetMirror", "MovieBox", "VixSrc"] }
         return ["VixSrc", "NetMirror", "MovieBox"]
     }
 }
