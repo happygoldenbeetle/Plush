@@ -1,6 +1,6 @@
 {
-  "build": 298,
-  "version": "1.0.298",
-  "notes": "Keep downloads private to Plush by disabling Files sharing; retain recovered offline playback and deletion",
+  "build": 299,
+  "version": "1.0.299",
+  "notes": "Prefer VixSrc first with NetMirror second across all categories",
   "ipa": "com.spotify.client.ipa"
 }
