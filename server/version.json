@@ -1,6 +1,6 @@
 {
-  "build": 301,
-  "version": "1.0.301",
-  "notes": "Preserve Continue Watching resume when restoring or changing fixed video quality; retry interrupted seeks",
+  "build": 303,
+  "version": "1.0.303",
+  "notes": "Add Provider selection in the player gear menu with exact episode checks and resume preserving switching",
   "ipa": "com.spotify.client.ipa"
 }

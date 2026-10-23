@@ -6,24 +6,30 @@ struct LocalPlayback: Sendable {
     let qualityURLs: [Int: URL]
     let preferredAudioLanguage: String
     let relay: MediaRelay?
+    var media: StreamMedia? = nil
     func stop() { relay?.stop() }
 
-    @MainActor static func resolve(_ request: PlaybackRequest) async throws -> LocalPlayback {
-        if let offline = try await DownloadManager.shared.offlinePlayback(for: request) { return offline }
-        let (target, source) = try await resolveSource(request, allowLocalVerification: false)
+    @MainActor static func resolve(_ request: PlaybackRequest, provider: String? = nil) async throws -> LocalPlayback {
+        if provider == nil || provider == "Downloaded" {
+            if let offline = try await DownloadManager.shared.offlinePlayback(for: request) { return offline }
+            if provider == "Downloaded" { throw StreamFailure("The downloaded video is no longer available.") }
+        }
+        let (target, source) = try await resolveSource(request, provider: provider, allowLocalVerification: provider != nil)
+        return try await prepare(media: target, source: source)
+    }
+
+    @MainActor static func prepare(media target: StreamMedia, source: StreamSource) async throws -> LocalPlayback {
         try Task.checkCancellation()
         let relay = try MediaRelay(source: source)
         do {
             let started = try await relay.start()
             try Task.checkCancellation()
             return LocalPlayback(url: started.url, provider: source.provider, qualityURLs: started.qualityURLs,
-                                 preferredAudioLanguage: target.isKorean ? (target.language.isEmpty ? "ko" : target.language) : "en", relay: relay)
+                                 preferredAudioLanguage: target.isKorean ? (target.language.isEmpty ? "ko" : target.language) : "en", relay: relay, media: target)
         } catch { relay.stop(); throw error }
     }
 
-    /// Shared resolution for playback and downloads. Downloads never start a player or relay.
-    @MainActor static func resolveSource(_ request: PlaybackRequest, provider: String? = nil,
-                                        allowLocalVerification: Bool = true) async throws -> (StreamMedia, StreamSource) {
+    @MainActor static func media(for request: PlaybackRequest) async throws -> StreamMedia {
         let item = request.item
         var media = StreamMedia(type: item.mediaType.rawValue, id: item.tmdbID, title: item.title, aliases: [item.title],
                                 year: Int(item.year ?? "") ?? 0, language: "", countries: [], anime: false,
@@ -53,34 +59,51 @@ struct LocalPlayback: Sendable {
             media.aliases = media.aliases.filter { !$0.isEmpty && seen.insert($0).inserted }
         }
         try Task.checkCancellation()
-        let target = media
+        return media
+    }
+
+    /// Shared resolution for playback and downloads. Downloads never start a player or relay.
+    @MainActor static func resolveSource(_ request: PlaybackRequest, provider: String? = nil,
+                                        allowLocalVerification: Bool = true) async throws -> (StreamMedia, StreamSource) {
+        let target = try await media(for: request)
+        if let provider {
+            return (target, try await resolveProvider(provider, media: target, allowLocalVerification: allowLocalVerification))
+        }
         let source = try await withThrowingTaskGroup(of: StreamSource.self) { group in
             group.addTask {
-                if let provider {
-                    switch provider {
-                    case "MovieBox": return try await MovieBoxStreamProvider().resolve(target)
-                    case "KissKH": return try await KissStreamProvider.resolve(target)
-                    case "NetMirror": return try await NetMirrorStreamProvider.shared.resolve(target)
-                    default: return try await VixStreamProvider.resolve(target)
-                    }
-                }
                 return try await StreamSelection.resolve(target) { provider in
-                    switch provider {
-                    case "MovieBox": return try await MovieBoxStreamProvider().resolve(target)
-                    case "KissKH": return try await KissStreamProvider.resolve(target)
-                    case "NetMirror": return try await NetMirrorStreamProvider.shared.resolve(target, allowLocalVerification: allowLocalVerification)
-                    default: return try await VixStreamProvider.resolve(target)
-                    }
+                    try await resolveProvider(provider, media: target, allowLocalVerification: allowLocalVerification)
                 }
             }
             // Keep the chain's existing budget. Automatic playback never waits for native
             // NetMirror verification; explicit requests/downloads may still await preparation.
-            let timeout: Double = provider == nil || provider == "NetMirror" ? 110 : 45
-            group.addTask { try await Task.sleep(for: .seconds(timeout)); throw StreamFailure("The video sources took too long to respond. Try again.") }
+            group.addTask { try await Task.sleep(for: .seconds(110)); throw StreamFailure("The video sources took too long to respond. Try again.") }
             defer { group.cancelAll() }
             guard let result = try await group.next() else { throw StreamFailure() }; return result
         }
         try Task.checkCancellation()
         return (target, source)
+    }
+
+    /// Explicit selection never silently falls through to a different provider.
+    static func resolveProvider(_ provider: String, media: StreamMedia, allowLocalVerification: Bool = false,
+                                timeout: Double? = nil) async throws -> StreamSource {
+        try await withThrowingTaskGroup(of: StreamSource.self) { group in
+            group.addTask {
+                switch provider {
+                case "VixSrc": return try await VixStreamProvider.resolve(media)
+                case "MovieBox": return try await MovieBoxStreamProvider().resolve(media)
+                case "KissKH": return try await KissStreamProvider.resolve(media)
+                case "NetMirror": return try await NetMirrorStreamProvider.shared.resolve(media, allowLocalVerification: allowLocalVerification)
+                default: throw StreamFailure("Unknown video provider.")
+                }
+            }
+            let limit = timeout ?? (provider == "NetMirror" && allowLocalVerification ? 110 : 45)
+            group.addTask { try await Task.sleep(for: .seconds(limit)); throw StreamFailure("This provider took too long to respond. Try again.") }
+            defer { group.cancelAll() }
+            guard let source = try await group.next() else { throw StreamFailure() }
+            try Task.checkCancellation()
+            return source
+        }
     }
 }
