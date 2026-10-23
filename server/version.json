@@ -1,6 +1,6 @@
 {
-  "build": 303,
-  "version": "1.0.303",
-  "notes": "Add Provider selection in the player gear menu with exact episode checks and resume preserving switching",
+  "build": 304,
+  "version": "1.0.304",
+  "notes": "Remove manual provider switching and availability checks; retain quality controls and automatic provider fallback",
   "ipa": "com.spotify.client.ipa"
 }

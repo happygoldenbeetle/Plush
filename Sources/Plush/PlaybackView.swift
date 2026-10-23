@@ -54,22 +54,11 @@ struct PlaybackScreen: View {
     /// Set while closing so the rotation back to portrait isn't remembered as the user's choice.
     @State private var closing = false
     @State private var rotating = false
-    @State private var providers = PlaybackProviders { name, media in
-        try await LocalPlayback.resolveProvider(name, media: media, allowLocalVerification: false, timeout: 20)
-    }
-    @State private var providerScan = 0
-    @State private var switchingProvider: String?
-    @State private var selectedProvider: String?
-    @State private var switchFailure: String?
     var body: some View {
         ZStack {
             Color.black.ignoresSafeArea()
             if let model {
-                PlayerView(model: model, title: request.title, source: playback?.provider,
-                           providerOptions: providers.options, switchingProvider: switchingProvider,
-                           checkingProviders: providers.checking, selectProvider: selectProvider,
-                           checkProviders: checkProviders,
-                           landscape: landscape, rotating: rotating, rotate: rotate, close: close)
+                PlayerView(model: model, title: request.title, source: playback?.provider, landscape: landscape, rotating: rotating, rotate: rotate, close: close)
             }
             if let failure {
                 VStack(spacing: 16) {
@@ -102,23 +91,6 @@ struct PlaybackScreen: View {
         .background(PlayerOrientationObserver(id: request.id, opensLandscape: opensLandscape, rotating: $rotating))
         .onAppear { PlayerPresence.shared.open = true }
         .task(id: attempt) { await load() }
-        .task(id: providerScan) {
-            guard providerScan > 0 else { return }
-            do {
-                if providers.media == nil {
-                    let media = try await LocalPlayback.media(for: request)
-                    guard !Task.isCancelled, !closing else { return }
-                    providers.configure(media: media, current: playback?.provider ?? "")
-                }
-                await providers.check()
-            } catch { /* Closing the player cancels discovery. Selection can still retry. */ }
-        }
-        .task(id: switchingProvider) {
-            if let name = switchingProvider { await switchProvider(to: name) }
-        }
-        .alert("Couldn't switch provider", isPresented: Binding(get: { switchFailure != nil }, set: { if !$0 { switchFailure = nil } })) {
-            Button("OK") { switchFailure = nil }
-        } message: { Text(switchFailure ?? "") }
         // Note how far it's got every few seconds, so a crash or a killed app loses little.
         .task(id: model.map(ObjectIdentifier.init)) {
             while !Task.isCancelled {
@@ -132,7 +104,6 @@ struct PlaybackScreen: View {
             if !closing { landscape = isWide }
         }
         .onDisappear {
-            providers.cancelChecks()
             PlayerPresence.shared.open = false
             saveProgress(final: true)
             model?.choices.save()
@@ -161,63 +132,7 @@ struct PlaybackScreen: View {
             dismiss()
         }
     }
-    private func checkProviders() {
-        guard switchingProvider == nil, !providers.checking else { return }
-        providerScan += 1
-    }
-
-    private func selectProvider(_ name: String) {
-        guard switchingProvider == nil, name != playback?.provider else { return }
-        providers.cancelChecks()
-        providerScan = 0
-        switchingProvider = name
-    }
-
-    /// Keep the current player alive until the chosen provider has a verified source and relay.
-    private func switchProvider(to name: String) async {
-        do {
-            let resolved: LocalPlayback
-            if let cached = providers.cached(name) {
-                resolved = try await LocalPlayback.prepare(media: cached.media, source: cached.source)
-            } else {
-                resolved = try await LocalPlayback.resolve(request, provider: name)
-            }
-            guard !Task.isCancelled, !closing, switchingProvider == name, let previous = model else { resolved.stop(); return }
-            let position = previous.current
-            let length = previous.duration
-            let carried = previous.choices
-            let playing = previous.isPlaying
-            let next = PlayerModel(url: resolved.url, qualityURLs: resolved.qualityURLs,
-                                   preferredAudioLanguage: resolved.preferredAudioLanguage, startAt: position,
-                                   knownLength: length, choices: carried, diagnosticTitle: request.title) { [self] message in
-                failure = message
-                RemoteLog.error("playback", "\(request.title): stopped while playing", details: message)
-            }
-            saveProgress(final: false)
-            previous.stop()
-            playback?.stop()
-            playback = resolved
-            model = next
-            selectedProvider = name
-            resumeFrom = position
-            knownLength = length
-            choices = carried
-            failure = nil
-            providers.configure(media: resolved.media, current: resolved.provider)
-            if playing { next.player.play() }
-            RemoteLog.info("playback", "\(request.title): switched to \(resolved.provider) at \(String(format: "%.1f", position)) seconds")
-        } catch {
-            guard !Task.isCancelled, !closing, switchingProvider == name else { return }
-            providers.invalidate(name)
-            switchFailure = "\(name) couldn't play this title or episode. Your current provider is unchanged. You can try again."
-            RemoteLog.warning("playback", "\(request.title): couldn't switch to \(name)", details: error.localizedDescription)
-        }
-        switchingProvider = nil
-    }
     private func load() async {
-        providers.cancelChecks()
-        providerScan = 0
-        switchingProvider = nil
         // Opening a film or episode that was left part way through starts where it stopped.
         if model == nil, attempt == 0, resumeFrom == 0, let point = WatchProgress.shared.resumePoint(for: request) {
             resumeFrom = point
@@ -237,7 +152,7 @@ struct PlaybackScreen: View {
         let started = ContinuousClock.now
         RemoteLog.info("playback", "Opening \(request.title); resume position \(String(format: "%.1f", resumeFrom)) seconds")
         do {
-            let resolved = try await LocalPlayback.resolve(request, provider: selectedProvider)
+            let resolved = try await LocalPlayback.resolve(request)
             guard !Task.isCancelled, !closing else {
                 resolved.stop()
                 RemoteLog.info("playback", "\(request.title): closed before it started")
@@ -246,7 +161,6 @@ struct PlaybackScreen: View {
             let wait = (ContinuousClock.now - started).formatted(.units(allowed: [.seconds], fractionalPart: .show(length: 1)))
             RemoteLog.info("playback", "\(request.title): source ready from \(resolved.provider) after \(wait); handing stream to player")
             playback = resolved
-            providers.configure(media: resolved.media, current: resolved.provider)
             try AVAudioSession.sharedInstance().setCategory(.playback, mode: .moviePlayback)
             try AVAudioSession.sharedInstance().setActive(true)
             let next = PlayerModel(url: resolved.url, qualityURLs: resolved.qualityURLs, preferredAudioLanguage: resolved.preferredAudioLanguage, startAt: resumeFrom, knownLength: knownLength, choices: choices, diagnosticTitle: request.title) { [request] message in

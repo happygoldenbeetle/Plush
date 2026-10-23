@@ -596,11 +596,6 @@ struct PlayerView: View {
     let title: String
     /// Where the video comes from ("VixSrc", "Downloaded"), shown when Settings asks for it.
     var source: String?
-    let providerOptions: [PlaybackProviders.Option]
-    let switchingProvider: String?
-    let checkingProviders: Bool
-    let selectProvider: (String) -> Void
-    let checkProviders: () -> Void
     let landscape: Bool
     var rotating = false
     let rotate: () -> Void
@@ -902,21 +897,11 @@ struct PlayerView: View {
         let defaultName = model.hasAdaptiveQuality ? "Auto" : "Default"
         let auto = model.playingHeight > 0 ? "\(defaultName) (\(model.playingHeight)p)" : defaultName
         // A single rung would just repeat Auto, so it's only listed when there's a real choice.
-        let qualityChoices = [PlayerMenuChoice(title: auto, selected: model.selectedQuality == nil) { model.selectQuality(nil) }]
+        return menu("gearshape", title: "Quality",
+                    [PlayerMenuChoice(title: auto, selected: model.selectedQuality == nil) { model.selectQuality(nil) }]
                     + (model.qualities.count > 1 ? model.qualities : []).map { option in
                         PlayerMenuChoice(title: option.label, selected: model.selectedQuality == option) { model.selectQuality(option) }
-                    }
-        let providerChoices = providerOptions.map { option in
-            PlayerMenuChoice(title: option.name,
-                             subtitle: switchingProvider == option.name ? "Opening…" : option.detail,
-                             selected: source == option.name,
-                             enabled: switchingProvider == nil && source != option.name) { selectProvider(option.name) }
-        } + [PlayerMenuChoice(title: checkingProviders ? "Checking providers…" : "Check availability",
-                              selected: false, enabled: !checkingProviders && switchingProvider == nil) { checkProviders() }]
-        return menu("gearshape", title: "Playback Settings", [
-            PlayerMenuSection(title: "Quality", inline: true, qualityChoices),
-            PlayerMenuSection(title: "Provider", subtitle: switchingProvider ?? source, inline: false, providerChoices)
-        ], onOpen: checkProviders)
+                    })
     }
 
     private var speedMenu: some View {
@@ -964,9 +949,9 @@ struct PlayerView: View {
         menu(symbol, title: title, [PlayerMenuSection(title: "", inline: true, choices)])
     }
 
-    private func menu(_ symbol: String, title: String, _ sections: [PlayerMenuSection], onOpen: (() -> Void)? = nil) -> some View {
+    private func menu(_ symbol: String, title: String, _ sections: [PlayerMenuSection]) -> some View {
         PlayerMenuButton(symbol: symbol, title: title, sections: sections) { open in
-            if open { captionStyle = CaptionStyles.active; onOpen?() }
+            if open { captionStyle = CaptionStyles.active }
             menuOpen = open
             if open { hideTask?.cancel(); visible = true } else { scheduleHide() }
         }
@@ -1029,9 +1014,7 @@ private struct PlayerSurface: UIViewRepresentable {
 
 struct PlayerMenuChoice {
     let title: String
-    var subtitle: String? = nil
     let selected: Bool
-    var enabled = true
     let action: @MainActor () -> Void
 }
 
@@ -1151,36 +1134,28 @@ private struct PlayerMenuButton: UIViewRepresentable {
         // The view refreshes every half second with the playhead; only rebuild the menu when its
         // contents change so an open menu isn't disturbed.
         let signature = sections.flatMap { section in
-            ["\(section.title)|\(section.subtitle ?? "")"] + section.choices.map { "\($0.title)|\($0.subtitle ?? "")|\($0.selected)|\($0.enabled)" }
+            ["\(section.title)|\(section.subtitle ?? "")"] + section.choices.map { "\($0.title)|\($0.selected)" }
         }
         guard signature != button.signature else { return }
         button.signature = signature
         let groups = sections.map { section in
             UIMenu(title: section.title, subtitle: section.subtitle,
-                   identifier: UIMenu.Identifier("plush-player-\(section.title)"),
                    options: section.inline ? [.displayInline, .singleSelection] : .singleSelection,
                    children: section.choices.map { choice in
-                       UIAction(title: choice.title, subtitle: choice.subtitle,
-                                identifier: UIAction.Identifier("plush-player-\(section.title)-\(choice.title)"),
-                                attributes: choice.enabled ? [] : .disabled,
-                                state: choice.selected ? .on : .off) { _ in choice.action() }
+                       UIAction(title: choice.title, state: choice.selected ? .on : .off) { _ in choice.action() }
                    })
         }
-        let menu = UIMenu(title: title, children: groups)
-        button.menu = menu
-        button.visibleInteraction?.updateVisibleMenu { _ in menu }
+        button.menu = UIMenu(title: title, children: groups)
     }
 
     final class MenuButton: UIButton {
         var onOpenChange: (@MainActor (Bool) -> Void)?
         var signature: [String] = []
-        weak var visibleInteraction: UIContextMenuInteraction?
 
         override func contextMenuInteraction(_ interaction: UIContextMenuInteraction,
                                              willDisplayMenuFor configuration: UIContextMenuConfiguration,
                                              animator: (any UIContextMenuInteractionAnimating)?) {
             super.contextMenuInteraction(interaction, willDisplayMenuFor: configuration, animator: animator)
-            visibleInteraction = interaction
             onOpenChange?(true)
         }
 
@@ -1188,7 +1163,6 @@ private struct PlayerMenuButton: UIViewRepresentable {
                                              willEndFor configuration: UIContextMenuConfiguration,
                                              animator: (any UIContextMenuInteractionAnimating)?) {
             super.contextMenuInteraction(interaction, willEndFor: configuration, animator: animator)
-            visibleInteraction = nil
             onOpenChange?(false)
         }
     }
