@@ -1,6 +1,6 @@
 {
-  "build": 304,
-  "version": "1.0.304",
-  "notes": "Remove manual provider switching and availability checks; retain quality controls and automatic provider fallback",
+  "build": 305,
+  "version": "1.0.305",
+  "notes": "AirPlay icon in the player",
   "ipa": "com.spotify.client.ipa"
 }

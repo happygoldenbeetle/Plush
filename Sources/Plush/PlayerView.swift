@@ -789,9 +789,15 @@ struct PlayerView: View {
     private var topBar: some View {
         HStack(spacing: 12) {
             glassCircle("xmark", label: "Close", action: close)
-            AirPlayButton()
+            // The system picker draws a speaker; the AirPlay video icon sits on top of it, and the
+            // picker (all but invisible) still takes the tap.
+            Image(systemName: "airplay.video")
+                .font(.body.weight(.semibold))
+                .foregroundStyle(.white)
                 .frame(width: 44, height: 44)
+                .overlay { AirPlayButton().opacity(0.02) }
                 .glassEffect(.regular.interactive(), in: .circle)
+                .accessibilityLabel("AirPlay")
             VStack(alignment: .leading, spacing: 1) {
                 Text(title)
                     .font(.headline)
