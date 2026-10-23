@@ -68,9 +68,10 @@ struct LocalPlayback: Sendable {
 final class MediaRelay: @unchecked Sendable {
     struct Started { var url: URL }
     let download: DownloadPlayback?
-    init(offlineDirectory: URL, entry: String) throws { download = nil }
-    init(download: DownloadPlayback) throws { self.download = download }
-    func start() async throws -> Started { Started(url: URL(fileURLWithPath: "/unused")) }
+    let offlineURL: URL?
+    init(offlineDirectory: URL, entry: String) throws { download = nil; offlineURL = offlineDirectory.appendingPathComponent(entry) }
+    init(download: DownloadPlayback) throws { self.download = download; offlineURL = nil }
+    func start() async throws -> Started { Started(url: offlineURL ?? URL(fileURLWithPath: "/unused")) }
     func stop() { download?.close() }
 }
 @MainActor enum DownloadHarness {
@@ -101,6 +102,8 @@ final class MediaRelay: @unchecked Sendable {
         throw StreamFailure("Timed out: " + message)
     }
     static func main() async throws {
+        try await documentsRecoveryChecks()
+        if CommandLine.arguments.contains("--documents-only") { return }
         for scenario in ["transient", "expiry", "rotated-key", "exhausted", "exhausted-relaunch", "relaunch", "ranges", "ranges-ignored", "complete206", "partial", "partial-restart", "partial-relaunch", "partial-expiry", "growing"] {
             DownloadHarness.root = URL(fileURLWithPath: CommandLine.arguments[1]).appendingPathComponent(scenario)
             DownloadHarness.scenario = scenario; DownloadHarness.generation = 0
@@ -297,5 +300,77 @@ final class MediaRelay: @unchecked Sendable {
         try require(RemoteLog.entries.contains { $0.0 == "info" && $0.1.contains("restarted file9.ts from byte offset 0") }, "full-body restart logged")
         try require(RemoteLog.entries.contains { $0.0 == "info" && $0.1.contains("playing partial download (") && $0.1.contains("min ready") }, "partial playback readiness logged")
         print("PASS: early HEAD totals, legacy record decoding, exact completion, and RemoteLog diagnostics")
+    }
+
+    static func documentsRecoveryChecks() async throws {
+        DownloadHarness.root = URL(fileURLWithPath: CommandLine.arguments[1]).appendingPathComponent("documents-recovery")
+        DownloadHarness.scenario = "documents-recovery"; DownloadHarness.generation = 0
+        let root = DownloadHarness.root, documents = root.appendingPathComponent("Documents")
+        try FileManager.default.createDirectory(at: root, withIntermediateDirectories: true)
+        var records: [DownloadRecord] = [], locations: [DownloadLocation] = []
+        for number in 0..<3 {
+            let item = MediaItem(tmdbID: 101 + number, mediaType: .movie, title: "Saved title \(number)")
+            var record = DownloadRecord(id: UUID(), item: item, season: nil, episode: nil, createdAt: .now, options: .init())
+            record.state = number == 1 ? .failed : .completed
+            record.error = number == 1 ? DownloadStorage.missingMessage : nil
+            record.completedAt = .now; record.duration = 12
+            let entry = number == 2 ? "Saved film 日本語.mp4" : "Saved title \(number).m3u8"
+            record.entry = entry; record.hls = number != 2
+            let components = ["Movies", "Saved title \(number) (2020)"]
+            let folder = documents.appendingPathComponent(components.joined(separator: "/"))
+            try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
+            let contents: [String: String] = number == 2 ? [entry: "ftyp saved video"] :
+                [entry: "#EXTM3U\n#EXT-X-STREAM-INF:BANDWIDTH=1000\nvideo.m3u8\n",
+                 "video.m3u8": "#EXTM3U\n#EXTINF:12,\nsegment.ts\n#EXT-X-ENDLIST\n", "segment.ts": "saved video"]
+            for (name, text) in contents { try Data(text.utf8).write(to: folder.appendingPathComponent(name)) }
+            let location = DownloadLocation(components: components, entry: entry, files: contents.mapValues { Int64($0.utf8.count) })
+            if number == 2 { record.savedLocation = location }
+            let privateFolder = root.appendingPathComponent(record.id.uuidString)
+            try FileManager.default.createDirectory(at: privateFolder, withIntermediateDirectories: true)
+            try JSONEncoder().encode(DownloadPublication(attempt: record.attempt, location: location))
+                .write(to: privateFolder.appendingPathComponent("publication.json"))
+            records.append(record); locations.append(location)
+        }
+        try JSONEncoder().encode(records).write(to: root.appendingPathComponent("records.json"))
+        let manager = DownloadManager()
+        try await until("Documents receipt recovery") { !manager.isRestoring }
+        try require(manager.records.allSatisfy { $0.state == .completed && $0.error == nil && $0.savedLocation != nil }, "completed and wrongly failed records reconnect to Documents")
+        try require(DownloadHarness.generation == 0, "recovery never contacts a source or downloads media")
+        for record in records {
+            let url = manager.localURL(for: record.id)!
+            try require(url.path.contains("/Documents/Movies/") && url.lastPathComponent == record.entry, "readable and Unicode entries use the published directory")
+            let playback = try await manager.offlinePlayback(for: record.request)
+            try require(playback?.provider == "Downloaded" && playback?.url == url, "HLS relay and MP4 playback use saved files")
+        }
+        let persisted = try JSONDecoder().decode([DownloadRecord].self, from: Data(contentsOf: root.appendingPathComponent("records.json")))
+        try require(persisted.allSatisfy { $0.savedLocation != nil }, "recovered locations survive subsequent launches")
+        try FileManager.default.removeItem(at: root.appendingPathComponent(records[2].id.uuidString).appendingPathComponent("publication.json"))
+        let reopened = DownloadManager()
+        try await until("reopen recovered locations") { !reopened.isRestoring }
+        try require(reopened.localURL(for: records[2].id) == manager.localURL(for: records[2].id), "persisted location works after relaunch even without its recovery receipt")
+        try require(DownloadHarness.generation == 0, "relaunch never resolves a provider")
+        let receipt = root.appendingPathComponent(records[0].id.uuidString).appendingPathComponent("publication.json")
+        try require(DownloadStorage.receipt(receipt, attempt: UUID()) == nil, "old receipts cannot revive a different retry attempt")
+        let firstFolder = try DownloadStorage.directory(locations[0].components, documents: documents)
+        try FileManager.default.removeItem(at: firstFolder.appendingPathComponent("segment.ts"))
+        for _ in 0..<2 {
+            do { _ = try await manager.offlinePlayback(for: records[0].request); throw StreamFailure("missing download silently fell back") }
+            catch let error as StreamFailure { try require(error.message == DownloadStorage.missingMessage, "missing HLS dependency stays an offline error across repeated taps") }
+        }
+        let secondFolder = try DownloadStorage.directory(locations[1].components, documents: documents)
+        let unrelated = secondFolder.appendingPathComponent("my-note.txt")
+        try Data("preserve".utf8).write(to: unrelated)
+        manager.remove(records[1].id)
+        try await until("owned media removal") { !FileManager.default.fileExists(atPath: secondFolder.appendingPathComponent(locations[1].entry).path) }
+        try require(FileManager.default.fileExists(atPath: unrelated.path), "deleting a recovered download preserves unrelated Files content")
+        for components in [["Movies", ".."], ["Movies", "a/b"], ["Movies", "a\\b"], ["Movies", ""], ["Movies"]] {
+            do { _ = try DownloadStorage.directory(components, documents: documents); throw StreamFailure("unsafe folder accepted") }
+            catch let error as StreamFailure { try require(error.message != "unsafe folder accepted", "reject traversal in saved folders") }
+        }
+        let link = documents.appendingPathComponent("Movies/link")
+        try FileManager.default.createSymbolicLink(at: link, withDestinationURL: root)
+        do { _ = try DownloadStorage.directory(["Movies", "link"], documents: documents); throw StreamFailure("symlink folder accepted") }
+        catch let error as StreamFailure { try require(error.message != "symlink folder accepted", "reject a symlink Documents folder") }
+        print("PASS: Documents receipt recovery, failed record repair, readable filenames, durable locations, no network fallback, owned-file removal and traversal protection")
     }
 }

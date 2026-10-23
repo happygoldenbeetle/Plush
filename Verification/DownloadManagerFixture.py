@@ -11,6 +11,7 @@ import pathlib
 import re
 import subprocess
 import struct
+import sys
 import tempfile
 import threading
 import time
@@ -123,6 +124,7 @@ with tempfile.TemporaryDirectory(prefix='plush-recovery-') as temp:
         'import UIKit': 'import FoundationNetworking',
         'private init() {': 'init() {',
         'root = FileManager.default.urls(for: .applicationSupportDirectory, in: .userDomainMask)[0].appendingPathComponent("Downloads", isDirectory: true)': 'root = DownloadHarness.root',
+        'documents = FileManager.default.urls(for: .documentDirectory, in: .userDomainMask)[0]': 'documents = DownloadHarness.root.appendingPathComponent("Documents")',
         'URLSessionConfiguration.background(withIdentifier: Self.sessionIdentifier)': 'URLSessionConfiguration.ephemeral',
         'config.sessionSendsLaunchEvents = true; ': '',
         'attributes: [.protectionKey: FileProtectionType.completeUntilFirstUserAuthentication]': 'attributes: nil',
@@ -159,12 +161,15 @@ with tempfile.TemporaryDirectory(prefix='plush-recovery-') as temp:
                     str(ROOT / 'Sources/Plush/DownloadDiagnostics.swift'),
                     str(ROOT / 'Sources/Plush/DownloadTransfer.swift'),
                     str(ROOT / 'Sources/Plush/DownloadEvent.swift'), str(ROOT / 'Sources/Plush/DownloadPlayback.swift'),
-                    str(ROOT / 'Sources/Plush/DownloadRecovery.swift'), str(adapted),
+                    str(ROOT / 'Sources/Plush/DownloadRecovery.swift'), str(ROOT / 'Sources/Plush/DownloadStorage.swift'), str(adapted),
                     str(ROOT / 'Verification/DownloadManagerFixture.swift'), '-o', str(executable)], check=True)
     server = http.server.ThreadingHTTPServer(('127.0.0.1', 0), Handler)
     threading.Thread(target=server.serve_forever, daemon=True).start()
     try:
-        subprocess.run([str(executable), str(folder / 'downloads'), str(server.server_port)], check=True, timeout=120)
+        storage_only = '--documents-only' in sys.argv
+        subprocess.run([str(executable), str(folder / 'downloads'), str(server.server_port)] + (['--documents-only'] if storage_only else []), check=True, timeout=120)
+        if storage_only:
+            sys.exit(0)
         assert counts['transient', '/seg8.ts', 1] == 3, counts
         for scenario in ['expiry', 'exhausted', 'exhausted-relaunch', 'relaunch']:
             assert counts[scenario, '/seg0.ts', 2] == 0, f'{scenario}: redownloaded a compatible saved segment'

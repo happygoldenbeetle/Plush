@@ -49,6 +49,8 @@ struct DownloadRecord: Identifiable, Codable, Sendable {
     var entry: String?
     var hls = false
     var subtitles: [Subtitle] = []
+    var savedLocation: DownloadLocation?
+    var savedEpisodeName: String?
     var title: String {
         if let season, let episode { return "\(item.title) · S\(season) E\(episode)" }; return item.title
     }
@@ -70,6 +72,7 @@ struct DownloadRecord: Identifiable, Codable, Sendable {
     private(set) var isRestoring = true
 
     @ObservationIgnored private let root: URL
+    @ObservationIgnored private let documents: URL
     @ObservationIgnored private let bridge: DownloadDelegate
     @ObservationIgnored private var session: URLSession!
     @ObservationIgnored private var plans: [UUID: DownloadPlan] = [:]
@@ -106,6 +109,7 @@ struct DownloadRecord: Identifiable, Codable, Sendable {
 
     private init() {
         root = FileManager.default.urls(for: .applicationSupportDirectory, in: .userDomainMask)[0].appendingPathComponent("Downloads", isDirectory: true)
+        documents = FileManager.default.urls(for: .documentDirectory, in: .userDomainMask)[0]
         let queue = OperationQueue(); queue.maxConcurrentOperationCount = 1
         bridge = DownloadDelegate(incoming: root.appendingPathComponent("Incoming", isDirectory: true), queue: queue)
         do {
@@ -185,6 +189,7 @@ struct DownloadRecord: Identifiable, Codable, Sendable {
             saveRecovery(id); checkpoint(); pump(); return
         }
         let old = directory(records[i])
+        records[i].savedLocation = nil
         records[i].attempt = UUID(); records[i].state = .queued; records[i].error = nil
         records[i].progress = 0; records[i].bytesReceived = 0; records[i].bytesExpected = nil
         records[i].bytesExpectedIsEstimate = false
@@ -210,6 +215,9 @@ struct DownloadRecord: Identifiable, Codable, Sendable {
         stopTasks(id); plans[id] = nil; finished[id] = nil; partialBytes[id] = nil; skipped[id] = nil
         recoveries[id] = nil
         let dir = root.appendingPathComponent(records[i].id.uuidString, isDirectory: true)
+        if let location = records[i].savedLocation {
+            Task.detached(priority: .utility) { [documents] in DownloadStorage.remove(location, documents: documents) }
+        }
         events[id] = nil; playbacks[id] = nil
         records.remove(at: i); lastProgress[id] = nil; checkpoint(); discard(dir); pump()
     }
@@ -219,20 +227,25 @@ struct DownloadRecord: Identifiable, Codable, Sendable {
         guard let i = index(id), records[i].state == .completed else { return [] }
         let record = records[i]
         return record.subtitles.compactMap { sub in
-            guard let url = try? DownloadFiles.file(sub.filename, in: directory(record)), DownloadFiles.size(url) > 0 else { return nil }
+            guard let folder = try? completedDirectory(record), let url = try? DownloadFiles.file(sub.filename, in: folder), DownloadFiles.size(url) > 0 else { return nil }
             return (sub, url)
         }
     }
 
     func localURL(for id: UUID) -> URL? {
         guard let i = index(id), records[i].state == .completed, let entry = records[i].entry,
-              let url = try? DownloadFiles.file(entry, in: directory(records[i])), DownloadFiles.size(url) > 0 else { return nil }
+              let folder = try? completedDirectory(records[i]),
+              let url = try? DownloadFiles.file(entry, in: folder), DownloadFiles.size(url) > 0 else { return nil }
         return url
     }
 
     func offlinePlayback(for request: PlaybackRequest) async throws -> LocalPlayback? {
         await restoration?.value
+        await recoverPublishedDownloads(request: request)
         let matching = records.filter { $0.matches(request) }
+        if !matching.contains(where: { $0.state == .completed }), matching.contains(where: { $0.state == .failed && ($0.completedAt != nil || $0.savedLocation != nil || $0.error == DownloadStorage.missingMessage) }) {
+            throw StreamFailure(DownloadStorage.missingMessage)
+        }
         guard let record = matching.first(where: { $0.state == .completed }) ?? matching.first(where: { [.downloading, .paused].contains($0.state) }) else { return nil }
         if record.state != .completed {
             guard let plan = plans[record.id] else { return nil }
@@ -270,12 +283,21 @@ struct DownloadRecord: Identifiable, Codable, Sendable {
             } catch { relay.stop(); throw error }
         }
         guard let url = localURL(for: record.id) else {
-            fail(record.id, message: "The downloaded file is missing. Download this title again."); return nil
+            fail(record.id, message: DownloadStorage.missingMessage,
+                 details: "Saved entry: \(record.entry ?? "absent"); Documents location restored: \(record.savedLocation != nil); automatic streaming fallback blocked")
+            throw StreamFailure(DownloadStorage.missingMessage)
+        }
+        if let location = record.savedLocation {
+            do { try await Task.detached(priority: .userInitiated) { [documents] in try DownloadStorage.validate(location, documents: documents) }.value }
+            catch {
+                fail(record.id, message: DownloadStorage.missingMessage, details: DownloadDiagnostics.error(error))
+                throw StreamFailure(DownloadStorage.missingMessage)
+            }
         }
         if !record.hls {
             return LocalPlayback(url: url, provider: "Downloaded", qualityURLs: [:], preferredAudioLanguage: record.audioLanguage, relay: nil)
         }
-        let relay = try MediaRelay(offlineDirectory: directory(record), entry: url.lastPathComponent)
+        let relay = try MediaRelay(offlineDirectory: url.deletingLastPathComponent(), entry: url.lastPathComponent)
         do {
             let started = try await relay.start(); try Task.checkCancellation()
             return LocalPlayback(url: started.url, provider: "Downloaded", qualityURLs: [:], preferredAudioLanguage: record.audioLanguage, relay: relay)
@@ -327,6 +349,7 @@ struct DownloadRecord: Identifiable, Codable, Sendable {
     }
 
     private func restore() async {
+        await recoverPublishedDownloads()
         let tasks = await session.allTasks
         guard storageError == nil else { for task in tasks { task.cancel() }; isRestoring = false; return }
         for record in records where [.queued, .preparing, .downloading, .paused, .failed].contains(record.state) {
@@ -811,6 +834,45 @@ struct DownloadRecord: Identifiable, Codable, Sendable {
         return true
     }
     private func directory(_ record: DownloadRecord) -> URL { root.appendingPathComponent(record.id.uuidString, isDirectory: true).appendingPathComponent(record.attempt.uuidString, isDirectory: true) }
+    private func completedDirectory(_ record: DownloadRecord) throws -> URL {
+        if let location = record.savedLocation { return try DownloadStorage.directory(location.components, documents: documents) }
+        return directory(record)
+    }
+
+    /// Build 189 moved completed files into Documents. Intermediate builds discarded the
+    /// optional metadata, but the private per-download publication receipt still identifies them.
+    private func recoverPublishedDownloads(request: PlaybackRequest? = nil) async {
+        guard loadedRecords else { return }
+        for snapshot in records where snapshot.state != .cancelled && (request == nil || snapshot.matches(request!)) {
+            let receipt = root.appendingPathComponent(snapshot.id.uuidString).appendingPathComponent("publication.json")
+            let documents = documents
+            do {
+                let location = try await Task.detached(priority: .utility) {
+                    guard let location = snapshot.savedLocation ?? DownloadStorage.receipt(receipt, attempt: snapshot.attempt) else { return nil as DownloadLocation? }
+                    try DownloadStorage.validate(location, documents: documents)
+                    return location
+                }.value
+                guard let location else {
+                    if snapshot.completedAt != nil || snapshot.state == .completed {
+                        RemoteLog.info("download", "\(snapshot.title): no saved Documents location or matching publication receipt; checking private download storage")
+                    }
+                    continue
+                }
+                guard let i = index(snapshot.id), records[i].attempt == snapshot.attempt,
+                      records[i].state == snapshot.state else { continue }
+                guard records[i].savedLocation != location || records[i].state != .completed || records[i].error != nil else { continue }
+                records[i].savedLocation = location; records[i].entry = location.entry
+                records[i].state = .completed; records[i].progress = 1; records[i].error = nil
+                records[i].completedAt = records[i].completedAt ?? .now; records[i].playableSeconds = records[i].duration
+                records[i].bytesReceived = location.files.values.reduce(0, +)
+                records[i].bytesExpected = records[i].bytesReceived; records[i].bytesExpectedIsEstimate = false
+                checkpoint()
+                RemoteLog.info("download", "\(snapshot.title): reconnected saved download in Documents/\(location.components.joined(separator: "/")); no network download")
+            } catch {
+                RemoteLog.warning("download", "\(snapshot.title): saved Documents download could not be validated", details: DownloadDiagnostics.error(error))
+            }
+        }
+    }
     private func persist() throws {
         guard loadedRecords else { throw StreamFailure(storageError ?? "Download metadata could not be read.") }
         try JSONEncoder().encode(records).write(to: root.appendingPathComponent("records.json"), options: .atomic)

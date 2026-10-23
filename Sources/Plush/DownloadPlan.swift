@@ -264,7 +264,10 @@ enum DownloadFiles {
     }
     /// Managed names only. Reject traversal, absolute paths and symlink escapes.
     static func file(_ name: String, in directory: URL) throws -> URL {
-        guard !name.isEmpty, name.range(of: #"^[A-Za-z0-9_-]+\.[A-Za-z0-9]+$"#, options: .regularExpression) != nil else { throw StreamFailure("Invalid offline filename.") }
+        guard !name.isEmpty, name.utf8.count <= 240, !name.hasPrefix("."), !name.contains(".."),
+              name.rangeOfCharacter(from: .controlCharacters) == nil,
+              name.rangeOfCharacter(from: CharacterSet(charactersIn: "/\\:\"?*<>|#%")) == nil,
+              !URL(fileURLWithPath: name).pathExtension.isEmpty else { throw StreamFailure("Invalid offline filename.") }
         let root = directory.standardizedFileURL.resolvingSymlinksInPath()
         let candidate = root.appendingPathComponent(name)
         guard (try? FileManager.default.destinationOfSymbolicLink(atPath: candidate.path)) == nil else { throw StreamFailure("Invalid offline file location.") }

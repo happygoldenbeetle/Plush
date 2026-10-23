@@ -73,7 +73,7 @@ final class MediaRelay: @unchecked Sendable {
             do {
                 guard let port = listener.port else { throw StreamFailure() }
                 let base = URL(string: "http://127.0.0.1:\(port.rawValue)")!
-                if let offlineEntry { root = prefix + offlineEntry } else { root = try prepare() }
+                if let offlineEntry { root = prefix + (offlineEntry.addingPercentEncoding(withAllowedCharacters: .urlPathAllowed) ?? offlineEntry) } else { root = try prepare() }
                 var qualityURLs: [Int: URL] = [:]
                 for quality in source.qualities {
                     let path: String
@@ -258,7 +258,7 @@ private final class RelayConnection: NSObject, URLSessionDataDelegate, @unchecke
         let first = (lines.first ?? "").split(separator: " ")
         guard first.count == 3, ["GET", "HEAD"].contains(String(first[0])) else { reply(405); return }
         method = String(first[0])
-        let path = String(first[1])
+        guard let path = String(first[1]).removingPercentEncoding else { reply(404); return }
         guard path.hasPrefix("/"), !path.contains("?"), !path.contains("..") else { reply(404); return }
         var range: String?
         for line in lines.dropFirst() where line.lowercased().hasPrefix("range:") {

@@ -1,6 +1,6 @@
 {
-  "build": 296,
-  "version": "1.0.296",
-  "notes": "Fix NetMirror FHD quality requests and show Auto when a quality switch fails; add actual video dimensions to logs",
+  "build": 297,
+  "version": "1.0.297",
+  "notes": "Recover saved Documents downloads and clear false missing-file states; prevent silent streaming when a completed download is missing",
   "ipa": "com.spotify.client.ipa"
 }
