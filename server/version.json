@@ -1,6 +1,6 @@
 {
-  "build": 297,
-  "version": "1.0.297",
-  "notes": "Recover saved Documents downloads and clear false missing-file states; prevent silent streaming when a completed download is missing",
+  "build": 298,
+  "version": "1.0.298",
+  "notes": "Keep downloads private to Plush by disabling Files sharing; retain recovered offline playback and deletion",
   "ipa": "com.spotify.client.ipa"
 }

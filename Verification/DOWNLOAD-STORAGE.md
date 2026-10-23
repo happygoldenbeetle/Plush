@@ -21,7 +21,8 @@ It does not target either permanent download location. There is no evidence it d
 * Use Documents for recovered HLS/MP4 playback and subtitle lookup, keeping new transfers in
   Application Support. This repair does not move, replace, or download media.
 * Accept readable/Unicode entry filenames with path and symlink confinement, and decode escaped
-  loopback request paths. Restore Files sharing plist flags lost in the same regression.
+  loopback request paths. Files sharing remains disabled at the user's request. Internal Documents
+  access, offline recovery and deletion do not require public document sharing.
 * A completed download that is genuinely missing throws an offline error. Repeated taps on the
   failed record do not silently stream it. An explicit download retry remains available.
 * Explicit removal deletes only manifest-owned media and preserves unrelated Files content.
@@ -48,4 +49,4 @@ resume, partial playback, token refresh, encryption key changes, and HTTP ranges
 
 The Linux fixture adapts UIKit/background-session boundaries and stubs the player/relay;
 the full iOS build checks the real implementation. A phone test must confirm actual byte
-presence, reconnection logs, Files visibility, airplane-mode playback, subtitles and seeking.
+presence, reconnection logs, Files privacy, airplane-mode playback, subtitles and seeking.

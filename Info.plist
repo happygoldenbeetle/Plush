@@ -5,13 +5,13 @@
 	<key>CFBundleDisplayName</key>
 	<string>Plush</string>
 	<key>CFBundleShortVersionString</key>
-	<string>1.0.297</string>
+	<string>1.0.298</string>
 	<key>CFBundleVersion</key>
-	<string>297</string>
+	<string>298</string>
 	<key>HGUpdateServer</key>
 	<string>http://192.168.1.8:8080</string>
 	<key>LSSupportsOpeningDocumentsInPlace</key>
-	<true/>
+	<false/>
 	<key>NSAppTransportSecurity</key>
 	<dict>
 		<key>NSAllowsArbitraryLoads</key>
@@ -22,7 +22,7 @@
 	<key>NetMirrorSessionBroker</key>
 	<string>https://plush-netmirror-session.plush-abdullah1215x.workers.dev/v1/session</string>
 	<key>UIFileSharingEnabled</key>
-	<true/>
+	<false/>
 	<key>UILaunchScreen</key>
 	<dict>
 		<key>UIColorName</key>
