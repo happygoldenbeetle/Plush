@@ -80,8 +80,6 @@ struct QualityOption: Hashable {
     @ObservationIgnored private let failed: @MainActor (String) -> Void
     /// Set while a quality switch reloads the stream, so the playhead doesn't flash back to 0:00.
     @ObservationIgnored private var resumeAt: Double?
-    /// Bumped per quality switch, so a late seek callback from an earlier switch is ignored.
-    @ObservationIgnored private var switchID = 0
     /// Where to start once the stream is ready (picking up after Try Again, or a seek made before then).
     @ObservationIgnored private var startAt: Double?
     /// Where a seek is heading; the playhead stays there (instead of showing the old spot) until
@@ -203,8 +201,8 @@ struct QualityOption: Hashable {
             let status = item.status
             let message = item.error?.localizedDescription ?? "This stream couldn't be played. Try again."
             Task { @MainActor in
+                guard let self, self.player.currentItem === item else { return }
                 if status == .failed {
-                    guard let self, self.player.currentItem === item else { return }
                     // A failed quality switches to Auto visibly; retaining the old selection
                     // would claim 1080p even when the original stream is only 720p.
                     if item.asset !== self.originalAsset {
@@ -218,18 +216,23 @@ struct QualityOption: Hashable {
                     }
                 }
                 if status == .readyToPlay {
-                    if let self, self.playWhenReady {
-                        self.playWhenReady = false
-                        self.player.play()
-                    }
-                    if let start = self?.startAt {
-                        self?.startAt = nil
-                        self?.seek(to: start)
-                    }
-                    self?.loadTracks(for: item)
+                    self.itemReady(item)
                 }
             }
         }
+    }
+
+    private func itemReady(_ item: AVPlayerItem) {
+        guard player.currentItem === item else { return }
+        if let start = startAt {
+            startAt = nil
+            seek(to: start)
+        }
+        if playWhenReady {
+            playWhenReady = false
+            player.play()
+        }
+        loadTracks(for: item)
     }
 
     /// Play after the end starts the video over.
@@ -246,23 +249,40 @@ struct QualityOption: Hashable {
     func skip(_ seconds: Double) { seek(to: current + seconds) }
 
     func seek(to seconds: Double) {
+        seek(to: seconds, retriesLeft: 2)
+    }
+
+    private func seek(to seconds: Double, retriesLeft: Int) {
+        guard seconds.isFinite else { return }
         let target = min(max(seconds, 0), duration > 0 ? duration : seconds)
         current = target
         resumeAt = nil
+        seekID += 1
+        let id = seekID
         // Before the stream is ready a seek would be lost (and the Try Again position would then
         // win), so it becomes the starting point instead.
-        guard player.currentItem?.status == .readyToPlay else {
+        guard let item = player.currentItem, item.status == .readyToPlay else {
             startAt = target
             return
         }
+        startAt = nil
         seekTarget = target
-        seekID += 1
-        let id = seekID
+        RemoteLog.info("player", "\(diagnosticTitle): seeking to \(String(format: "%.1f", target)) seconds")
         player.seek(to: CMTime(seconds: target, preferredTimescale: 600),
-                    toleranceBefore: Self.seekTolerance, toleranceAfter: Self.seekTolerance) { [weak self] _ in
+                    toleranceBefore: Self.seekTolerance, toleranceAfter: Self.seekTolerance) { [weak self] finished in
             Task { @MainActor in
-                guard let self, self.seekID == id else { return }
-                self.seekTarget = nil
+                guard let self, self.seekID == id, self.player.currentItem === item else { return }
+                if finished {
+                    self.seekTarget = nil
+                    RemoteLog.info("player", "\(self.diagnosticTitle): seek completed at \(String(format: "%.1f", item.currentTime().seconds)) seconds")
+                } else if retriesLeft > 0 {
+                    RemoteLog.warning("player", "\(self.diagnosticTitle): seek interrupted; retaining \(String(format: "%.1f", target)) seconds")
+                    try? await Task.sleep(for: .milliseconds(150))
+                    guard self.seekID == id, self.player.currentItem === item else { return }
+                    self.seek(to: target, retriesLeft: retriesLeft - 1)
+                } else {
+                    self.streamBroke("The saved playback position could not be restored. Try again.")
+                }
             }
         }
     }
@@ -305,7 +325,7 @@ struct QualityOption: Hashable {
     private func install(_ asset: AVURLAsset, cap: CGSize?, carrying carried: Choices) {
         guard let old = player.currentItem else { return }
         // Mid-switch, the new item's own time isn't there yet; the moment we're heading to is.
-        let seconds = resumeAt ?? old.currentTime().seconds
+        let seconds = startAt ?? seekTarget ?? resumeAt ?? old.currentTime().seconds
         let time = CMTime(seconds: seconds.isFinite ? seconds : current, preferredTimescale: 600)
         let item = AVPlayerItem(asset: asset)
         if let cap { item.preferredMaximumResolution = cap }
@@ -318,21 +338,17 @@ struct QualityOption: Hashable {
             pendingTracks = carried
         }
         // A new item can come up paused (a stream that's slow to answer), so playing carries over.
-        let wasPlaying = player.timeControlStatus != .paused
+        let wasPlaying = playWhenReady || player.timeControlStatus != .paused
+        current = time.seconds
         resumeAt = time.seconds
-        switchID += 1
-        let id = switchID
+        startAt = time.seconds
+        seekTarget = nil
+        seekID += 1
+        RemoteLog.info("player", "\(diagnosticTitle): quality reload retains \(String(format: "%.1f", time.seconds)) seconds")
+        playWhenReady = wasPlaying
         observe(item)
         player.replaceCurrentItem(with: item)
-        playWhenReady = wasPlaying
-        if wasPlaying { player.play() }
-        player.seek(to: time, toleranceBefore: Self.seekTolerance, toleranceAfter: Self.seekTolerance) { [weak self] _ in
-            Task { @MainActor in
-                guard let self, self.switchID == id else { return }
-                self.resumeAt = nil
-                if wasPlaying, self.player.timeControlStatus == .paused { self.player.play() }
-            }
-        }
+        // The replacement has no playable timeline yet. itemReady performs the retained seek.
     }
 
     /// The stream with only `option`'s quality in its playlist, or nil if that can't be made.

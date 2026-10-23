@@ -150,7 +150,7 @@ struct PlaybackScreen: View {
         playback = nil
         failure = nil
         let started = ContinuousClock.now
-        RemoteLog.info("playback", "Opening \(request.title)")
+        RemoteLog.info("playback", "Opening \(request.title); resume position \(String(format: "%.1f", resumeFrom)) seconds")
         do {
             let resolved = try await LocalPlayback.resolve(request)
             guard !Task.isCancelled, !closing else {

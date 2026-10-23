@@ -1,6 +1,6 @@
 {
-  "build": 300,
-  "version": "1.0.300",
-  "notes": "Restore NetMirror then MovieBox then VixSrc for South Asian content; keep VixSrc first elsewhere",
+  "build": 301,
+  "version": "1.0.301",
+  "notes": "Preserve Continue Watching resume when restoring or changing fixed video quality; retry interrupted seeks",
   "ipa": "com.spotify.client.ipa"
 }
