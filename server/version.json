@@ -1,6 +1,6 @@
 {
-  "build": 294,
-  "version": "1.0.294",
-  "notes": "Single-season shows say Download",
+  "build": 295,
+  "version": "1.0.295",
+  "notes": "Recover rejected NetMirror sessions through the Worker; keep verification off automatic playback and log actual player startup",
   "ipa": "com.spotify.client.ipa"
 }

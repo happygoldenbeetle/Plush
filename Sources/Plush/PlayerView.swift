@@ -104,6 +104,9 @@ struct QualityOption: Hashable {
     @ObservationIgnored private var pendingLock: QualityOption?
     /// Set by a quality switch made while playing: the new item plays once it's ready.
     @ObservationIgnored private var playWhenReady = false
+    @ObservationIgnored private let diagnosticTitle: String
+    @ObservationIgnored private let handedToPlayer = Date.now
+    @ObservationIgnored private var reportedPlaybackStart = false
     /// How long the player may sit buffering before it's treated as a lost connection.
     private static let stallLimit: Duration = .seconds(30)
 
@@ -117,13 +120,14 @@ struct QualityOption: Hashable {
 
     /// `knownLength` is the video's length when it's known ahead (resuming), so the time and the
     /// bar show from the first moment instead of "--:--".
-    init(url: URL, qualityURLs: [Int: URL] = [:], preferredAudioLanguage: String = "en", startAt: Double = 0, knownLength: Double = 0, choices: Choices? = nil, failed: @escaping @MainActor (String) -> Void) {
+    init(url: URL, qualityURLs: [Int: URL] = [:], preferredAudioLanguage: String = "en", startAt: Double = 0, knownLength: Double = 0, choices: Choices? = nil, diagnosticTitle: String = "Video", failed: @escaping @MainActor (String) -> Void) {
         let asset = AVURLAsset(url: url)
         let item = AVPlayerItem(asset: asset)
         originalAsset = asset
         self.qualityURLs = qualityURLs
         player = AVPlayer(playerItem: item)
         self.failed = failed
+        self.diagnosticTitle = diagnosticTitle
         if startAt > 0 {
             self.startAt = startAt
             current = startAt
@@ -149,10 +153,18 @@ struct QualityOption: Hashable {
         observations = [
             player.observe(\.timeControlStatus, options: [.initial, .new]) { [weak self] player, _ in
                 let status = player.timeControlStatus
+                let reason = player.reasonForWaitingToPlay?.rawValue ?? "unknown"
                 Task { @MainActor in
-                    self?.isPlaying = status != .paused
-                    self?.isBuffering = status == .waitingToPlayAtSpecifiedRate
-                    self?.watchForStall()
+                    guard let self else { return }
+                    self.isPlaying = status != .paused
+                    self.isBuffering = status == .waitingToPlayAtSpecifiedRate
+                    if status == .playing && !self.reportedPlaybackStart {
+                        self.reportedPlaybackStart = true
+                        RemoteLog.info("player", "\(self.diagnosticTitle): playback started \(String(format: "%.1f", Date.now.timeIntervalSince(self.handedToPlayer))) seconds after source handoff")
+                    } else if status == .waitingToPlayAtSpecifiedRate {
+                        RemoteLog.info("player", "\(self.diagnosticTitle): waiting for playback (\(reason))")
+                    }
+                    self.watchForStall()
                 }
             },
         ]

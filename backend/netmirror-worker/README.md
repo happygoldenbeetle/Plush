@@ -1,7 +1,10 @@
 # Plush NetMirror session Worker
 
 This Worker runs the existing anonymous HTTP verification flow ahead of playback. It stores
-the issued session in a private Workers KV namespace and refreshes it every six hours.
+the issued session in a private Workers KV namespace. Every 15 minutes it checks that
+NetMirror still accepts the session using Se7en playlist/HLS metadata, with no video read.
+It refreshes rejected sessions and sessions with less than six hours remaining, and validates
+new cookies before replacing the stored session. Temporary upstream failures preserve existing data.
 It never proxies video and does not deploy Firebase Cloud Functions or alter database rules.
 The Firebase project remains on Spark; the Worker and KV use the Cloudflare free account.
 
@@ -17,7 +20,11 @@ Plush first reuses a valid Keychain session. If one is unavailable, all users ca
 Worker's prepared session with a four-second total deadline. The same origin, user agent,
 cookie domain and expiration checks apply before saving it locally. Rate limited requests and
 failed, rejected, missing or expired cloud sessions retain the native verification path.
-There is no provider reorder, player replacement or UI change.
+Worker fetching can retry later in the same app launch; known rejected cookie values are never
+reimported in that launch. Automatic playback continues to the next provider while native
+verification runs independently in the background, including when app preparation is already
+running. Explicit NetMirror requests and download resolution can still wait for preparation.
+Provider priority and UI remain unchanged.
 
 `GET /health` returns only service availability. Administrative preparation and session export
 require the separately stored `ADMIN_KEY` Worker secret, which must never be placed in the
@@ -55,10 +62,19 @@ The returned guest session resolved Se7en in 2.58 seconds and Wednesday S1E2 in 
 again prohibiting local verification and limiting video reads to 1,024 bytes per title.
 
 Node fixtures cover guest reads, admin authentication denial, request limits, missing sessions,
-cookie scoping, redirect handling, issued expiry and preserving an existing session on failure.
+cookie scoping, redirect handling, issued expiry, metadata validation, rejection despite valid
+cookie expiry, renewal on the schedule and preserving an existing session on failure.
 Swift fixtures cover credential-free guest requests, the broker deadline, cloud import/persistence
-and native recovery from invalid/rejected cloud data.
+and native recovery from invalid/rejected cloud data, renewed Worker fetches after initial
+failure, rejected Keychain recovery through the Worker, and prompt automatic fallback while
+native verification continues without cancellation.
 
 The Worker depends on NetMirror accepting cloud requests and reusing the session from another
 network. The live checks establish that this worked on the test connection; they do not promise
 that provider behavior, network restrictions or session lifetime will stay the same.
+
+The 15 minute schedule performs 96 small metadata checks a day. Healthy sessions are retained
+until six hours before expiry, avoiding a new verification on every check. A new schedule can
+take up to 15 minutes to propagate according to [Cloudflare's Cron documentation](https://developers.cloudflare.com/workers/configuration/cron-triggers/).
+The scheduled KV workload remains below the [free KV limits](https://developers.cloudflare.com/kv/platform/limits/),
+even if every scheduled check must replace the session. Guest reads retain the existing request limit.

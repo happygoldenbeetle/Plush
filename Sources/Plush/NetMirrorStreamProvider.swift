@@ -18,10 +18,13 @@ actor NetMirrorStreamProvider {
     private let verify: @Sendable (StreamSource) async throws -> StreamSource
     private let store: NetMirrorSessionStore
     private let broker: @Sendable () async -> Data?
-    private var brokerAttempted = false
+    private var brokerRetryAt = Date.distantPast
+    private let brokerRetryDelay: TimeInterval
+    private var rejectedSessions: Set<String> = []
     private var cookies: [String: HTTPCookie] = [:]
     private var sessionExpires = Date.distantPast
     private var creatingSession = false
+    private var creatingLocalSession = false
     private var generation = 0
     private var restoredSession = false
     private var preparing: Task<Void, Never>?
@@ -30,6 +33,7 @@ actor NetMirrorStreamProvider {
     /// The transport overrides make session/episode fixtures independent of external services.
     init(origin: URL = URL(string: "https://net52.cc")!, pollInterval: Duration = .seconds(4),
          store: NetMirrorSessionStore = .transient,
+         brokerRetryDelay: TimeInterval = 10,
          broker: @escaping @Sendable () async -> Data? = { nil },
          load: @escaping HTTPTransport = { try await StreamHTTP.load($0, limit: $1, followRedirects: $2) },
          verify: @escaping @Sendable (StreamSource) async throws -> StreamSource = { try await StreamTools.verifyHLS($0) }) {
@@ -37,9 +41,10 @@ actor NetMirrorStreamProvider {
         self.load = load; self.verify = verify
         self.store = store
         self.broker = broker
+        self.brokerRetryDelay = brokerRetryDelay
     }
 
-    private enum Failure: Error { case session }
+    private enum Failure: Error { case session(String), preparing }
     private enum Catalog: String, CaseIterable, Sendable {
         case netflix = "nf", prime = "pv", hotstar = "hs"
         var directory: String { self == .netflix ? "/mobile" : "/mobile/\(rawValue)" }
@@ -48,6 +53,10 @@ actor NetMirrorStreamProvider {
     /// Start the small session handshake while the catalog is visible, without waiting to open a player.
     /// It is app scoped, so navigating or cancelling a player doesn't discard completed verification.
     func prepareSession() {
+        startPreparation(checkBroker: true)
+    }
+
+    private func startPreparation(checkBroker: Bool) {
         guard preparing == nil, prepareRetryAt <= .now else { return }
         restoreSession()
         guard sessionExpires <= .now || cookies["t_hash_t"] == nil else { return }
@@ -57,7 +66,7 @@ actor NetMirrorStreamProvider {
         creatingSession = true
         preparing = Task { [weak self] in
             guard let self else { return }
-            do { try await self.acquireSession(); await self.preparationFinished(failed: false) }
+            do { try await self.acquireSession(checkBroker: checkBroker); await self.preparationFinished(failed: false) }
             catch { await self.preparationFinished(failed: true) }
         }
     }
@@ -68,40 +77,66 @@ actor NetMirrorStreamProvider {
         prepareRetryAt = failed ? .now.addingTimeInterval(30) : .distantPast
     }
 
-    func resolve(_ media: StreamMedia) async throws -> StreamSource {
-        for attempt in 0...1 {
-            try await ensureSession()
+    func resolve(_ media: StreamMedia, allowLocalVerification: Bool = true) async throws -> StreamSource {
+        // A stale saved session and a rejected cloud session are distinct recovery steps.
+        for attempt in 0...2 {
+            do { try await ensureSession(allowLocalVerification: allowLocalVerification) }
+            catch Failure.preparing {
+                startPreparation(checkBroker: false)
+                log("\(media.title): session preparation continues in background; automatic playback can try the next source")
+                throw StreamFailure("NetMirror is preparing a session in the background. Trying another source.")
+            }
             let current = generation
+            let token = cookies["t_hash_t"]?.value
             do { return try await findSource(media) }
-            catch Failure.session {
+            catch Failure.session(let reason) {
+                log("\(media.title): session rejected (\(reason)); checking for a different prepared session")
+                if let token { rejectedSessions.insert(token) }
                 // Another concurrent playback/download may already have renewed this session.
-                if generation == current { sessionExpires = .distantPast; cookies.removeAll(); store.write(nil) }
-                if attempt == 1 { throw StreamFailure("NetMirror couldn't establish a working playback session.") }
+                if generation == current {
+                    sessionExpires = .distantPast; cookies.removeAll(); store.write(nil)
+                    brokerRetryAt = .distantPast
+                }
+                if attempt == 2 { throw StreamFailure("NetMirror couldn't establish a working playback session.") }
             }
         }
         throw StreamFailure()
     }
 
-    private func ensureSession() async throws {
+    private func ensureSession(allowLocalVerification: Bool) async throws {
         // Actor reentrancy must not start a new verification for each concurrent playback job.
         // Waiting callers remain independently cancellable, unlike awaiting a shared unstructured task.
-        while creatingSession { try await Task.sleep(for: .milliseconds(100)) }
+        while creatingSession {
+            if creatingLocalSession && !allowLocalVerification { throw Failure.preparing }
+            try await Task.sleep(for: .milliseconds(100))
+        }
         restoreSession()
         if sessionExpires > .now, cookies["t_hash_t"] != nil { return }
         creatingSession = true
         defer { creatingSession = false }
-        try await acquireSession()
+        try await acquireSession(allowLocalVerification: allowLocalVerification)
     }
 
-    private func acquireSession() async throws {
-        if !brokerAttempted {
-            brokerAttempted = true
-            if let data = await broker(), importSession(data) {
-                store.write(data)
-                log("Using a cloud prepared session")
-                return
+    private func acquireSession(allowLocalVerification: Bool = true, checkBroker: Bool = true) async throws {
+        if checkBroker && brokerRetryAt <= .now {
+            brokerRetryAt = .now.addingTimeInterval(brokerRetryDelay)
+            let started = Date.now
+            let data = await broker()
+            try Task.checkCancellation()
+            if let data {
+                if importSession(data) {
+                    store.write(data)
+                    log("Using a cloud prepared session after \(String(format: "%.1f", Date.now.timeIntervalSince(started))) seconds")
+                    return
+                }
+                log("Cloud session is invalid, expired, or already rejected; it will not be replayed")
+            } else {
+                log("Cloud session unavailable after \(String(format: "%.1f", Date.now.timeIntervalSince(started))) seconds; a later attempt can retry")
             }
         }
+        guard allowLocalVerification else { throw Failure.preparing }
+        creatingLocalSession = true
+        defer { creatingLocalSession = false }
         try await createSession()
     }
 
@@ -194,7 +229,7 @@ actor NetMirrorStreamProvider {
             if let expires = item.expires { properties[.expires] = expires }
             if let cookie = HTTPCookie(properties: properties) { restored[cookie.name] = cookie }
         }
-        guard restored["t_hash_t"] != nil else { return false }
+        guard let token = restored["t_hash_t"]?.value, !rejectedSessions.contains(token) else { return false }
         cookies = restored; sessionExpires = saved.expires; generation += 1
         return true
     }
@@ -222,7 +257,7 @@ actor NetMirrorStreamProvider {
                     }
                     do { return try await stream(episode: episode, catalog: catalog) }
                     catch is CancellationError { throw CancellationError() }
-                    catch Failure.session { throw Failure.session }
+                    catch Failure.session(let reason) { throw Failure.session(reason) }
                     catch { try Task.checkCancellation() }
                 }
             }
@@ -270,7 +305,7 @@ actor NetMirrorStreamProvider {
             for item in entry["sources"].array {
                 let raw = item["file"].string.replacingOccurrences(of: "\\", with: "")
                 guard !raw.isEmpty else { continue }
-                if (raw.removingPercentEncoding ?? raw).contains("unknown::") { throw Failure.session }
+                if (raw.removingPercentEncoding ?? raw).contains("unknown::") { throw Failure.session("placeholder in playlist response") }
                 let url = try StreamTools.mediaURL(raw, relativeTo: origin)
                 guard seen.insert(url).inserted else { continue }
                 let label = item["label"].string
@@ -292,8 +327,8 @@ actor NetMirrorStreamProvider {
         // Fetch the signed root while the session is available. Only public playback headers,
         // never the session cookie, travel to the CDN through the relay or downloader.
         let master = try await requestURL(chosen.url, catalog: catalog)
-        guard master.trimmingCharacters(in: .whitespacesAndNewlines).hasPrefix("#EXTM3U") else { throw Failure.session }
-        if (master.removingPercentEncoding ?? master).contains("unknown::") { throw Failure.session }
+        guard master.trimmingCharacters(in: .whitespacesAndNewlines).hasPrefix("#EXTM3U") else { throw Failure.session("signed root returned invalid HLS") }
+        if (master.removingPercentEncoding ?? master).contains("unknown::") { throw Failure.session("placeholder in signed HLS") }
         // Only the selected quality blocks startup. Other complete roots load through the relay
         // on selection, including audio/captions, without two more network round trips before Play.
         var prepared: [StreamQuality] = []
@@ -329,8 +364,8 @@ actor NetMirrorStreamProvider {
     private func json(_ path: String, params: [String: String], catalog: Catalog) async throws -> StreamJSON {
         let body = try await request(path, params: params.merging(["t": String(Int(Date.now.timeIntervalSince1970)),
                                                                  "tm": String(Int(Date.now.timeIntervalSince1970))]) { a, _ in a }, catalog: catalog)
-        guard let data = body.data(using: .utf8), let result = try? StreamJSON(data: data) else { throw Failure.session }
-        if result["status"].string == "n" || result["error"].string.localizedCaseInsensitiveContains("Invalid User") { throw Failure.session }
+        guard let data = body.data(using: .utf8), let result = try? StreamJSON(data: data) else { throw Failure.session("catalog returned invalid JSON") }
+        if result["status"].string == "n" || result["error"].string.localizedCaseInsensitiveContains("Invalid User") { throw Failure.session("catalog rejected user") }
         return result
     }
 
@@ -363,7 +398,7 @@ actor NetMirrorStreamProvider {
             // Some expired sessions are rejected with HTTP 403 instead of an Invalid User body.
             // Network URLErrors and failures from a CDN remain ordinary provider errors.
             if url.host == origin.host, sessionExpires > .now,
-               error.message == "The video source could not be reached." { throw Failure.session }
+               error.message == "The video source could not be reached." { throw Failure.session("first party HTTP rejection") }
             throw error
         }
         if response.url?.host == origin.host {

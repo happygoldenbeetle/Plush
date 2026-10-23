@@ -10,7 +10,7 @@ struct LocalPlayback: Sendable {
 
     @MainActor static func resolve(_ request: PlaybackRequest) async throws -> LocalPlayback {
         if let offline = try await DownloadManager.shared.offlinePlayback(for: request) { return offline }
-        let (target, source) = try await resolveSource(request)
+        let (target, source) = try await resolveSource(request, allowLocalVerification: false)
         try Task.checkCancellation()
         let relay = try MediaRelay(source: source)
         do {
@@ -22,7 +22,8 @@ struct LocalPlayback: Sendable {
     }
 
     /// Shared resolution for playback and downloads. Downloads never start a player or relay.
-    @MainActor static func resolveSource(_ request: PlaybackRequest, provider: String? = nil) async throws -> (StreamMedia, StreamSource) {
+    @MainActor static func resolveSource(_ request: PlaybackRequest, provider: String? = nil,
+                                        allowLocalVerification: Bool = true) async throws -> (StreamMedia, StreamSource) {
         let item = request.item
         var media = StreamMedia(type: item.mediaType.rawValue, id: item.tmdbID, title: item.title, aliases: [item.title],
                                 year: Int(item.year ?? "") ?? 0, language: "", countries: [], anime: false,
@@ -67,13 +68,13 @@ struct LocalPlayback: Sendable {
                     switch provider {
                     case "MovieBox": return try await MovieBoxStreamProvider().resolve(target)
                     case "KissKH": return try await KissStreamProvider.resolve(target)
-                    case "NetMirror": return try await NetMirrorStreamProvider.shared.resolve(target)
+                    case "NetMirror": return try await NetMirrorStreamProvider.shared.resolve(target, allowLocalVerification: allowLocalVerification)
                     default: return try await VixStreamProvider.resolve(target)
                     }
                 }
             }
-            // NetMirror's first HTTP session takes about 35 seconds before title resolution.
-            // Later requests reuse it; other explicitly selected providers retain their old budget.
+            // Keep the chain's existing budget. Automatic playback never waits for native
+            // NetMirror verification; explicit requests/downloads may still await preparation.
             let timeout: Double = provider == nil || provider == "NetMirror" ? 110 : 45
             group.addTask { try await Task.sleep(for: .seconds(timeout)); throw StreamFailure("The video sources took too long to respond. Try again.") }
             defer { group.cancelAll() }

@@ -159,11 +159,11 @@ struct PlaybackScreen: View {
                 return
             }
             let wait = (ContinuousClock.now - started).formatted(.units(allowed: [.seconds], fractionalPart: .show(length: 1)))
-            RemoteLog.info("playback", "\(request.title): playing from \(resolved.provider) after \(wait)")
+            RemoteLog.info("playback", "\(request.title): source ready from \(resolved.provider) after \(wait); handing stream to player")
             playback = resolved
             try AVAudioSession.sharedInstance().setCategory(.playback, mode: .moviePlayback)
             try AVAudioSession.sharedInstance().setActive(true)
-            let next = PlayerModel(url: resolved.url, qualityURLs: resolved.qualityURLs, preferredAudioLanguage: resolved.preferredAudioLanguage, startAt: resumeFrom, knownLength: knownLength, choices: choices) { [request] message in
+            let next = PlayerModel(url: resolved.url, qualityURLs: resolved.qualityURLs, preferredAudioLanguage: resolved.preferredAudioLanguage, startAt: resumeFrom, knownLength: knownLength, choices: choices, diagnosticTitle: request.title) { [request] message in
                 failure = message
                 RemoteLog.error("playback", "\(request.title): stopped while playing", details: message)
             }

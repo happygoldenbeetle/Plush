@@ -1,6 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import worker, { createSession, prepare, usable, ORIGIN, USER_AGENT } from '../src/index.js';
+import worker, { createSession, prepare, maintain, validateSession, usable, ORIGIN, USER_AGENT } from '../src/index.js';
 
 const epoch = 978307200;
 test('bootstrap retains first party cookies, ignores ad redirects and reuses issued expiry', async () => {
@@ -82,4 +82,80 @@ test('missing prepared sessions fail promptly instead of starting guest verifica
   const env = { SESSION_LIMITER: { limit: async () => ({ success: true }) }, SESSIONS: { get: async () => null } };
   const result = await worker.fetch(new Request('https://worker.example/v1/session'), env);
   assert.equal(result.status, 503);
+});
+
+function readySession() {
+  return { origin: ORIGIN, userAgent: USER_AGENT, expires: Date.now() / 1000 - epoch + 43200,
+    cookies: [{ name: 't_hash_t', value: 'issued-fixture', domain: 'net52.cc', expires: null }] };
+}
+
+test('scheduled validation checks signed HLS metadata without fetching video', async () => {
+  const requests = [];
+  assert.equal(await validateSession(readySession(), { fetcher: async (url, options) => {
+    requests.push(url);
+    assert.match(options.headers.Cookie, /t_hash_t=issued-fixture/);
+    assert.equal(options.redirect, 'manual');
+    if (url.includes('/playlist.php')) return Response.json([{ sources: [{ label: 'Mid HD', file: '/mobile/hls/check.m3u8' }] }]);
+    assert.equal(url, ORIGIN + '/mobile/hls/check.m3u8');
+    return new Response('#EXTM3U\n#EXT-X-STREAM-INF:BANDWIDTH=400000\nhttps://cdn.example/video.m3u8\n');
+  } }), true);
+  assert.equal(requests.length, 2);
+});
+
+test('unexpired cookies with rejected, placeholder or foreign streams fail validation', async () => {
+  for (const result of [
+    () => new Response('', { status: 403 }),
+    () => new Response('<html>Verification required</html>'),
+    () => Response.json([{ sources: [{ file: '/mobile/hls/check.m3u8?in=unknown::kp' }] }]),
+    () => Response.json([{ sources: [{ file: 'https://foreign.example/mobile/hls/check.m3u8' }] }]),
+  ]) {
+    let calls = 0;
+    assert.equal(await validateSession(readySession(), { fetcher: async () => { calls++; return result(); } }), false);
+    assert.equal(calls, 1);
+  }
+});
+
+test('invalid signed roots fail validation even when the playlist returned a URL', async () => {
+  assert.equal(await validateSession(readySession(), { fetcher: async url => url.includes('/playlist.php')
+    ? Response.json([{ sources: [{ file: '/mobile/hls/check.m3u8' }] }])
+    : new Response('#EXTM3U\nhttps://cdn.example/video.m3u8?in=unknown%3A%3Akp\n') }), false);
+});
+
+test('scheduled health checks retain accepted sessions without repeating verification or writing KV', async () => {
+  const session = readySession();
+  const result = await maintain({ SESSIONS: { get: async () => session, put: () => { throw Error('no write expected'); } } }, {
+    fetcher: async url => url.includes('/playlist.php')
+      ? Response.json([{ sources: [{ file: '/mobile/hls/check.m3u8' }] }]) : new Response('#EXTM3U\nhttps://cdn.example/video.m3u8\n'),
+  });
+  assert.equal(result, session);
+});
+
+test('newly issued but rejected sessions never replace a cached session', async () => {
+  let writes = 0;
+  await assert.rejects(prepare({ SESSIONS: { put: () => { writes++; } } }, {
+    sleep: async () => {}, fetcher: async url => {
+      if (url.includes('/mobile/home')) return new Response('<body data-addhash="fixture"><script>var Qury="token";var Vsite2="userver";</script>');
+      if (url.startsWith('https://userver.')) return new Response('', { status: 301 });
+      if (url.includes('/verify2.php')) return Response.json({ statusup: 'All Done' }, { headers: { 'Set-Cookie': 't_hash_t=bad; Max-Age=43200; Path=/' } });
+      return Response.json([{ sources: [{ file: '/mobile/hls/check.m3u8?in=unknown::kp' }] }]);
+    },
+  }), /prepared-session-rejected/);
+  assert.equal(writes, 0);
+});
+
+test('scheduled health check replaces a rejected unexpired session with validated cookies', async () => {
+  const old = readySession(); old.cookies[0].value = 'revoked-fixture'; let saved;
+  const fresh = await maintain({ SESSIONS: { get: async () => old, put: async (_key, value) => { saved = JSON.parse(value); } } }, {
+    sleep: async () => {}, fetcher: async (url, options) => {
+      if (url.includes('/mobile/home')) return new Response('<body data-addhash="fixture"><script>var Qury="token";var Vsite2="userver";</script>');
+      if (url.startsWith('https://userver.')) return new Response('', { status: 301 });
+      if (url.includes('/verify2.php')) return Response.json({ statusup: 'All Done' }, { headers: { 'Set-Cookie': 't_hash_t=fresh-fixture; Max-Age=43200; Path=/' } });
+      if (url.includes('/playlist.php')) return options.headers.Cookie.includes('revoked-fixture')
+        ? Response.json([{ sources: [{ file: '/mobile/hls/check.m3u8?in=unknown::kp' }] }])
+        : Response.json([{ sources: [{ file: '/mobile/hls/check.m3u8' }] }]);
+      return new Response('#EXTM3U\nhttps://cdn.example/video.m3u8\n');
+    },
+  });
+  assert.equal(fresh.cookies.find(item => item.name === 't_hash_t').value, 'fresh-fixture');
+  assert.deepEqual(saved, fresh);
 });

@@ -40,25 +40,35 @@ domain. The adapter rejects these, renews the issued session once, and retries.
 
 ## Playback behavior
 
-* A Cloudflare Worker now prepares a session independently of the phone and refreshes it every
-  six hours. Guests and signed-in users can import it through the read-only session endpoint
+* A Cloudflare Worker prepares a session independently of the phone. Every 15 minutes it checks
+  real playlist and HLS metadata, refreshing rejected sessions or those with less than six hours
+  remaining. Newly issued sessions must pass validation before replacing stored cookies.
+  Guests and signed-in users can import it through the read-only session endpoint
   when no valid Keychain session exists. Fetching has a four-second total deadline; unavailable,
-  malformed, rate limited or rejected cloud sessions fall back to native verification. The guest
+  malformed, rate limited or rejected cloud sessions fall back to native preparation. The guest
   broker never reads account credentials or sends an account token. Firebase stays on Spark;
   no Cloud Functions or database-rule changes are used. See `backend/netmirror-worker/README.md`.
 
 * Session preparation starts on app activation while the user browses, without waiting for Play.
   Session creation is shared across concurrent jobs. Cancelling a player does not cancel that
   app scoped preparation. Playback waiters remain independently cancellable.
+* Automatic playback never waits on native verification: a ready NetMirror session is tried first,
+  otherwise native preparation continues independently while source selection tries its next provider.
+  Downloads and explicitly requested NetMirror resolution retain the option to await verification.
+  A rejected saved session can fetch a newer Worker session, and a failed broker request no longer
+  disables the Worker until relaunch. Retry requests are throttled for ten seconds and known
+  rejected cookie values are not reimported. No cookies, signed URLs or credentials enter logs.
 * Valid issued cookies are reused in memory and saved in the device's Keychain, excluded from
   iCloud synchronization and device migration/backups. Their origin, user agent, cookie domain
   and expiration are checked on restore. Expired/rejected sessions are removed and renewed.
   If Keychain is unavailable, playback still works with an in memory session.
-* The first uncached session still has the provider's roughly 35 to 40 second verification delay,
-  if no usable cloud session is available, now performed while browsing. Restarting the app reuses the saved session until its expiration,
+* Native session creation still has the provider's roughly 35 to 40 second verification delay
+  if no usable cloud session is available; it runs in the background during automatic playback.
+  Restarting the app reuses the saved session until its expiration,
   capped at 12 hours. A live restored session probe resolved Se7en in 3.06 seconds on the test connection;
   this is HTTP resolution timing, not a physical iPhone startup measurement.
-* The automatic source deadline is 110 seconds to allow the first NetMirror session.
+* The automatic source chain retains its 110 second overall deadline; NetMirror's native
+  verification no longer holds up that chain.
   Explicitly selected older providers retain their 45 second deadline.
 * Match title aliases, release year, and movie/series type before resolving playback.
   A show details response can contain its latest season by default; the adapter fetches
@@ -116,6 +126,8 @@ bash build.sh
 Fixtures cover app scoped preparation, persisted session restoration after a new provider instance,
 expired/rejected saved sessions, cancellation without restarting preparation, lazy quality roots,
 concurrent session creation/reuse, placeholder renewal, catalog fallback,
+rejected saved-session recovery through a new Worker session, retry after a broker failure in
+the same launch, rejected-cloud replay prevention, and nonblocking automatic fallback,
 title/year matching, TV season selection and pagination, cancellation, header propagation,
 caption language, complete quality masters, and the provider name used by the player.
 The existing HTTP fixture also checks provider user agents and no redirect following.
@@ -129,6 +141,17 @@ Earlier standalone testing decoded approximately seven seconds of Se7en at 480p 
 An iPhone playback test is still needed for native playback, manual quality switching,
 audio/subtitle selection, the Show Video Source toggle, seeking, and cancellation on device.
 The live checks do not download a whole movie or establish physical device behavior.
+
+Source-resolution logs now say `source ready` instead of claiming playback has started.
+Player logs separately record the AVPlayer playing transition and its wait reason, so source
+resolution and buffering can be distinguished. The playing transition is not a first-frame measurement.
+
+On October 23, the Worker returned HTTP 200 with unexpired cookies that failed a client-side
+playback probe. After refreshing through the updated Worker, guest-imported sessions resolved
+Se7en in 2.96 seconds, Wednesday S1E2 in 2.32 seconds, and Carrie S1E1 in 2.32 seconds.
+Device bootstrap was prohibited, and each title read at most 1,024 video bytes. This validates
+HTTP resolution across networks, not iPhone playback latency. The fixture checks also cover
+prompt fallback during an existing preparation job and later Worker retry in one provider instance.
 
 Reference for the mobile protocol:
 [NetMirror adapter source](https://github.com/salmanbappi/sb-extensions-source/blob/master/src/all/netmirror/src/eu/kanade/tachiyomi/animeextension/all/netmirror/NetMirror.kt).

@@ -85,10 +85,46 @@ export async function prepare(env, options) {
   if (refreshTask) return refreshTask;
   refreshTask = (async () => {
     const session = await createSession(options);
+    if (!await validateSession(session, options)) throw new Error('prepared-session-rejected');
     await env.SESSIONS.put(SESSION_KEY, JSON.stringify(session), { expirationTtl: Math.max(60, Math.floor(session.expires + SWIFT_EPOCH - Date.now() / 1000 - 60)) });
     return session;
   })();
   try { return await refreshTask; } finally { refreshTask = undefined; }
+}
+
+// Cookie expiry alone does not mean NetMirror still accepts a session. Check small
+// metadata documents on the schedule, never video and never in the guest read path.
+export async function validateSession(session, { fetcher = fetch } = {}) {
+  if (!usable(session)) return false;
+  const cookie = session.cookies.filter(item => !['ott', 'hd'].includes(item.name))
+    .map(item => `${item.name}=${item.value}`).concat(['ott=nf', 'hd=on']).join('; ');
+  const headers = { 'User-Agent': USER_AGENT, 'X-Requested-With': APP_ID, Cookie: cookie,
+    Referer: `${ORIGIN}/mobile/home?app=1`, Accept: '*/*' };
+  async function text(url) {
+    const result = await fetcher(url, { headers, redirect: 'manual', signal: AbortSignal.timeout(12000) });
+    if ([301, 302, 303, 307, 308, 401, 403].includes(result.status)) { await result.body?.cancel(); return ''; }
+    if (!result.ok) { await result.body?.cancel(); throw new Error('validation-upstream-unavailable'); }
+    return readText(result);
+  }
+  const stamp = Math.floor(Date.now() / 1000);
+  const body = await text(`${ORIGIN}/mobile/playlist.php?id=950149&tm=${stamp}&t=${stamp}`);
+  let playlist;
+  try { playlist = JSON.parse(body); } catch { return false; }
+  const sources = Array.isArray(playlist) ? playlist.flatMap(item => item.sources ?? []) : [];
+  const source = sources.find(item => /720|Mid/i.test(`${item.label} ${item.file}`)) ?? sources[0];
+  if (!source?.file || /unknown(?:::|%3a%3a)/i.test(source.file)) return false;
+  const url = new URL(source.file.replaceAll('\\', ''), ORIGIN);
+  // Never forward the session to another origin, including provider supplied redirects.
+  if (url.origin !== ORIGIN || !url.pathname.startsWith('/mobile/hls/')) return false;
+  const master = await text(url.href);
+  return master.trimStart().startsWith('#EXTM3U') && !/unknown(?:::|%3a%3a)/i.test(master);
+}
+
+export async function maintain(env, options) {
+  const session = await env.SESSIONS.get(SESSION_KEY, 'json');
+  const remaining = session?.expires + SWIFT_EPOCH - Date.now() / 1000;
+  if (usable(session) && remaining > 6 * 3600 && await validateSession(session, options)) return session;
+  return prepare(env, options);
 }
 
 export default {
@@ -109,7 +145,7 @@ export default {
       if (path === '/admin/prepare' && request.method === 'POST') {
         try { const session = await prepare(env); return response(200, { ready: true, expires: session.expires }); }
         catch (error) {
-          const code = ['bootstrap-unavailable', 'upstream-unavailable', 'verification-timeout', 'upstream-response-too-large'].includes(error.message) ? error.message : 'network-failure';
+          const code = ['bootstrap-unavailable', 'upstream-unavailable', 'verification-timeout', 'upstream-response-too-large', 'prepared-session-rejected', 'validation-upstream-unavailable'].includes(error.message) ? error.message : 'network-failure';
           return response(502, { error: 'preparation-failed', code });
         }
       }
@@ -121,7 +157,7 @@ export default {
     return response(404, { error: 'not-found' });
   },
   async scheduled(_event, env) {
-    try { await prepare(env); console.log('NetMirror session prepared'); }
+    try { await maintain(env); console.log('NetMirror session checked and ready'); }
     catch { console.error('NetMirror session preparation failed'); }
   },
 };

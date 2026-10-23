@@ -40,10 +40,13 @@ import FoundationNetworking
         let primeOnly: Bool
         let blocked: Bool
         let rejectOnce: Bool
+        let rejectedTokens: Set<String>
         var rejected = false
-        init(staleOnce: Bool = false, primeOnly: Bool = false, blocked: Bool = false, rejectOnce: Bool = false) {
+        init(staleOnce: Bool = false, primeOnly: Bool = false, blocked: Bool = false, rejectOnce: Bool = false,
+             rejectedTokens: Set<String> = []) {
             self.staleOnce = staleOnce; self.primeOnly = primeOnly; self.blocked = blocked
             self.rejectOnce = rejectOnce
+            self.rejectedTokens = rejectedTokens
         }
         func counts() -> (Int, Int, Int) { (homes, polls, pingCount) }
         func masterCount() -> Int { masterReads }
@@ -80,7 +83,9 @@ import FoundationNetworking
                 if ready { fields["Set-Cookie"] = "t_hash_t=session\(homes)::valid; Max-Age=43200; Path=/" }
             } else {
                 try expect(cookie.contains("t_hash_t="), "catalog request needs issued session")
-                if path.hasSuffix("/search.php") {
+                if rejectedTokens.contains(where: { cookie.contains("t_hash_t=\($0);") }) {
+                    json = ["status": "n", "error": "Invalid User"]
+                } else if path.hasSuffix("/search.php") {
                     let name = param("s").lowercased()
                     let found = primeOnly && !path.contains("/pv/") ? [] :
                         name.contains("seven") || name == "se7en" ? [["id": "wrong-year", "t": "Seven"], ["id": "950149", "t": "Seven"]] :
@@ -124,9 +129,9 @@ import FoundationNetworking
     }
 
     static func client(_ server: Server, interval: Duration = .milliseconds(2), store: NetMirrorSessionStore = .transient,
-                       broker: @escaping @Sendable () async -> Data? = { nil }) -> NetMirrorStreamProvider {
+                       broker: @escaping @Sendable () async -> Data? = { nil }, brokerRetryDelay: TimeInterval = 10) -> NetMirrorStreamProvider {
         NetMirrorStreamProvider(origin: URL(string: "https://netmirror.fixture")!, pollInterval: interval,
-            store: store, broker: broker,
+            store: store, brokerRetryDelay: brokerRetryDelay, broker: broker,
             load: { try await server.request($0, limit: $1, redirects: $2) }, verify: { source in
                 try expect(source.provider == "NetMirror", "source name for the player's Show Video Source setting")
                 try expect(source.headers["Cookie"] == nil, "session credentials must not reach unrelated CDN hosts")
@@ -134,6 +139,21 @@ import FoundationNetworking
                 try expect(source.master?.contains("#EXT-X-STREAM-INF:") == true, "HLS master retained")
                 var validated = source; validated.duration = 100; return validated
             })
+    }
+
+    actor Broker {
+        private var responses: [Data?]
+        private(set) var calls = 0
+        init(_ responses: [Data?]) { self.responses = responses }
+        func fetch() -> Data? { calls += 1; return responses.isEmpty ? nil : responses.removeFirst() }
+    }
+
+    static func session(_ data: Data, token: String) throws -> Data {
+        var saved = try JSONSerialization.jsonObject(with: data) as! [String: Any]
+        var cookies = saved["cookies"] as! [[String: Any]]
+        for index in cookies.indices where cookies[index]["name"] as? String == "t_hash_t" { cookies[index]["value"] = token }
+        saved["cookies"] = cookies
+        return try JSONSerialization.data(withJSONObject: saved)
     }
 
     static func main() async throws {
@@ -187,6 +207,33 @@ import FoundationNetworking
         _ = try await client(rejectedCloud, broker: { cloudData }).resolve(movie)
         let rejectedCloudCounts = await rejectedCloud.counts()
         try expect(rejectedCloudCounts.0 == 1, "a rejected cloud session renews on device instead of fetching the rejected cloud session again")
+
+        let oldSession = try session(cloudData, token: "revoked"), newSession = try session(cloudData, token: "fresh-cloud")
+        let recoveryCache = SessionCache(); recoveryCache.store.write(oldSession)
+        let recoveryServer = Server(rejectedTokens: ["revoked"]), recoveryBroker = Broker([newSession])
+        _ = try await client(recoveryServer, store: recoveryCache.store, broker: { await recoveryBroker.fetch() })
+            .resolve(movie, allowLocalVerification: false)
+        let recoveryCounts = await recoveryServer.counts(), recoveryCalls = await recoveryBroker.calls
+        try expect(recoveryCounts.0 == 0 && recoveryCalls == 1, "rejected Keychain session recovers through the Worker without device verification")
+
+        let replayServer = Server(blocked: true, rejectedTokens: ["revoked"]), replayBroker = Broker([oldSession, oldSession])
+        let replay = client(replayServer, broker: { await replayBroker.fetch() }, brokerRetryDelay: 0)
+        let fastStart = Date.now
+        do { _ = try await replay.resolve(movie, allowLocalVerification: false); throw StreamFailure("replayed rejected cloud session") }
+        catch let error as StreamFailure { try expect(error.message != "replayed rejected cloud session", "rejected cloud cannot resolve again") }
+        try expect(Date.now.timeIntervalSince(fastStart) < 0.5, "automatic playback does not wait for native verification")
+        try await Task.sleep(for: .milliseconds(20))
+        let replayCalls = await replayBroker.calls
+        try expect(replayCalls == 2, "rejected Worker session is checked once more, not replayed or fetched in a loop")
+
+        let retryServer = Server(blocked: true), retryBroker = Broker([nil, newSession])
+        let retry = client(retryServer, broker: { await retryBroker.fetch() }, brokerRetryDelay: 0)
+        do { _ = try await retry.resolve(movie, allowLocalVerification: false); throw StreamFailure("missing session unexpectedly resolved") }
+        catch let error as StreamFailure { try expect(error.message != "missing session unexpectedly resolved", "missing cloud uses background preparation") }
+        try await Task.sleep(for: .milliseconds(20))
+        _ = try await retry.resolve(movie, allowLocalVerification: false)
+        let retryCalls = await retryBroker.calls
+        try expect(retryCalls == 2, "a failed Worker fetch is retried later in the same app instance")
         _ = try await client(cachedServer, store: cache.store).resolve(movie)
         let restored = await cachedServer.counts()
         try expect(restored.0 == 1, "restored session skips verification after a provider/app restart")
@@ -204,6 +251,10 @@ import FoundationNetworking
         try await Task.sleep(for: .milliseconds(20)); cancelWaiting.cancel()
         do { _ = try await cancelWaiting.value; throw StreamFailure("cancelled preparation waiter succeeded") }
         catch is CancellationError {}
+        let automaticStart = Date.now
+        do { _ = try await sharedWarm.resolve(movie, allowLocalVerification: false); throw StreamFailure("automatic playback waited for a cold session") }
+        catch let error as StreamFailure { try expect(error.message != "automatic playback waited for a cold session", "automatic playback yields while native preparation is active") }
+        try expect(Date.now.timeIntervalSince(automaticStart) < 0.5, "background verification does not block fallback providers")
         _ = try await sharedWarm.resolve(movie)
         let warmAfterCancel = await sharedWarmServer.counts()
         try expect(warmAfterCancel.0 == 1, "cancelling a player must not restart app session preparation")
@@ -242,7 +293,12 @@ import FoundationNetworking
                 if request.url?.path == "/mobile/home" { throw StreamFailure("Cloud session rejected: device verification was required") }
                 return try await StreamHTTP.load(request, limit: limit, followRedirects: redirects)
             })
-            for target in [movie, show] {
+            var targets = [movie, show]
+            if CommandLine.arguments.contains("--include-carrie") {
+                targets.append(StreamMedia(type: "tv", id: 0, title: "Carrie", aliases: ["Carrie"], year: 0,
+                                           language: "en", countries: [], anime: false, season: 1, episode: 1))
+            }
+            for target in targets {
                 let started = Date.now
                 let source = try await imported.resolve(target)
                 try expect(source.duration > 300, "cloud session returned playable HLS")
