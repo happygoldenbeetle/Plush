@@ -204,12 +204,17 @@ struct QualityOption: Hashable {
             let message = item.error?.localizedDescription ?? "This stream couldn't be played. Try again."
             Task { @MainActor in
                 if status == .failed {
-                    // A locked quality that won't play falls back to the full stream capped at
-                    // that quality, rather than stopping playback.
-                    if let self, item.asset !== self.originalAsset {
-                        self.install(self.originalAsset, cap: self.selectedQuality.map(Self.cap), carrying: self.choices)
+                    guard let self, self.player.currentItem === item else { return }
+                    // A failed quality switches to Auto visibly; retaining the old selection
+                    // would claim 1080p even when the original stream is only 720p.
+                    if item.asset !== self.originalAsset {
+                        let attempted = self.selectedQuality?.label ?? "selected quality"
+                        self.selectedQuality = nil
+                        self.pendingLock = nil
+                        RemoteLog.warning("player", "\(self.diagnosticTitle): \(attempted) failed; returning to Auto", details: message)
+                        self.install(self.originalAsset, cap: nil, carrying: self.choices)
                     } else {
-                        self?.failed(message)
+                        self.failed(message)
                     }
                 }
                 if status == .readyToPlay {
@@ -398,7 +403,15 @@ struct QualityOption: Hashable {
         if item.duration.seconds.isFinite, item.duration.seconds > 0 { duration = item.duration.seconds }
         let size = item.presentationSize.height
         let height = size.isFinite ? Int(size.rounded()) : 0
-        if height != playingHeight { playingHeight = height }
+        if height != playingHeight {
+            playingHeight = height
+            if height > 0 {
+                let width = item.presentationSize.width
+                let selection = selectedQuality?.label ?? "Auto"
+                let bitrate = item.accessLog()?.events.last?.indicatedBitrate ?? 0
+                RemoteLog.info("player", "\(diagnosticTitle): video presentation \(width.isFinite ? Int(width.rounded()) : 0)x\(height), selected \(selection), indicated bitrate \(Int(max(0, bitrate.isFinite ? bitrate : 0))) bps")
+            }
+        }
     }
 
     /// Reads the audio, subtitle and quality lists. The model isn't held while the stream's

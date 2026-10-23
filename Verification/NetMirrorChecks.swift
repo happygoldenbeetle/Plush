@@ -41,12 +41,14 @@ import FoundationNetworking
         let blocked: Bool
         let rejectOnce: Bool
         let rejectedTokens: Set<String>
+        let cdnQualities: Bool
         var rejected = false
         init(staleOnce: Bool = false, primeOnly: Bool = false, blocked: Bool = false, rejectOnce: Bool = false,
-             rejectedTokens: Set<String> = []) {
+             rejectedTokens: Set<String> = [], cdnQualities: Bool = false) {
             self.staleOnce = staleOnce; self.primeOnly = primeOnly; self.blocked = blocked
             self.rejectOnce = rejectOnce
             self.rejectedTokens = rejectedTokens
+            self.cdnQualities = cdnQualities
         }
         func counts() -> (Int, Int, Int) { (homes, polls, pingCount) }
         func masterCount() -> Int { masterReads }
@@ -82,7 +84,7 @@ import FoundationNetworking
                 json = ["statusup": ready ? "All Done" : "Waiting for your ads click."]
                 if ready { fields["Set-Cookie"] = "t_hash_t=session\(homes)::valid; Max-Age=43200; Path=/" }
             } else {
-                try expect(cookie.contains("t_hash_t="), "catalog request needs issued session")
+                if !path.hasSuffix(".m3u8") { try expect(cookie.contains("t_hash_t="), "catalog request needs issued session") }
                 if rejectedTokens.contains(where: { cookie.contains("t_hash_t=\($0);") }) {
                     json = ["status": "n", "error": "Invalid User"]
                 } else if path.hasSuffix("/search.php") {
@@ -113,13 +115,16 @@ import FoundationNetworking
                 } else if path.hasSuffix("/playlist.php") {
                     playlistCount += 1; requestedEpisodes.append(param("id")); seenCatalogs.append(cookie)
                     let token = staleOnce && playlistCount == 1 ? "unknown::kp" : "session\(homes)::valid"
-                    json = [["sources": [["label": "Full HD", "file": "/mobile/hls/\(param("id")).m3u8?in=\(token)"],
-                                         ["label": "Mid HD", "file": "/mobile/hls/\(param("id")).m3u8?q=720p&in=\(token)"],
-                                         ["label": "Low HD", "file": "/mobile/hls/\(param("id")).m3u8?q=480p&in=\(token)"]],
+                    let prefix = cdnQualities ? "https://cdn.fixture" : ""
+                    json = [["sources": [["label": "Full HD", "file": "\(prefix)/mobile/hls/\(param("id")).m3u8?in=\(token)"],
+                                         ["label": "Mid HD", "file": "\(prefix)/mobile/hls/\(param("id")).m3u8?q=720p&in=\(token)"],
+                                         ["label": "Low HD", "file": "\(prefix)/mobile/hls/\(param("id")).m3u8?q=480p&in=\(token)"]],
                              "tracks": [["kind": "captions", "file": "https://cdn.fixture/english.vtt", "label": "English"]]]]
                 } else if path.hasSuffix(".m3u8") {
                     masterReads += 1
-                    text = "#EXTM3U\n#EXT-X-MEDIA:TYPE=AUDIO,GROUP-ID=\"aac\",LANGUAGE=\"eng\",NAME=\"English\",DEFAULT=YES,URI=\"https://cdn.fixture/audio.m3u8\"\n#EXT-X-STREAM-INF:BANDWIDTH=400000,AUDIO=\"aac\",RESOLUTION=854x480\nhttps://cdn.fixture/video.m3u8\n"
+                    let audio = "#EXTM3U\n#EXT-X-MEDIA:TYPE=AUDIO,GROUP-ID=\"aac\",LANGUAGE=\"eng\",NAME=\"English\",DEFAULT=YES,URI=\"https://cdn.fixture/audio.m3u8\"\n"
+                    let size = param("q") == "720p" ? "1280x720" : param("q") == "480p" ? "854x480" : "1920x1080"
+                    text = audio + (url.host == "netmirror.fixture" && param("q").isEmpty && !cookie.contains("hd=on") ? "" : "#EXT-X-STREAM-INF:BANDWIDTH=1000000,AUDIO=\"aac\",RESOLUTION=\(size)\nhttps://cdn.fixture/video.m3u8\n")
                 } else { throw StreamFailure("Unexpected fixture path: " + path) }
             }
             let data = try text.map { Data($0.utf8) } ?? JSONSerialization.data(withJSONObject: json)
@@ -170,6 +175,16 @@ import FoundationNetworking
         try expect(counts.0 == 1 && counts.2 == 1, "concurrent resolutions reuse one session")
         let reads = await server.masterCount()
         try expect(reads == 2, "one root request per playback instead of fetching every quality")
+        let fhd = film.qualities.first { $0.height == 1080 }!
+        try expect(fhd.headers["Cookie"] == "hd=on", "lazy first-party FHD root retains the HD preference without session credentials")
+        var qualityRequest = URLRequest(url: fhd.url); qualityRequest.allHTTPHeaderFields = fhd.headers
+        let fhdRoot = try await server.request(qualityRequest, limit: 512 * 1024, redirects: true)
+        try expect(String(decoding: fhdRoot.0, as: UTF8.self).contains("RESOLUTION=1920x1080"), "selecting FHD must return a video variant rather than audio only")
+        qualityRequest.setValue(nil, forHTTPHeaderField: "Cookie")
+        let brokenRoot = try await server.request(qualityRequest, limit: 512 * 1024, redirects: true)
+        try expect(!String(decoding: brokenRoot.0, as: UTF8.self).contains("#EXT-X-STREAM-INF:"), "fixture reproduces the missing-HD-preference regression")
+        let cdnSource = try await client(Server(cdnQualities: true)).resolve(movie)
+        try expect(cdnSource.headers["Cookie"] == nil && cdnSource.qualities.allSatisfy { $0.headers["Cookie"] == nil }, "HD preference and session cookies stay off foreign CDN quality roots")
         try expect(snapshots.0.contains("950149") && snapshots.0.contains("wed-1-2") && !snapshots.0.contains("wrong-season"), "movie and requested episode IDs")
         try expect(snapshots.1 == ["1", "2"], "episode pagination")
         _ = try await provider.resolve(movie)

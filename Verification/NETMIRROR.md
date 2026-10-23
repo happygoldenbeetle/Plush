@@ -84,6 +84,10 @@ domain. The adapter rejects these, renews the issued session once, and retries.
   mislabeled as another 480p option.
 * The relay builds each quality as HLS with captions, rather than serving a playlist as an
   MP4. English dialogue captions are prioritized within the relay's existing three sidecars.
+* First-party quality roots retain the public `hd=on` preference required for FHD video;
+  foreign CDN roots and child resources keep cookie-free headers. Failed quality switches
+  return to Auto visibly, with actual presentation dimensions logged separately. See
+  [the measured quality comparison](NETMIRROR-QUALITY.md) for the reproduced bug and samples.
 * Successful resolution passes through the existing native player and resume tracking.
   Downloads use the same resolver, including provider recovery and request headers.
 

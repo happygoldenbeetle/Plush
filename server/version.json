@@ -1,6 +1,6 @@
 {
-  "build": 295,
-  "version": "1.0.295",
-  "notes": "Recover rejected NetMirror sessions through the Worker; keep verification off automatic playback and log actual player startup",
+  "build": 296,
+  "version": "1.0.296",
+  "notes": "Fix NetMirror FHD quality requests and show Auto when a quality switch fails; add actual video dimensions to logs",
   "ipa": "com.spotify.client.ipa"
 }

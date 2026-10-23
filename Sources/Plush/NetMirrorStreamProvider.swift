@@ -311,7 +311,11 @@ actor NetMirrorStreamProvider {
                 let label = item["label"].string
                 let height = Int(StreamTools.capture(#"(\d{3,4})p"#, in: raw + " " + label) ?? "")
                     ?? (label.localizedCaseInsensitiveContains("Full") ? 1080 : label.localizedCaseInsensitiveContains("Mid") ? 720 : label.localizedCaseInsensitiveContains("Low") ? 480 : 0)
-                qualities.append(StreamQuality(height: height, url: url, headers: mediaHeaders))
+                var headers = mediaHeaders
+                // The FHD root is audio-only without this public preference. Keep it on
+                // first-party quality roots; CDN children inherit the cookie-free source headers.
+                if url.host == origin.host { headers["Cookie"] = "hd=on" }
+                qualities.append(StreamQuality(height: height, url: url, headers: headers))
             }
             for track in entry["tracks"].array where track["kind"].string == "captions" {
                 guard let url = try? StreamTools.mediaURL(track["file"].string.replacingOccurrences(of: "\\", with: ""), relativeTo: origin),
