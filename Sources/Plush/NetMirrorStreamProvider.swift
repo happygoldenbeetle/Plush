@@ -234,7 +234,27 @@ actor NetMirrorStreamProvider {
         return true
     }
 
+    /// Whether NetMirror has this film or episode: the same search and matching as playback, without
+    /// fetching its playlist. Never waits for verification on the phone; throws when it can't tell.
+    func isAvailable(_ media: StreamMedia) async throws -> Bool {
+        do { try await ensureSession(allowLocalVerification: false) }
+        catch Failure.preparing {
+            startPreparation(checkBroker: false)
+            throw StreamFailure("NetMirror is preparing a session in the background.")
+        }
+        do { return try await locate(media) { _, _ in true } }
+        catch let failure as StreamFailure where failure.message == Self.noMatch { return false }
+    }
+
+    private static let noMatch = "NetMirror has no matching movie or episode available."
+
     private func findSource(_ media: StreamMedia) async throws -> StreamSource {
+        try await locate(media) { episode, catalog in try await self.stream(episode: episode, catalog: catalog) }
+    }
+
+    /// Finds the film or episode in each catalog and hands its id to `use`. When `use` fails, the
+    /// next match is tried.
+    private func locate<T: Sendable>(_ media: StreamMedia, _ use: (String, Catalog) async throws -> T) async throws -> T {
         var seen: Set<String> = []
         let aliases = ([media.title] + media.aliases).filter { !$0.isEmpty && seen.insert(StreamTools.normalized($0)).inserted }
         for catalog in Catalog.allCases {
@@ -255,14 +275,14 @@ actor NetMirrorStreamProvider {
                         guard let found = try await episodeID(details: details, id: id, catalog: catalog, media: media) else { continue }
                         episode = found
                     }
-                    do { return try await stream(episode: episode, catalog: catalog) }
+                    do { return try await use(episode, catalog) }
                     catch is CancellationError { throw CancellationError() }
                     catch Failure.session(let reason) { throw Failure.session(reason) }
                     catch { try Task.checkCancellation() }
                 }
             }
         }
-        throw StreamFailure("NetMirror has no matching movie or episode available.")
+        throw StreamFailure(Self.noMatch)
     }
 
     static func matches(_ details: StreamJSON, media: StreamMedia) -> Bool {

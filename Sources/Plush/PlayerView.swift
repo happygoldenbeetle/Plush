@@ -600,10 +600,15 @@ struct PlayerView: View {
     let title: String
     /// Where the video comes from ("VixSrc", "Downloaded"), shown when Settings asks for it.
     var source: String?
-    /// The sources this title can switch to from the gear menu, in the order they're tried.
+    /// The sources the gear menu offers: the one playing and those known to have this title, in
+    /// the order they're tried.
     var sources: [String] = []
+    /// Other sources are still being asked whether they have it.
+    var checkingSources = false
     var switchingSource: String? = nil
     var selectSource: (String) -> Void = { _ in }
+    /// The gear menu opened: a chance to start checking sources if that hasn't begun.
+    var menuOpened: () -> Void = {}
     let landscape: Bool
     var rotating = false
     let rotate: () -> Void
@@ -910,11 +915,11 @@ struct PlayerView: View {
         guard !sources.isEmpty else { return menu("gearshape", title: "Quality", [PlayerMenuSection(title: "", inline: true, qualityChoices)]) }
         let sourceChoices = sources.map { name in
             PlayerMenuChoice(title: name, selected: source == name, enabled: switchingSource == nil) { selectSource(name) }
-        }
+        } + (checkingSources ? [PlayerMenuChoice(title: "Checking sources…", selected: false, enabled: false) {}] : [])
         return menu("gearshape", title: "Playback Settings", [
             PlayerMenuSection(title: "Quality", inline: true, qualityChoices),
             PlayerMenuSection(title: "Source", subtitle: switchingSource.map { "Opening \($0)…" } ?? source, inline: false, sourceChoices)
-        ])
+        ], onOpen: menuOpened)
     }
 
     private var speedMenu: some View {
@@ -962,9 +967,9 @@ struct PlayerView: View {
         menu(symbol, title: title, [PlayerMenuSection(title: "", inline: true, choices)])
     }
 
-    private func menu(_ symbol: String, title: String, _ sections: [PlayerMenuSection]) -> some View {
+    private func menu(_ symbol: String, title: String, _ sections: [PlayerMenuSection], onOpen: (() -> Void)? = nil) -> some View {
         PlayerMenuButton(symbol: symbol, title: title, sections: sections) { open in
-            if open { captionStyle = CaptionStyles.active }
+            if open { captionStyle = CaptionStyles.active; onOpen?() }
             menuOpen = open
             if open { hideTask?.cancel(); visible = true } else { scheduleHide() }
         }
@@ -1154,23 +1159,31 @@ private struct PlayerMenuButton: UIViewRepresentable {
         button.signature = signature
         let groups = sections.map { section in
             UIMenu(title: section.title, subtitle: section.subtitle,
+                   identifier: UIMenu.Identifier("plush-player-\(title)-\(section.title)"),
                    options: section.inline ? [.displayInline, .singleSelection] : .singleSelection,
                    children: section.choices.map { choice in
                        UIAction(title: choice.title, attributes: choice.enabled ? [] : .disabled,
                                 state: choice.selected ? .on : .off) { _ in choice.action() }
                    })
         }
-        button.menu = UIMenu(title: title, children: groups)
+        let menu = UIMenu(title: title, identifier: UIMenu.Identifier("plush-player-\(title)"), children: groups)
+        button.menu = menu
+        // Sources found while the menu is open show up in it straight away.
+        button.visibleInteraction?.updateVisibleMenu { visible in
+            visible.identifier == menu.identifier ? menu : groups.first { $0.identifier == visible.identifier } ?? visible
+        }
     }
 
     final class MenuButton: UIButton {
         var onOpenChange: (@MainActor (Bool) -> Void)?
         var signature: [String] = []
+        weak var visibleInteraction: UIContextMenuInteraction?
 
         override func contextMenuInteraction(_ interaction: UIContextMenuInteraction,
                                              willDisplayMenuFor configuration: UIContextMenuConfiguration,
                                              animator: (any UIContextMenuInteractionAnimating)?) {
             super.contextMenuInteraction(interaction, willDisplayMenuFor: configuration, animator: animator)
+            visibleInteraction = interaction
             onOpenChange?(true)
         }
 
@@ -1178,6 +1191,7 @@ private struct PlayerMenuButton: UIViewRepresentable {
                                              willEndFor configuration: UIContextMenuConfiguration,
                                              animator: (any UIContextMenuInteractionAnimating)?) {
             super.contextMenuInteraction(interaction, willEndFor: configuration, animator: animator)
+            visibleInteraction = nil
             onOpenChange?(false)
         }
     }

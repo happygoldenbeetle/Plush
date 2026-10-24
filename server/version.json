@@ -1,6 +1,6 @@
 {
-  "build": 310,
-  "version": "1.0.310",
-  "notes": "NetMirror first, pick the source in the player gear menu, downloads start instantly",
+  "build": 311,
+  "version": "1.0.311",
+  "notes": "Gear menu only lists sources that have the title",
   "ipa": "com.spotify.client.ipa"
 }

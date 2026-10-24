@@ -17,6 +17,17 @@ enum VixStreamProvider {
         let url = try StreamTools.url(StreamTools.mediaURL(raw).absoluteString, ["token": token, "expires": expires, "h": "1"])
         return try await StreamTools.verifyHLS(StreamSource(provider: "VixSrc", url: url, hls: true, headers: headers))
     }
+
+    /// Whether VixSrc has this film or episode: its lookup answers with a player address (about
+    /// 150 bytes) or a 404. A lost connection throws instead, since that doesn't say either way.
+    static func isAvailable(_ media: StreamMedia) async throws -> Bool {
+        let origin = "https://vixsrc.to"
+        let path = media.type == "movie" ? "/api/movie/\(media.id)" : "/api/tv/\(media.id)/\(media.season)/\(media.episode)"
+        do {
+            let player = try await StreamTools.json(StreamTools.url(origin + path), headers: ["Referer": origin + "/", "Origin": origin])
+            return !player["src"].string.isEmpty
+        } catch is StreamFailure { return false }
+    }
 }
 
 /// One instance per resolution: tokens and signed headers are never shared across playback jobs.
@@ -39,39 +50,75 @@ struct MovieBoxStreamProvider {
         let value = try await StreamTools.json(StreamTools.url(api + path, ["host": "moviebox.ph"]), headers: headers, body: body)
         guard value["code"].int == 0 else { throw StreamFailure() }; return value["data"]
     }
-    func resolve(_ media: StreamMedia) async throws -> StreamSource {
-        let home = try StreamTools.url(api + "/home", ["host": "moviebox.ph"])
-        var login = URLRequest(url: home); login.allHTTPHeaderFields = webHeaders
-        let (_, response) = try await StreamHTTP.load(login)
+    /// The site's headers plus a guest token. The token comes in a response header, so only the
+    /// headers are read, not the ~300 KB home page behind them.
+    private func signIn() async throws -> [String: String] {
+        var login = URLRequest(url: try StreamTools.url(api + "/home", ["host": "moviebox.ph"])); login.allHTTPHeaderFields = webHeaders
+        let (_, response) = try await StreamHTTP.load(login, limit: 1, sample: true)
         var headers = webHeaders
         if let user = response.value(forHTTPHeaderField: "x-user"), let data = user.data(using: .utf8),
            let value = try? StreamJSON(data: data), !value["token"].string.isEmpty { headers["Authorization"] = "Bearer " + value["token"].string }
-        var matches: [StreamJSON] = []
+        return headers
+    }
+
+    /// Titles matching `media`, best first, searched by up to three of its names.
+    private func findMatches(_ media: StreamMedia, headers: [String: String]) async throws -> [StreamJSON] {
         var searched = Set<String>()
         for title in ([media.title] + media.aliases).filter({ searched.insert($0).inserted }).prefix(3) {
             try Task.checkCancellation()
             let found = try await request("/subject/search", headers: headers, body: ["keyword": title, "page": 1, "perPage": 50])
-            matches = found["items"].array.filter { Self.score($0, media: media) >= 0 }.sorted { Self.score($0, media: media) > Self.score($1, media: media) }
-            if !matches.isEmpty { break }
+            let matches = found["items"].array.filter { Self.score($0, media: media) >= 0 }.sorted { Self.score($0, media: media) > Self.score($1, media: media) }
+            if !matches.isEmpty { return matches }
         }
-        guard !matches.isEmpty else { throw StreamFailure() }
+        return []
+    }
+
+    private func playerDomain(headers: [String: String]) async throws -> String {
         let domainResult = try await request("/media-player/get-domain", headers: headers)
-        let domainURL = try StreamTools.mediaURL(domainResult.string)
-        guard let host = domainURL.host else { throw StreamFailure() }
-        let domain = "https://" + host
+        guard let host = try StreamTools.mediaURL(domainResult.string).host else { throw StreamFailure() }
+        return "https://" + host
+    }
+
+    /// The film's or episode's playable MP4 streams, lowest resolution first, from a small JSON
+    /// answer; nil when this match doesn't have them.
+    private func playableStreams(for match: StreamJSON, media: StreamMedia, domain: String) async throws -> (referer: String, streams: [StreamJSON])? {
+        let se = media.type == "movie" ? 0 : media.season, ep = media.type == "movie" ? 0 : media.episode
+        let params = ["subjectId": match["subjectId"].string, "se": String(se), "ep": String(ep), "detailPath": match["detailPath"].string]
+        let slug = match["detailPath"].string.addingPercentEncoding(withAllowedCharacters: .urlPathAllowed) ?? ""
+        let referer = try StreamTools.url(domain + "/spa/videoPlayPage/movies/" + slug, ["id": match["subjectId"].string, "type": "/movie/detail", "detailSe": String(se), "detailEp": String(ep), "lang": "en"]).absoluteString
+        let response = try await StreamTools.json(StreamTools.url(domain + "/wefeed-h5api-bff/subject/play", params), headers: ["Referer": referer, "Accept": "application/json"])
+        let play = response["data"]
+        guard response["code"].int == 0, play["hasResource"].bool, !play["vipLocked"].bool, !play["limited"].bool else { return nil }
+        let streams = play["streams"].array.filter {
+            $0["format"].string == "MP4" && !$0["vipLocked"].bool && $0["duration"].double > 300
+                && $0["codecName"].string.range(of: "^(h264|avc)", options: [.regularExpression, .caseInsensitive]) != nil
+        }.sorted { $0["resolutions"].int < $1["resolutions"].int }
+        return streams.isEmpty ? nil : (referer, streams)
+    }
+
+    /// Whether MovieBox has this film or episode: the same search and stream list as playback,
+    /// without touching the video. A lost connection throws instead, since that doesn't say either way.
+    func isAvailable(_ media: StreamMedia) async throws -> Bool {
+        let headers = try await signIn()
+        let matches = try await findMatches(media, headers: headers)
+        guard !matches.isEmpty else { return false }
+        let domain = try await playerDomain(headers: headers)
+        for match in matches.prefix(2) {
+            if (try? await playableStreams(for: match, media: media, domain: domain)) != nil { return true }
+            try Task.checkCancellation()
+        }
+        return false
+    }
+
+    func resolve(_ media: StreamMedia) async throws -> StreamSource {
+        let headers = try await signIn()
+        let matches = try await findMatches(media, headers: headers)
+        guard !matches.isEmpty else { throw StreamFailure() }
+        let domain = try await playerDomain(headers: headers)
         for match in matches.prefix(2) {
             do {
-                let se = media.type == "movie" ? 0 : media.season, ep = media.type == "movie" ? 0 : media.episode
-                let params = ["subjectId": match["subjectId"].string, "se": String(se), "ep": String(ep), "detailPath": match["detailPath"].string]
-                let slug = match["detailPath"].string.addingPercentEncoding(withAllowedCharacters: .urlPathAllowed) ?? ""
-                let referer = try StreamTools.url(domain + "/spa/videoPlayPage/movies/" + slug, ["id": match["subjectId"].string, "type": "/movie/detail", "detailSe": String(se), "detailEp": String(ep), "lang": "en"]).absoluteString
-                let response = try await StreamTools.json(StreamTools.url(domain + "/wefeed-h5api-bff/subject/play", params), headers: ["Referer": referer, "Accept": "application/json"])
-                let play = response["data"]
-                guard response["code"].int == 0, play["hasResource"].bool, !play["vipLocked"].bool, !play["limited"].bool else { continue }
-                let streams = play["streams"].array.filter {
-                    $0["format"].string == "MP4" && !$0["vipLocked"].bool && $0["duration"].double > 300
-                        && $0["codecName"].string.range(of: "^(h264|avc)", options: [.regularExpression, .caseInsensitive]) != nil
-                }.sorted { $0["resolutions"].int < $1["resolutions"].int }
+                guard let found = try await playableStreams(for: match, media: media, domain: domain) else { continue }
+                let (referer, streams) = found
                 guard let chosen = streams.last(where: { $0["resolutions"].int <= 720 }) ?? streams.first else { continue }
                 func streamHeaders(_ item: StreamJSON) -> [String: String] {
                     var result = ["Referer": referer]

@@ -57,12 +57,16 @@ struct PlaybackScreen: View {
     /// The source picked from the gear menu while it opens; the current video keeps playing meanwhile.
     @State private var switchingSource: String?
     @State private var switchFailure: String?
+    /// Which other sources have this film or episode, for the gear menu.
+    @State private var availability = SourceAvailability()
     var body: some View {
         ZStack {
             Color.black.ignoresSafeArea()
             if let model {
                 PlayerView(model: model, title: request.title, source: playback?.provider,
-                           sources: playback?.media?.providers ?? [], switchingSource: switchingSource, selectSource: selectSource,
+                           sources: playback.flatMap { p in p.media.map { availability.listed($0, current: p.provider) } } ?? [],
+                           checkingSources: playback?.media.map { availability.checking($0) } ?? false,
+                           switchingSource: switchingSource, selectSource: selectSource, menuOpened: checkSources,
                            landscape: landscape, rotating: rotating, rotate: rotate, close: close)
             }
             if let failure {
@@ -102,6 +106,12 @@ struct PlaybackScreen: View {
         .alert("Couldn't switch source", isPresented: Binding(get: { switchFailure != nil }, set: { if !$0 { switchFailure = nil } })) {
             Button("OK") { switchFailure = nil }
         } message: { Text(switchFailure ?? "") }
+        // A few seconds in, so the lookups don't compete with the video starting.
+        .task(id: model.map(ObjectIdentifier.init)) {
+            try? await Task.sleep(for: .seconds(5))
+            guard !Task.isCancelled else { return }
+            checkSources()
+        }
         // Note how far it's got every few seconds, so a crash or a killed app loses little.
         .task(id: model.map(ObjectIdentifier.init)) {
             while !Task.isCancelled {
@@ -122,6 +132,7 @@ struct PlaybackScreen: View {
             model = nil
             playback?.stop()
             playback = nil
+            availability.cancel()
             try? AVAudioSession.sharedInstance().setActive(false, options: .notifyOthersOnDeactivation)
         }
     }
@@ -143,6 +154,13 @@ struct PlaybackScreen: View {
             dismiss()
         }
     }
+    /// Asks the other sources whether they have this film or episode. Answers already known are
+    /// reused, so calling it again (opening the gear, a new source playing) costs nothing.
+    private func checkSources() {
+        guard !closing, let playback, let media = playback.media else { return }
+        availability.check(media, current: playback.provider)
+    }
+
     private func selectSource(_ name: String) {
         guard switchingSource == nil, name != playback?.provider else { return }
         switchingSource = name
@@ -175,6 +193,7 @@ struct PlaybackScreen: View {
             RemoteLog.info("playback", "\(request.title): switched to \(resolved.provider) at \(String(format: "%.1f", position)) seconds")
         } catch {
             guard !Task.isCancelled, !closing else { return }
+            availability.markMissing(name)
             switchFailure = "\(name) couldn't play this title or episode. The current source is still playing."
             RemoteLog.warning("playback", "\(request.title): couldn't switch to \(name)", details: error.localizedDescription)
         }
