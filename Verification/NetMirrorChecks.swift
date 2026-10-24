@@ -295,7 +295,7 @@ import FoundationNetworking
         do { _ = try await pending.value; throw StreamFailure("cancellation ignored") }
         catch is CancellationError {}
         try expect(Date.now.timeIntervalSince(started) < 0.5, "cancel interrupts session waiting")
-        try expect(movie.providers == ["VixSrc", "NetMirror", "MovieBox"], "preferred source order")
+        try expect(movie.providers == ["NetMirror", "VixSrc", "MovieBox"], "preferred source order")
         var mismatched = movie; mismatched.year = 2019
         let details = try StreamJSON(data: Data(#"{"title":"Seven","type":"m","year":"1995"}"#.utf8))
         try expect(!NetMirrorStreamProvider.matches(details, media: mismatched), "wrong year release rejected")
