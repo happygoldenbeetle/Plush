@@ -4,7 +4,8 @@ import FoundationNetworking
 #endif
 
 /// Native HTTP provider. Issued sessions are reused in memory and the device's Keychain.
-/// No WebKit, external playback server, or saved browser cookies are involved.
+/// WebKit is used for one step only, when NetMirror puts its sign-in handshake behind a
+/// Cloudflare check; no external playback server or saved browser cookies are involved.
 actor NetMirrorStreamProvider {
     typealias HTTPTransport = @Sendable (URLRequest, Int, Bool) async throws -> (Data, HTTPURLResponse)
     static let shared = NetMirrorStreamProvider(store: .secure, broker: {
@@ -16,6 +17,7 @@ actor NetMirrorStreamProvider {
     private let pollInterval: Duration
     private let load: HTTPTransport
     private let verify: @Sendable (StreamSource) async throws -> StreamSource
+    private let handshake: @Sendable (URL) async throws -> Void
     private let store: NetMirrorSessionStore
     private let broker: @Sendable () async -> Data?
     private var brokerRetryAt = Date.distantPast
@@ -36,15 +38,25 @@ actor NetMirrorStreamProvider {
          brokerRetryDelay: TimeInterval = 10,
          broker: @escaping @Sendable () async -> Data? = { nil },
          load: @escaping HTTPTransport = { try await StreamHTTP.load($0, limit: $1, followRedirects: $2) },
-         verify: @escaping @Sendable (StreamSource) async throws -> StreamSource = { try await StreamTools.verifyHLS($0) }) {
+         verify: @escaping @Sendable (StreamSource) async throws -> StreamSource = { try await StreamTools.verifyHLS($0) },
+         handshake: @escaping @Sendable (URL) async throws -> Void = NetMirrorStreamProvider.browserHandshake) {
         self.origin = origin; self.pollInterval = pollInterval
-        self.load = load; self.verify = verify
+        self.load = load; self.verify = verify; self.handshake = handshake
         self.store = store
         self.broker = broker
         self.brokerRetryDelay = brokerRetryDelay
     }
 
     private enum Failure: Error { case session(String), preparing }
+
+    /// Opens the sign-in handshake in a web view, where a Cloudflare check can pass.
+    static let browserHandshake: @Sendable (URL) async throws -> Void = { url in
+        #if canImport(WebKit)
+        try await NetMirrorHandshakePage.open(url)
+        #else
+        throw StreamFailure("NetMirror's sign-in needs a web view.")
+        #endif
+    }
     private enum Catalog: String, CaseIterable, Sendable {
         case netflix = "nf", prime = "pv", hotstar = "hs"
         var directory: String { self == .netflix ? "/mobile" : "/mobile/\(rawValue)" }
@@ -67,7 +79,10 @@ actor NetMirrorStreamProvider {
         preparing = Task { [weak self] in
             guard let self else { return }
             do { try await self.acquireSession(checkBroker: checkBroker); await self.preparationFinished(failed: false) }
-            catch { await self.preparationFinished(failed: true) }
+            catch {
+                await self.log("Session preparation failed: \(String(describing: error))")
+                await self.preparationFinished(failed: true)
+            }
         }
     }
 
@@ -164,7 +179,14 @@ actor NetMirrorStreamProvider {
         var ping = URLRequest(url: handshake)
         ping.allHTTPHeaderFields = mediaHeaders
         // The redirect points to an advertising site. Its body and redirect target aren't needed.
-        _ = try await load(ping, 4096, false)
+        do { _ = try await load(ping, 4096, false) }
+        catch is StreamFailure {
+            // Refused, as when the address sits behind a Cloudflare check: a web view can pass that.
+            let opened = Date.now
+            log("The sign-in handshake was refused; opening it in a web view")
+            try await self.handshake(handshake)
+            log("The sign-in handshake passed in the web view after \(String(format: "%.1f", Date.now.timeIntervalSince(opened))) seconds")
+        }
         for _ in 0..<12 {
             try await Task.sleep(for: pollInterval)
             let body = try await request("/mobile/verify2.php", form: ["verify": hash], ajax: true)

@@ -1,6 +1,6 @@
 {
-  "build": 311,
-  "version": "1.0.311",
-  "notes": "Gear menu only lists sources that have the title",
+  "build": 312,
+  "version": "1.0.312",
+  "notes": "NetMirror signs in through a web view when Cloudflare blocks it",
   "ipa": "com.spotify.client.ipa"
 }
