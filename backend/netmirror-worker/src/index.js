@@ -68,7 +68,10 @@ export async function createSession({ fetcher = fetch, sleep = ms => new Promise
   const parameter = /\bQury\s*=\s*["']([^"']+)/.exec(home)?.[1];
   const server = /\bVsite2\s*=\s*["']([^"']+)/.exec(home)?.[1];
   if (!hash || !parameter || !/^[a-zA-Z0-9-]+$/.test(server ?? '')) throw new Error('bootstrap-unavailable');
-  await request(`https://${server}.net52.cc/?${new URLSearchParams({ [parameter]: hash, a: 'y', t: String(now()) })}`);
+  const handshake = `https://${server}.net52.cc/?${new URLSearchParams({ [parameter]: hash, a: 'y', t: String(now()) })}`;
+  // A refusal here (such as a Cloudflare check) is reported apart from the home page failing.
+  try { await request(handshake); }
+  catch (error) { throw error.message === 'upstream-unavailable' ? new Error('handshake-unavailable') : error; }
   for (let attempt = 0; attempt < 12; attempt++) {
     await sleep(4000);
     const result = JSON.parse(await request(`${ORIGIN}/mobile/verify2.php`, { verify: hash }));
@@ -145,7 +148,8 @@ export default {
       if (path === '/admin/prepare' && request.method === 'POST') {
         try { const session = await prepare(env); return response(200, { ready: true, expires: session.expires }); }
         catch (error) {
-          const code = ['bootstrap-unavailable', 'upstream-unavailable', 'verification-timeout', 'upstream-response-too-large', 'prepared-session-rejected', 'validation-upstream-unavailable'].includes(error.message) ? error.message : 'network-failure';
+          const code = ['bootstrap-unavailable', 'upstream-unavailable', 'verification-timeout', 'upstream-response-too-large', 'prepared-session-rejected', 'validation-upstream-unavailable',
+            'handshake-unavailable'].includes(error.message) ? error.message : 'network-failure';
           return response(502, { error: 'preparation-failed', code });
         }
       }

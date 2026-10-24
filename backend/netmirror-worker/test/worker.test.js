@@ -159,3 +159,9 @@ test('scheduled health check replaces a rejected unexpired session with validate
   assert.equal(fresh.cookies.find(item => item.name === 't_hash_t').value, 'fresh-fixture');
   assert.deepEqual(saved, fresh);
 });
+
+test('a handshake behind a Cloudflare check is reported as such', async () => {
+  await assert.rejects(createSession({ sleep: async () => {}, fetcher: async url => url.includes('/mobile/home')
+    ? new Response('<body data-addhash="fixture"><script>var Qury="token";var Vsite2="userver";</script>')
+    : new Response('<title>Just a moment...</title>', { status: 403 }) }), /handshake-unavailable/);
+});
