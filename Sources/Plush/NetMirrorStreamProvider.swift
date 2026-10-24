@@ -4,8 +4,7 @@ import FoundationNetworking
 #endif
 
 /// Native HTTP provider. Issued sessions are reused in memory and the device's Keychain.
-/// WebKit is used for one step only, when NetMirror puts its sign-in handshake behind a
-/// Cloudflare check; no external playback server or saved browser cookies are involved.
+/// No WebKit, external playback server, or saved browser cookies are involved.
 actor NetMirrorStreamProvider {
     typealias HTTPTransport = @Sendable (URLRequest, Int, Bool) async throws -> (Data, HTTPURLResponse)
     static let shared = NetMirrorStreamProvider(store: .secure, broker: {
@@ -17,7 +16,6 @@ actor NetMirrorStreamProvider {
     private let pollInterval: Duration
     private let load: HTTPTransport
     private let verify: @Sendable (StreamSource) async throws -> StreamSource
-    private let handshake: @Sendable (URL) async throws -> Void
     private let store: NetMirrorSessionStore
     private let broker: @Sendable () async -> Data?
     private var brokerRetryAt = Date.distantPast
@@ -31,8 +29,6 @@ actor NetMirrorStreamProvider {
     private var restoredSession = false
     private var preparing: Task<Void, Never>?
     private var prepareRetryAt = Date.distantPast
-    /// When NetMirror last accepted the session in a search, so returning to the app doesn't ask each time.
-    private var checkedAt = Date.distantPast
 
     /// The transport overrides make session/episode fixtures independent of external services.
     init(origin: URL = URL(string: "https://net52.cc")!, pollInterval: Duration = .seconds(4),
@@ -40,32 +36,22 @@ actor NetMirrorStreamProvider {
          brokerRetryDelay: TimeInterval = 10,
          broker: @escaping @Sendable () async -> Data? = { nil },
          load: @escaping HTTPTransport = { try await StreamHTTP.load($0, limit: $1, followRedirects: $2) },
-         verify: @escaping @Sendable (StreamSource) async throws -> StreamSource = { try await StreamTools.verifyHLS($0) },
-         handshake: @escaping @Sendable (URL) async throws -> Void = NetMirrorStreamProvider.browserHandshake) {
+         verify: @escaping @Sendable (StreamSource) async throws -> StreamSource = { try await StreamTools.verifyHLS($0) }) {
         self.origin = origin; self.pollInterval = pollInterval
-        self.load = load; self.verify = verify; self.handshake = handshake
+        self.load = load; self.verify = verify
         self.store = store
         self.broker = broker
         self.brokerRetryDelay = brokerRetryDelay
     }
 
     private enum Failure: Error { case session(String), preparing }
-
-    /// Opens the sign-in handshake in a web view, where a Cloudflare check can pass.
-    static let browserHandshake: @Sendable (URL) async throws -> Void = { url in
-        #if canImport(WebKit)
-        try await NetMirrorHandshakePage.open(url)
-        #else
-        throw StreamFailure("NetMirror's sign-in needs a web view.")
-        #endif
-    }
     private enum Catalog: String, CaseIterable, Sendable {
         case netflix = "nf", prime = "pv", hotstar = "hs"
         var directory: String { self == .netflix ? "/mobile" : "/mobile/\(rawValue)" }
     }
 
-    /// Start the small session handshake when the app opens or comes back, without waiting to open a
-    /// player. It is app scoped, so navigating or cancelling a player doesn't discard completed verification.
+    /// Start the small session handshake while the catalog is visible, without waiting to open a player.
+    /// It is app scoped, so navigating or cancelling a player doesn't discard completed verification.
     func prepareSession() {
         startPreparation(checkBroker: true)
     }
@@ -73,29 +59,15 @@ actor NetMirrorStreamProvider {
     private func startPreparation(checkBroker: Bool) {
         guard preparing == nil, prepareRetryAt <= .now else { return }
         restoreSession()
-        // A session that hasn't expired can still have been revoked: it's tried with a search at most
-        // every ten minutes, so a dead one is replaced before Play is tapped rather than after.
-        let held = sessionExpires > .now && cookies["t_hash_t"] != nil
-        if held && checkedAt > .now.addingTimeInterval(-10 * 60) { return }
+        guard sessionExpires <= .now || cookies["t_hash_t"] == nil else { return }
         guard !creatingSession else { return }
         // Reserve ownership before returning so a simultaneous Play tap cannot take over
         // verification and cancel it when that player closes.
         creatingSession = true
         preparing = Task { [weak self] in
             guard let self else { return }
-            do {
-                if held {
-                    if try await self.sessionAccepted() { await self.preparationFinished(failed: false); return }
-                    await self.log("The saved session is no longer accepted; signing in again")
-                    await self.discardSession()
-                }
-                try await self.acquireSession(checkBroker: checkBroker)
-                await self.preparationFinished(failed: false)
-            }
-            catch {
-                await self.log("Session preparation failed: \(String(describing: error))")
-                await self.preparationFinished(failed: true)
-            }
+            do { try await self.acquireSession(checkBroker: checkBroker); await self.preparationFinished(failed: false) }
+            catch { await self.preparationFinished(failed: true) }
         }
     }
 
@@ -153,16 +125,11 @@ actor NetMirrorStreamProvider {
             try Task.checkCancellation()
             if let data {
                 if importSession(data) {
-                    if try await sessionAccepted() {
-                        store.write(data)
-                        log("Using a cloud prepared session after \(String(format: "%.1f", Date.now.timeIntervalSince(started))) seconds")
-                        return
-                    }
-                    log("The cloud session is no longer accepted by NetMirror; it will not be replayed")
-                    discardSession()
-                } else {
-                    log("Cloud session is invalid, expired, or already rejected; it will not be replayed")
+                    store.write(data)
+                    log("Using a cloud prepared session after \(String(format: "%.1f", Date.now.timeIntervalSince(started))) seconds")
+                    return
                 }
+                log("Cloud session is invalid, expired, or already rejected; it will not be replayed")
             } else {
                 log("Cloud session unavailable after \(String(format: "%.1f", Date.now.timeIntervalSince(started))) seconds; a later attempt can retry")
             }
@@ -171,23 +138,6 @@ actor NetMirrorStreamProvider {
         creatingLocalSession = true
         defer { creatingLocalSession = false }
         try await createSession()
-    }
-
-    /// Whether NetMirror still accepts the session: one small search, a few hundred bytes. A revoked
-    /// session gets its default "Top Searches" list instead. Network trouble throws.
-    private func sessionAccepted() async throws -> Bool {
-        do {
-            _ = try await json(Catalog.netflix.directory + "/search.php", params: ["s": "Se7en"], catalog: .netflix)
-            checkedAt = .now
-            return true
-        } catch Failure.session { return false }
-    }
-
-    /// Forgets a revoked session so it is never imported again in this launch.
-    private func discardSession() {
-        if let token = cookies["t_hash_t"]?.value { rejectedSessions.insert(token) }
-        sessionExpires = .distantPast; cookies.removeAll(); store.write(nil)
-        checkedAt = .distantPast
     }
 
     private func log(_ message: String) {
@@ -214,14 +164,7 @@ actor NetMirrorStreamProvider {
         var ping = URLRequest(url: handshake)
         ping.allHTTPHeaderFields = mediaHeaders
         // The redirect points to an advertising site. Its body and redirect target aren't needed.
-        do { _ = try await load(ping, 4096, false) }
-        catch is StreamFailure {
-            // Refused, as when the address sits behind a Cloudflare check: a web view can pass that.
-            let opened = Date.now
-            log("The sign-in handshake was refused; opening it in a web view")
-            try await self.handshake(handshake)
-            log("The sign-in handshake passed in the web view after \(String(format: "%.1f", Date.now.timeIntervalSince(opened))) seconds")
-        }
+        _ = try await load(ping, 4096, false)
         for _ in 0..<12 {
             try await Task.sleep(for: pollInterval)
             let body = try await request("/mobile/verify2.php", form: ["verify": hash], ajax: true)
