@@ -54,11 +54,16 @@ struct PlaybackScreen: View {
     /// Set while closing so the rotation back to portrait isn't remembered as the user's choice.
     @State private var closing = false
     @State private var rotating = false
+    /// The source picked from the gear menu while it opens; the current video keeps playing meanwhile.
+    @State private var switchingSource: String?
+    @State private var switchFailure: String?
     var body: some View {
         ZStack {
             Color.black.ignoresSafeArea()
             if let model {
-                PlayerView(model: model, title: request.title, source: playback?.provider, landscape: landscape, rotating: rotating, rotate: rotate, close: close)
+                PlayerView(model: model, title: request.title, source: playback?.provider,
+                           sources: playback?.media?.providers ?? [], switchingSource: switchingSource, selectSource: selectSource,
+                           landscape: landscape, rotating: rotating, rotate: rotate, close: close)
             }
             if let failure {
                 VStack(spacing: 16) {
@@ -91,6 +96,12 @@ struct PlaybackScreen: View {
         .background(PlayerOrientationObserver(id: request.id, opensLandscape: opensLandscape, rotating: $rotating))
         .onAppear { PlayerPresence.shared.open = true }
         .task(id: attempt) { await load() }
+        .task(id: switchingSource) {
+            if let name = switchingSource { await switchSource(to: name) }
+        }
+        .alert("Couldn't switch source", isPresented: Binding(get: { switchFailure != nil }, set: { if !$0 { switchFailure = nil } })) {
+            Button("OK") { switchFailure = nil }
+        } message: { Text(switchFailure ?? "") }
         // Note how far it's got every few seconds, so a crash or a killed app loses little.
         .task(id: model.map(ObjectIdentifier.init)) {
             while !Task.isCancelled {
@@ -132,7 +143,46 @@ struct PlaybackScreen: View {
             dismiss()
         }
     }
+    private func selectSource(_ name: String) {
+        guard switchingSource == nil, name != playback?.provider else { return }
+        switchingSource = name
+    }
+
+    /// Keep the current player alive until the chosen source has a working stream, then carry on
+    /// from the same point with the same quality, speed and tracks.
+    private func switchSource(to name: String) async {
+        do {
+            let resolved = try await LocalPlayback.resolve(request, provider: name)
+            guard !Task.isCancelled, !closing, let previous = model else { resolved.stop(); return }
+            let position = previous.current
+            let length = previous.duration
+            let carried = previous.choices
+            let playing = previous.isPlaying
+            let next = PlayerModel(url: resolved.url, qualityURLs: resolved.qualityURLs, preferredAudioLanguage: resolved.preferredAudioLanguage, startAt: position, knownLength: length, choices: carried, diagnosticTitle: request.title) { [request] message in
+                failure = message
+                RemoteLog.error("playback", "\(request.title): stopped while playing", details: message)
+            }
+            saveProgress(final: false)
+            previous.stop()
+            playback?.stop()
+            playback = resolved
+            model = next
+            resumeFrom = position
+            knownLength = length
+            choices = carried
+            failure = nil
+            if playing { next.player.play() }
+            RemoteLog.info("playback", "\(request.title): switched to \(resolved.provider) at \(String(format: "%.1f", position)) seconds")
+        } catch {
+            guard !Task.isCancelled, !closing else { return }
+            switchFailure = "\(name) couldn't play this title or episode. The current source is still playing."
+            RemoteLog.warning("playback", "\(request.title): couldn't switch to \(name)", details: error.localizedDescription)
+        }
+        switchingSource = nil
+    }
+
     private func load() async {
+        switchingSource = nil
         // Opening a film or episode that was left part way through starts where it stopped.
         if model == nil, attempt == 0, resumeFrom == 0, let point = WatchProgress.shared.resumePoint(for: request) {
             resumeFrom = point

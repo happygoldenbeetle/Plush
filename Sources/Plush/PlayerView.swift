@@ -598,6 +598,10 @@ struct PlayerView: View {
     let title: String
     /// Where the video comes from ("VixSrc", "Downloaded"), shown when Settings asks for it.
     var source: String?
+    /// The sources this title can switch to from the gear menu, in the order they're tried.
+    var sources: [String] = []
+    var switchingSource: String? = nil
+    var selectSource: (String) -> Void = { _ in }
     let landscape: Bool
     var rotating = false
     let rotate: () -> Void
@@ -896,11 +900,19 @@ struct PlayerView: View {
         let defaultName = model.hasAdaptiveQuality ? "Auto" : "Default"
         let auto = model.playingHeight > 0 ? "\(defaultName) (\(model.playingHeight)p)" : defaultName
         // A single rung would just repeat Auto, so it's only listed when there's a real choice.
-        return menu("gearshape", title: "Quality",
-                    [PlayerMenuChoice(title: auto, selected: model.selectedQuality == nil) { model.selectQuality(nil) }]
-                    + (model.qualities.count > 1 ? model.qualities : []).map { option in
-                        PlayerMenuChoice(title: option.label, selected: model.selectedQuality == option) { model.selectQuality(option) }
-                    })
+        let qualityChoices = [PlayerMenuChoice(title: auto, selected: model.selectedQuality == nil) { model.selectQuality(nil) }]
+            + (model.qualities.count > 1 ? model.qualities : []).map { option in
+                PlayerMenuChoice(title: option.label, selected: model.selectedQuality == option) { model.selectQuality(option) }
+            }
+        // Downloads have no sources to switch to, so the gear stays a plain quality list for them.
+        guard !sources.isEmpty else { return menu("gearshape", title: "Quality", qualityChoices) }
+        let sourceChoices = sources.map { name in
+            PlayerMenuChoice(title: name, selected: source == name, enabled: switchingSource == nil) { selectSource(name) }
+        }
+        return menu("gearshape", title: "Playback Settings", [
+            PlayerMenuSection(title: "Quality", inline: true, qualityChoices),
+            PlayerMenuSection(title: "Source", subtitle: switchingSource.map { "Opening \($0)…" } ?? source, inline: false, sourceChoices)
+        ])
     }
 
     private var speedMenu: some View {
@@ -1014,6 +1026,7 @@ private struct PlayerSurface: UIViewRepresentable {
 struct PlayerMenuChoice {
     let title: String
     let selected: Bool
+    var enabled = true
     let action: @MainActor () -> Void
 }
 
@@ -1133,7 +1146,7 @@ private struct PlayerMenuButton: UIViewRepresentable {
         // The view refreshes every half second with the playhead; only rebuild the menu when its
         // contents change so an open menu isn't disturbed.
         let signature = sections.flatMap { section in
-            ["\(section.title)|\(section.subtitle ?? "")"] + section.choices.map { "\($0.title)|\($0.selected)" }
+            ["\(section.title)|\(section.subtitle ?? "")"] + section.choices.map { "\($0.title)|\($0.selected)|\($0.enabled)" }
         }
         guard signature != button.signature else { return }
         button.signature = signature
@@ -1141,7 +1154,8 @@ private struct PlayerMenuButton: UIViewRepresentable {
             UIMenu(title: section.title, subtitle: section.subtitle,
                    options: section.inline ? [.displayInline, .singleSelection] : .singleSelection,
                    children: section.choices.map { choice in
-                       UIAction(title: choice.title, state: choice.selected ? .on : .off) { _ in choice.action() }
+                       UIAction(title: choice.title, attributes: choice.enabled ? [] : .disabled,
+                                state: choice.selected ? .on : .off) { _ in choice.action() }
                    })
         }
         button.menu = UIMenu(title: title, children: groups)
