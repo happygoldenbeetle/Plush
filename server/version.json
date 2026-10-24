@@ -1,6 +1,6 @@
 {
-  "build": 309,
-  "version": "1.0.309",
-  "notes": "Removed AirPlay from the player",
+  "build": 310,
+  "version": "1.0.310",
+  "notes": "NetMirror first, pick the source in the player gear menu, downloads start instantly",
   "ipa": "com.spotify.client.ipa"
 }

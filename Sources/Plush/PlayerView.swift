@@ -907,7 +907,7 @@ struct PlayerView: View {
                 PlayerMenuChoice(title: option.label, selected: model.selectedQuality == option) { model.selectQuality(option) }
             }
         // Downloads have no sources to switch to, so the gear stays a plain quality list for them.
-        guard !sources.isEmpty else { return menu("gearshape", title: "Quality", qualityChoices) }
+        guard !sources.isEmpty else { return menu("gearshape", title: "Quality", [PlayerMenuSection(title: "", inline: true, qualityChoices)]) }
         let sourceChoices = sources.map { name in
             PlayerMenuChoice(title: name, selected: source == name, enabled: switchingSource == nil) { selectSource(name) }
         }
