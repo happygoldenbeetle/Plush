@@ -124,6 +124,8 @@ struct QualityOption: Hashable {
         originalAsset = asset
         self.qualityURLs = qualityURLs
         player = AVPlayer(playerItem: item)
+        // No AirPlay video: the picture always stays on the phone.
+        player.allowsExternalPlayback = false
         self.failed = failed
         self.diagnosticTitle = diagnosticTitle
         if startAt > 0 {
@@ -789,15 +791,6 @@ struct PlayerView: View {
     private var topBar: some View {
         HStack(spacing: 12) {
             glassCircle("xmark", label: "Close", action: close)
-            // The system picker draws a speaker; the AirPlay video icon sits on top of it, and the
-            // picker (all but invisible) still takes the tap.
-            Image(systemName: "airplay.video")
-                .font(.body.weight(.semibold))
-                .foregroundStyle(.white)
-                .frame(width: 44, height: 44)
-                .overlay { AirPlayButton().opacity(0.02) }
-                .glassEffect(.regular.interactive(), in: .circle)
-                .accessibilityLabel("AirPlay")
             VStack(alignment: .leading, spacing: 1) {
                 Text(title)
                     .font(.headline)
@@ -1174,13 +1167,3 @@ private struct PlayerMenuButton: UIViewRepresentable {
     }
 }
 
-private struct AirPlayButton: UIViewRepresentable {
-    func makeUIView(context: Context) -> AVRoutePickerView {
-        let picker = AVRoutePickerView()
-        picker.tintColor = .white
-        picker.activeTintColor = .white
-        picker.prioritizesVideoDevices = true
-        return picker
-    }
-    func updateUIView(_ picker: AVRoutePickerView, context: Context) {}
-}

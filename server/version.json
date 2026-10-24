@@ -1,6 +1,6 @@
 {
-  "build": 305,
-  "version": "1.0.305",
-  "notes": "AirPlay icon in the player",
+  "build": 309,
+  "version": "1.0.309",
+  "notes": "Removed AirPlay from the player",
   "ipa": "com.spotify.client.ipa"
 }
