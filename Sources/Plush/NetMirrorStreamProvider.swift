@@ -31,6 +31,8 @@ actor NetMirrorStreamProvider {
     private var restoredSession = false
     private var preparing: Task<Void, Never>?
     private var prepareRetryAt = Date.distantPast
+    /// When NetMirror last accepted the session in a search, so returning to the app doesn't ask each time.
+    private var checkedAt = Date.distantPast
 
     /// The transport overrides make session/episode fixtures independent of external services.
     init(origin: URL = URL(string: "https://net52.cc")!, pollInterval: Duration = .seconds(4),
@@ -62,8 +64,8 @@ actor NetMirrorStreamProvider {
         var directory: String { self == .netflix ? "/mobile" : "/mobile/\(rawValue)" }
     }
 
-    /// Start the small session handshake while the catalog is visible, without waiting to open a player.
-    /// It is app scoped, so navigating or cancelling a player doesn't discard completed verification.
+    /// Start the small session handshake when the app opens or comes back, without waiting to open a
+    /// player. It is app scoped, so navigating or cancelling a player doesn't discard completed verification.
     func prepareSession() {
         startPreparation(checkBroker: true)
     }
@@ -71,14 +73,25 @@ actor NetMirrorStreamProvider {
     private func startPreparation(checkBroker: Bool) {
         guard preparing == nil, prepareRetryAt <= .now else { return }
         restoreSession()
-        guard sessionExpires <= .now || cookies["t_hash_t"] == nil else { return }
+        // A session that hasn't expired can still have been revoked: it's tried with a search at most
+        // every ten minutes, so a dead one is replaced before Play is tapped rather than after.
+        let held = sessionExpires > .now && cookies["t_hash_t"] != nil
+        if held && checkedAt > .now.addingTimeInterval(-10 * 60) { return }
         guard !creatingSession else { return }
         // Reserve ownership before returning so a simultaneous Play tap cannot take over
         // verification and cancel it when that player closes.
         creatingSession = true
         preparing = Task { [weak self] in
             guard let self else { return }
-            do { try await self.acquireSession(checkBroker: checkBroker); await self.preparationFinished(failed: false) }
+            do {
+                if held {
+                    if try await self.sessionAccepted() { await self.preparationFinished(failed: false); return }
+                    await self.log("The saved session is no longer accepted; signing in again")
+                    await self.discardSession()
+                }
+                try await self.acquireSession(checkBroker: checkBroker)
+                await self.preparationFinished(failed: false)
+            }
             catch {
                 await self.log("Session preparation failed: \(String(describing: error))")
                 await self.preparationFinished(failed: true)
@@ -140,11 +153,16 @@ actor NetMirrorStreamProvider {
             try Task.checkCancellation()
             if let data {
                 if importSession(data) {
-                    store.write(data)
-                    log("Using a cloud prepared session after \(String(format: "%.1f", Date.now.timeIntervalSince(started))) seconds")
-                    return
+                    if try await sessionAccepted() {
+                        store.write(data)
+                        log("Using a cloud prepared session after \(String(format: "%.1f", Date.now.timeIntervalSince(started))) seconds")
+                        return
+                    }
+                    log("The cloud session is no longer accepted by NetMirror; it will not be replayed")
+                    discardSession()
+                } else {
+                    log("Cloud session is invalid, expired, or already rejected; it will not be replayed")
                 }
-                log("Cloud session is invalid, expired, or already rejected; it will not be replayed")
             } else {
                 log("Cloud session unavailable after \(String(format: "%.1f", Date.now.timeIntervalSince(started))) seconds; a later attempt can retry")
             }
@@ -153,6 +171,23 @@ actor NetMirrorStreamProvider {
         creatingLocalSession = true
         defer { creatingLocalSession = false }
         try await createSession()
+    }
+
+    /// Whether NetMirror still accepts the session: one small search, a few hundred bytes. A revoked
+    /// session gets its default "Top Searches" list instead. Network trouble throws.
+    private func sessionAccepted() async throws -> Bool {
+        do {
+            _ = try await json(Catalog.netflix.directory + "/search.php", params: ["s": "Se7en"], catalog: .netflix)
+            checkedAt = .now
+            return true
+        } catch Failure.session { return false }
+    }
+
+    /// Forgets a revoked session so it is never imported again in this launch.
+    private func discardSession() {
+        if let token = cookies["t_hash_t"]?.value { rejectedSessions.insert(token) }
+        sessionExpires = .distantPast; cookies.removeAll(); store.write(nil)
+        checkedAt = .distantPast
     }
 
     private func log(_ message: String) {

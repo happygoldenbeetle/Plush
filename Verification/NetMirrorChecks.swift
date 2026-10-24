@@ -239,7 +239,27 @@ import FoundationNetworking
         try expect(Date.now.timeIntervalSince(fastStart) < 0.5, "automatic playback does not wait for native verification")
         try await Task.sleep(for: .milliseconds(20))
         let replayCalls = await replayBroker.calls
-        try expect(replayCalls == 2, "rejected Worker session is checked once more, not replayed or fetched in a loop")
+        try expect(replayCalls == 1, "rejected Worker session is caught by a search before use, not replayed or fetched in a loop")
+
+        // Opening the app tries a saved session that hasn't expired, and signs in again if it was revoked.
+        let launchCache = SessionCache(); launchCache.store.write(oldSession)
+        let launchServer = Server(rejectedTokens: ["revoked"])
+        // Held for the whole check: preparation keeps only a weak reference, as the shared provider outlives it.
+        let launch = client(launchServer, store: launchCache.store)
+        await launch.prepareSession()
+        for _ in 0..<200 where await launchServer.counts().0 == 0 || launchCache.store.read() == nil { try await Task.sleep(for: .milliseconds(10)) }
+        try await Task.sleep(for: .milliseconds(50))
+        let launchCounts = await launchServer.counts()
+        try expect(launchCounts.0 == 1 && launchCache.store.read() != nil && launchCache.store.read() != oldSession,
+                   "a revoked saved session is replaced when the app opens, before any player")
+        let healthyCache = SessionCache(); healthyCache.store.write(newSession)
+        let healthyServer = Server()
+        let healthy = client(healthyServer, store: healthyCache.store)
+        await healthy.prepareSession()
+        try await Task.sleep(for: .milliseconds(50))
+        let healthyCounts = await healthyServer.counts()
+        try expect(healthyCounts.0 == 0 && healthyCache.store.read() == newSession, "an accepted saved session is kept without signing in again")
+        _ = (launch, healthy)
 
         let retryServer = Server(blocked: true), retryBroker = Broker([nil, newSession])
         let retry = client(retryServer, broker: { await retryBroker.fetch() }, brokerRetryDelay: 0)
