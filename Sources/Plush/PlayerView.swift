@@ -470,7 +470,9 @@ struct QualityOption: Hashable {
                 if let quality = self.pendingLock {
                     self.pendingLock = nil
                     if self.qualities.contains(quality) {
-                        self.apply(quality)
+                        // The stream's only quality (as with most downloads) is already what's
+                        // playing; locking it would reload the video just after it started.
+                        if self.qualities.count > 1 { self.apply(quality) }
                     } else {
                         // A remembered quality this stream doesn't have: Auto instead.
                         self.selectedQuality = nil

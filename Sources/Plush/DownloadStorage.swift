@@ -42,11 +42,19 @@ enum DownloadStorage {
     static func validate(_ location: DownloadLocation, documents: URL) throws {
         let folder = try directory(location.components, documents: documents)
         guard location.files[location.entry] != nil, !location.files.isEmpty, location.files.count <= 25_000 else { throw StreamFailure(missingMessage) }
+        // The entry gets the full location checks. The rest are matched against one listing of
+        // the folder: looking up a film's thousands of segments one by one held up playing it by
+        // a second or two. A listing only has the folder's own entries, so no name can reach outside.
+        _ = try DownloadFiles.file(location.entry, in: folder)
+        let keys: Set<URLResourceKey> = [.isRegularFileKey, .isSymbolicLinkKey, .fileSizeKey]
+        var found: [String: Int64] = [:]
+        for file in try FileManager.default.contentsOfDirectory(at: folder, includingPropertiesForKeys: Array(keys)) {
+            guard let values = try? file.resourceValues(forKeys: keys),
+                  values.isRegularFile == true, values.isSymbolicLink != true else { continue }
+            found[file.lastPathComponent] = Int64(values.fileSize ?? 0)
+        }
         for (name, expected) in location.files {
-            let file = try DownloadFiles.file(name, in: folder)
-            let attributes = try FileManager.default.attributesOfItem(atPath: file.path)
-            guard attributes[.type] as? FileAttributeType == .typeRegular,
-                  expected > 0, (attributes[.size] as? NSNumber)?.int64Value == expected else { throw StreamFailure(missingMessage) }
+            guard expected > 0, DownloadFiles.isSafeName(name), found[name] == expected else { throw StreamFailure(missingMessage) }
         }
     }
 
