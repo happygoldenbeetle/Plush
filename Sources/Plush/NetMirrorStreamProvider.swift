@@ -18,6 +18,8 @@ actor NetMirrorStreamProvider {
     private let store: NetMirrorSessionStore
     private let broker: @Sendable () async -> Data?
     private let reconstructed: NetMirrorCDNProvider?
+    private let sessionUserAgent: String
+    private let requestedWith: String
     private var brokerRetryAt = Date.distantPast
     private let brokerRetryDelay: TimeInterval
     private var rejectedSessions: Set<String> = []
@@ -36,6 +38,8 @@ actor NetMirrorStreamProvider {
          brokerRetryDelay: TimeInterval = 10,
          broker: @escaping @Sendable () async -> Data? = { nil },
          reconstructed: NetMirrorCDNProvider? = nil,
+         sessionUserAgent: String = NetMirrorStreamProvider.userAgent,
+         requestedWith: String = "app.netmirror.netmirrornew",
          load: @escaping HTTPTransport = { try await StreamHTTP.load($0, limit: $1, followRedirects: $2) },
          verify: @escaping @Sendable (StreamSource) async throws -> StreamSource = { try await StreamTools.verifyHLS($0) }) {
         self.origin = origin; self.pollInterval = pollInterval
@@ -43,6 +47,7 @@ actor NetMirrorStreamProvider {
         self.store = store
         self.broker = broker
         self.reconstructed = reconstructed
+        self.sessionUserAgent = sessionUserAgent; self.requestedWith = requestedWith
         self.brokerRetryDelay = brokerRetryDelay
     }
 
@@ -189,23 +194,36 @@ actor NetMirrorStreamProvider {
         throw StreamFailure("NetMirror's session verification took too long. Try again or use another source.")
     }
 
-    private struct SavedSession: Codable {
-        struct Cookie: Codable {
-            let name: String
-            let value: String
-            let domain: String
-            let path: String
-            let secure: Bool
-            let expires: Date?
+    private typealias SavedSession = NetMirrorBrowserSession
+
+    /// A candidate stays transient until genuine HLS and a bounded media sample succeed.
+    /// This path never starts HTTP verification or asks the cloud broker for another session.
+    func acceptBrowserSession(_ data: Data, checking media: StreamMedia) async throws -> StreamSource {
+        guard importSession(data) else { throw StreamFailure("NetMirror did not issue a usable session.") }
+        restoredSession = true
+        let source = try await findSource(media)
+        try Task.checkCancellation()
+        saveSession()
+        return source
+    }
+
+    func hasBrowserSession() -> Bool {
+        restoreSession()
+        return sessionExpires > .now && cookies["t_hash_t"] != nil
+    }
+
+    func resolveBrowserSession(_ media: StreamMedia) async throws -> StreamSource? {
+        guard hasBrowserSession() else { return nil }
+        do { return try await findSource(media) }
+        catch Failure.session {
+            if let token = cookies["t_hash_t"]?.value { rejectedSessions.insert(token) }
+            cookies.removeAll(); sessionExpires = .distantPast; store.write(nil)
+            throw StreamFailure("NetMirror's saved session was rejected. Verify it again in Settings.")
         }
-        let origin: String
-        let userAgent: String
-        let expires: Date
-        let cookies: [Cookie]
     }
 
     private func saveSession() {
-        let saved = SavedSession(origin: origin.absoluteString, userAgent: Self.userAgent, expires: sessionExpires,
+        let saved = SavedSession(origin: origin.absoluteString, userAgent: sessionUserAgent, expires: sessionExpires,
                                  cookies: cookies.values.map {
             SavedSession.Cookie(name: $0.name, value: $0.value, domain: $0.domain, path: $0.path,
                                 secure: $0.isSecure, expires: $0.expiresDate)
@@ -223,7 +241,7 @@ actor NetMirrorStreamProvider {
 
     private func importSession(_ data: Data) -> Bool {
         guard let saved = try? JSONDecoder().decode(SavedSession.self, from: data),
-              saved.origin == origin.absoluteString, saved.userAgent == Self.userAgent,
+              saved.origin == origin.absoluteString, saved.userAgent == sessionUserAgent,
               saved.expires > .now, saved.expires <= .now.addingTimeInterval(12 * 3600),
               let host = origin.host else { return false }
         var restored: [String: HTTPCookie] = [:]
@@ -390,7 +408,7 @@ actor NetMirrorStreamProvider {
     }
 
     private var mediaHeaders: [String: String] {
-        ["User-Agent": Self.userAgent, "X-Requested-With": Self.appID,
+        ["User-Agent": sessionUserAgent, "X-Requested-With": requestedWith,
          "Referer": origin.appendingPathComponent("mobile/home").absoluteString + "?app=1", "Accept": "*/*"]
     }
 

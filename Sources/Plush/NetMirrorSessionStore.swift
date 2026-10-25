@@ -10,9 +10,12 @@ struct NetMirrorSessionStore: Sendable {
     var write: @Sendable (Data?) -> Void
 
     static let transient = NetMirrorSessionStore(read: { nil }, write: { _ in })
-    static let secure = NetMirrorSessionStore(read: {
+    static let secure = keychain(account: "native-session-v1")
+    static let browser = keychain(account: "browser-session-v1")
+
+    private static func keychain(account: String) -> NetMirrorSessionStore { NetMirrorSessionStore(read: {
         #if canImport(Security)
-        var lookup = query
+        var lookup = query(account: account)
         lookup[kSecReturnData as String] = true
         lookup[kSecMatchLimit as String] = kSecMatchLimitOne
         var result: AnyObject?
@@ -23,6 +26,7 @@ struct NetMirrorSessionStore: Sendable {
         #endif
     }, write: { data in
         #if canImport(Security)
+        let query = query(account: account)
         guard let data else { SecItemDelete(query as CFDictionary); return }
         let values: [String: Any] = [
             kSecValueData as String: data,
@@ -33,13 +37,13 @@ struct NetMirrorSessionStore: Sendable {
             SecItemAdd(query.merging(values) { _, new in new } as CFDictionary, nil)
         }
         #endif
-    })
+    }) }
 
     #if canImport(Security)
-    private static var query: [String: Any] {
+    private static func query(account: String) -> [String: Any] {
         [kSecClass as String: kSecClassGenericPassword,
          kSecAttrService as String: "Plush.NetMirrorSession",
-         kSecAttrAccount as String: "native-session-v1",
+         kSecAttrAccount as String: account,
          kSecAttrSynchronizable as String: false]
     }
     #endif
