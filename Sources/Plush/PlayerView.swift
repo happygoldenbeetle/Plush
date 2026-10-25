@@ -131,6 +131,7 @@ struct QualityOption: Hashable {
         if startAt > 0 {
             self.startAt = startAt
             current = startAt
+            Self.preseek(item, to: startAt)
         }
         if knownLength > 0 { duration = knownLength }
         if let choices {
@@ -224,11 +225,25 @@ struct QualityOption: Hashable {
         }
     }
 
+    /// Points a new item at `seconds` before it loads, so it buffers from there rather than from
+    /// the beginning and then seeking (about 2 seconds more on a resume). Only the form without a
+    /// completion handler is allowed before the item is ready; itemReady checks it took.
+    private static func preseek(_ item: AVPlayerItem, to seconds: Double) {
+        item.seek(to: CMTime(seconds: seconds, preferredTimescale: 600),
+                  toleranceBefore: Self.seekTolerance, toleranceAfter: Self.seekTolerance, completionHandler: nil)
+    }
+
     private func itemReady(_ item: AVPlayerItem) {
         guard player.currentItem === item else { return }
         if let start = startAt {
             startAt = nil
-            seek(to: start)
+            let landed = item.currentTime().seconds
+            if landed.isFinite, abs(landed - start) < 2 {
+                current = landed
+                RemoteLog.info("player", "\(diagnosticTitle): started at \(String(format: "%.1f", landed)) seconds without a seek")
+            } else {
+                seek(to: start)
+            }
         }
         if playWhenReady {
             playWhenReady = false
@@ -350,7 +365,9 @@ struct QualityOption: Hashable {
         playWhenReady = wasPlaying
         observe(item)
         player.replaceCurrentItem(with: item)
-        // The replacement has no playable timeline yet. itemReady performs the retained seek.
+        Self.preseek(item, to: time.seconds)
+        // The replacement has no playable timeline yet. itemReady performs the retained seek if
+        // the early one didn't take.
     }
 
     /// The stream with only `option`'s quality in its playlist, or nil if that can't be made.

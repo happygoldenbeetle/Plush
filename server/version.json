@@ -1,6 +1,6 @@
 {
-  "build": 331,
-  "version": "1.0.331",
-  "notes": "NetMirror only plays with a saved session, otherwise the next source starts; NetMirror step timings in logs",
+  "build": 332,
+  "version": "1.0.332",
+  "notes": "Resumed videos load from where you left off instead of from the start",
   "ipa": "com.spotify.client.ipa"
 }
