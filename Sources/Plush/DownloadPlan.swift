@@ -137,7 +137,9 @@ actor DownloadPlanner {
             try Task.checkCancellation()
             let (url, name, depth) = pending.removeFirst()
             guard depth <= 4 else { throw StreamFailure("The source has too many nested playlists.") }
-            let body = try await fetch(url, source.headers)
+            let body: String
+            if let generated = source.playlists[url] { body = generated }
+            else { body = try await fetch(url, source.headers) }
             try validate(body)
             if !body.contains("#EXT-X-STREAM-INF:") && !body.contains("#EXT-X-ENDLIST") { throw StreamFailure("Only finished VOD playlists can be downloaded.") }
             guard !body.contains("#EXT-X-STREAM-INF:") else { throw StreamFailure("Nested master playlists are not supported for downloads.") }

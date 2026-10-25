@@ -24,6 +24,7 @@ let package = Package(
         .target(
             name: "Plush",
             dependencies: ["SwiftDraw"],
+            resources: [.copy("Resources/LooStream.txt")],
             linkerSettings: [
                 // Record the real SDK version (not the deployment target) in the binary,
                 // otherwise iOS 26+ runs the app in compatibility mode without Liquid Glass.

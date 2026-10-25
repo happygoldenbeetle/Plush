@@ -3,13 +3,10 @@ import Foundation
 import FoundationNetworking
 #endif
 
-/// Native HTTP provider. Issued sessions are reused in memory and the device's Keychain.
-/// No WebKit, external playback server, or saved browser cookies are involved.
+/// Build 315 NetMirror CDN resolver. No session verification or browser is used in production.
 actor NetMirrorStreamProvider {
     typealias HTTPTransport = @Sendable (URLRequest, Int, Bool) async throws -> (Data, HTTPURLResponse)
-    static let shared = NetMirrorStreamProvider(store: .secure, broker: {
-        await NetMirrorSessionBroker.fetch()
-    })
+    static let shared = NetMirrorStreamProvider(reconstructed: NetMirrorCDNProvider())
     static let userAgent = "Mozilla/5.0 (Linux; Android 12; RMX2117 Build/SP1A.210812.016; wv) AppleWebKit/537.36 (KHTML, like Gecko) Version/4.0 Chrome/147.0.7727.55 Mobile Safari/537.36 /OS.Gatu v3.0"
     private static let appID = "app.netmirror.netmirrornew"
     private let origin: URL
@@ -18,6 +15,7 @@ actor NetMirrorStreamProvider {
     private let verify: @Sendable (StreamSource) async throws -> StreamSource
     private let store: NetMirrorSessionStore
     private let broker: @Sendable () async -> Data?
+    private let reconstructed: NetMirrorCDNProvider?
     private var brokerRetryAt = Date.distantPast
     private let brokerRetryDelay: TimeInterval
     private var rejectedSessions: Set<String> = []
@@ -35,12 +33,14 @@ actor NetMirrorStreamProvider {
          store: NetMirrorSessionStore = .transient,
          brokerRetryDelay: TimeInterval = 10,
          broker: @escaping @Sendable () async -> Data? = { nil },
+         reconstructed: NetMirrorCDNProvider? = nil,
          load: @escaping HTTPTransport = { try await StreamHTTP.load($0, limit: $1, followRedirects: $2) },
          verify: @escaping @Sendable (StreamSource) async throws -> StreamSource = { try await StreamTools.verifyHLS($0) }) {
         self.origin = origin; self.pollInterval = pollInterval
         self.load = load; self.verify = verify
         self.store = store
         self.broker = broker
+        self.reconstructed = reconstructed
         self.brokerRetryDelay = brokerRetryDelay
     }
 
@@ -53,6 +53,7 @@ actor NetMirrorStreamProvider {
     /// Start the small session handshake while the catalog is visible, without waiting to open a player.
     /// It is app scoped, so navigating or cancelling a player doesn't discard completed verification.
     func prepareSession() {
+        guard reconstructed == nil else { return }
         startPreparation(checkBroker: true)
     }
 
@@ -78,6 +79,11 @@ actor NetMirrorStreamProvider {
     }
 
     func resolve(_ media: StreamMedia, allowLocalVerification: Bool = true) async throws -> StreamSource {
+        if let reconstructed {
+            let source = try await reconstructed.resolve(media)
+            log("\(media.title): reconstructed CDN source ready; qualities \(source.qualities.map(\.height))")
+            return source
+        }
         // A stale saved session and a rejected cloud session are distinct recovery steps.
         for attempt in 0...2 {
             do { try await ensureSession(allowLocalVerification: allowLocalVerification) }
@@ -237,6 +243,7 @@ actor NetMirrorStreamProvider {
     /// Whether NetMirror has this film or episode: the same search and matching as playback, without
     /// fetching its playlist. Never waits for verification on the phone; throws when it can't tell.
     func isAvailable(_ media: StreamMedia) async throws -> Bool {
+        if let reconstructed { return try await reconstructed.isAvailable(media) }
         do { try await ensureSession(allowLocalVerification: false) }
         catch Failure.preparing {
             startPreparation(checkBroker: false)

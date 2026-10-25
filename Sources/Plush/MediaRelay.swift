@@ -10,6 +10,7 @@ final class MediaRelay: @unchecked Sendable {
         var kind: StreamResourceKind
         var headers: [String: String]
         var cached: Data? = nil
+        var generated: String? = nil
         var qualityRoot = false
     }
     fileprivate let queue = DispatchQueue(label: "Plush.MediaRelay", qos: .userInitiated)
@@ -103,10 +104,20 @@ final class MediaRelay: @unchecked Sendable {
             : kind == .video ? "mp4" : ["mp4", "m4s", "cmfv", "cmfa"].contains(extensionName) ? extensionName : "ts"
         let path = prefix + UUID().uuidString + "." + suffix
         paths[key] = path; resources[path] = Resource(url: url, kind: kind, headers: headers ?? source.headers)
+        if kind == .playlist, let generated = source.playlists[url] {
+            // Rewrite on demand: registering a master must not eagerly expand every
+            // language and quality into thousands of unused segment resources.
+            resources[path]?.generated = generated
+        }
         return path
     }
     private func prepare() throws -> String {
         guard source.hls else { return try register(source.url, kind: .video) }
+        if !source.playlists.isEmpty,
+           let chosen = source.qualities.sorted(by: { $0.height < $1.height }).last(where: { $0.height <= 720 }) ?? source.qualities.min(by: { $0.height < $1.height }),
+           let master = chosen.master {
+            return try prepareHLS(master, base: chosen.url)
+        }
         guard let original = source.master else { throw StreamFailure() }
         return try prepareHLS(original, base: source.url)
     }
@@ -174,6 +185,15 @@ final class MediaRelay: @unchecked Sendable {
         if resource.kind == .playlist || resource.kind == .subtitle {
             let mime = resource.kind == .playlist ? "application/vnd.apple.mpegurl" : "text/vtt; charset=utf-8"
             if let data = resource.cached { client.reply(200, type: mime, data: data, head: method == "HEAD"); return }
+            if let generated = resource.generated {
+                do {
+                    let data = Data(try rewrite(generated, base: resource.url).utf8)
+                    resources[path]?.cached = data
+                    resources[path]?.generated = nil
+                    client.reply(200, type: mime, data: data, head: method == "HEAD")
+                } catch { client.reply(502) }
+                return
+            }
             client.work = Task { [weak self, weak client] in
                 do {
                     let raw = try await StreamTools.text(resource.url, headers: resource.headers)

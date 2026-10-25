@@ -1,6 +1,6 @@
 {
-  "build": 314,
-  "version": "1.0.314",
-  "notes": "Shows NetMirror's Cloudflare check so you can tap it",
+  "build": 320,
+  "version": "1.0.320",
+  "notes": "Restore build 315 NetMirror playback and remove session verification screens",
   "ipa": "com.spotify.client.ipa"
 }

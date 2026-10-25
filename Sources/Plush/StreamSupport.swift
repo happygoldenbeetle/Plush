@@ -68,6 +68,9 @@ struct StreamSource: Sendable {
     var duration: Double = 0
     var subtitles: [StreamSubtitle] = []
     var qualities: [StreamQuality] = []
+    /// Provider generated child playlists, shared by verification, playback and downloads.
+    /// Their addresses are identifiers only; never fetch them from the upstream server.
+    var playlists: [URL: String] = [:]
 
     /// MP4 sidecars are not discovered by the native player, and forced-only tracks
     /// do not provide dialogue subtitles for a complete Korean episode.
@@ -169,7 +172,9 @@ enum StreamTools {
             }
             variants.sort { $0.0 < $1.0 }
             guard let chosen = variants.last(where: { $0.0 <= 720 }) ?? variants.first else { throw StreamFailure() }
-            base = chosen.1; playlist = try await text(base, headers: source.headers)
+            base = chosen.1
+            if let generated = source.playlists[base] { playlist = generated }
+            else { playlist = try await text(base, headers: source.headers) }
         }
         guard playlist.trimmingCharacters(in: .whitespacesAndNewlines).hasPrefix("#EXTM3U") else { throw StreamFailure() }
         let lines = playlist.replacingOccurrences(of: "\r\n", with: "\n").components(separatedBy: "\n")
@@ -187,18 +192,20 @@ final class StreamHTTP: NSObject, URLSessionDataDelegate, @unchecked Sendable {
     private let limit: Int
     private let sample: Bool
     private let followRedirects: Bool
+    private let allowNotFound: Bool
     private var buffer = Data()
     private var response: HTTPURLResponse?
     private var continuation: CheckedContinuation<(Data, HTTPURLResponse), any Error>?
     private var session: URLSession?
     private var task: URLSessionDataTask?
     private var finished = false
-    init(limit: Int, sample: Bool, followRedirects: Bool = true) {
+    init(limit: Int, sample: Bool, followRedirects: Bool = true, allowNotFound: Bool = false) {
         self.limit = limit; self.sample = sample; self.followRedirects = followRedirects
+        self.allowNotFound = allowNotFound
     }
     static func load(_ input: URLRequest, limit: Int = 2 * 1024 * 1024, sample: Bool = false,
-                     followRedirects: Bool = true) async throws -> (Data, HTTPURLResponse) {
-        let loader = StreamHTTP(limit: limit, sample: sample, followRedirects: followRedirects)
+                     followRedirects: Bool = true, allowNotFound: Bool = false) async throws -> (Data, HTTPURLResponse) {
+        let loader = StreamHTTP(limit: limit, sample: sample, followRedirects: followRedirects, allowNotFound: allowNotFound)
         var request = input; request.timeoutInterval = 12
         request.cachePolicy = .reloadIgnoringLocalCacheData
         if request.value(forHTTPHeaderField: "User-Agent") == nil {
@@ -231,7 +238,7 @@ final class StreamHTTP: NSObject, URLSessionDataDelegate, @unchecked Sendable {
     }
     func urlSession(_ session: URLSession, dataTask: URLSessionDataTask, didReceive response: URLResponse, completionHandler: @escaping @Sendable (URLSession.ResponseDisposition) -> Void) {
         guard let http = response as? HTTPURLResponse,
-              (200...299).contains(http.statusCode) || (!followRedirects && (300...399).contains(http.statusCode)),
+              (200...299).contains(http.statusCode) || (allowNotFound && http.statusCode == 404) || (!followRedirects && (300...399).contains(http.statusCode)),
               response.url?.scheme == "https" || response.url?.host == "127.0.0.1" else {
             completionHandler(.cancel); finish(.failure(StreamFailure("The video source could not be reached."))); return
         }

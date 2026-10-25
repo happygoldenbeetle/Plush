@@ -1,9 +1,73 @@
 # NetMirror in Plush
 
-NetMirror is the second native HTTP provider after VixSrc for most titles, including anime,
-with MovieBox third. Korean titles then fall back to KissKH and MovieBox. Supported South
-Asian languages retain NetMirror first, MovieBox second, and VixSrc third. There is no NetMirror
-webview, browser session import, separate server, or embedded video player.
+## Restored build 315 implementation
+
+The app uses build 315's `NetMirrorCDNProvider`, a native Swift
+adaptation of [LooStream's extractor](https://github.com/Loo-stick/loostream/blob/main/src/scrapers/netmirror.ts).
+Its MIT notice is bundled in `Plush_Plush.bundle/LooStream.txt`. Provider routing and UI stay
+as configured in the current checkout. The provider is still named `NetMirror`.
+
+* Discover the NewTV API through `checknewtv.php`, with `https://tv.imgcdn.kim` as fallback.
+* Use NewTV search, post and paginated episode metadata with the app headers and `Ott` catalog.
+  Match the exact title aliases, media type and year. Explicit season and episode matching also
+  handles NewTV's latest-season default and its `info: [E2, S1, ...]` episode format.
+* Fetch `/newtv/hls/<ott>/<content-id>.m3u8` only for audio/subtitle metadata. Its guest video
+  links are placeholders and are discarded. A returned `video_link` alone is not accepted.
+* Real audio playlists under the actual content ID supply the segment prefix and timeline.
+  Preserve both direct CDN paths and gateway paths such as `/<cdn-host>/files/<id>/...`.
+* Probe real video segments with bounded 1 KiB Range reads and check MPEG-TS sync bytes.
+  Only actual HTTP 404 means a missing segment; network failures, HTTP errors and HTML must
+  not silently shorten a video. Probe the end independently of the audio segment count, then
+  check a middle segment. Each offered quality must have the same verified end.
+* Build finite video playlists and complete masters in memory. The existing phone-only relay
+  serves generated children lazily and labels the disguised `.jpg`/`.js` transport streams as
+  MPEG-TS. It starts with the highest available rendition at or below 720, falling back to the
+  lowest. Manual quality entries keep their audio and subtitles.
+* The download planner consumes the same generated graph, honoring requested quality/audio.
+  Virtual `plush.invalid` playlist identifiers never require an upstream fetch. Downloads still
+  use private app storage and native background transfers.
+* No Worker session, browser, OTP, laptop playback server or GitLab job is used by this path.
+  App activation does not start the old session handshake. The old implementation remains
+  below for compatibility fixtures, and is not the production singleton's fallback.
+* No cookies, signed URLs or API credentials are logged. Source-ready logs identify only the
+  title and verified nominal quality choices. Cancellation propagates through metadata/probes.
+
+The video timeline follows LooStream's average-audio-duration reconstruction. It is inferred,
+not an original signed video manifest. Full-length synchronization, subtitles, seeking, quality
+switches and resume still need physical iPhone validation. CDN quality names are nominal:
+bounded Se7en samples decoded as 960x540 for `480p`, 1280x720 for `720p`, and 1920x1080 for
+`1080p`. Do not present those labels as independent measurements for every title.
+
+### Current checks
+
+```bash
+/opt/swift/usr/bin/swiftc -swift-version 6 \
+  Sources/Plush/StreamSupport.swift Sources/Plush/StreamPlaylist.swift \
+  Sources/Plush/NetMirrorSessionStore.swift Sources/Plush/NetMirrorSessionBroker.swift \
+  Sources/Plush/NetMirrorStreamProvider.swift Sources/Plush/NetMirrorCDNProvider.swift \
+  Sources/Plush/DownloadSize.swift Sources/Plush/DownloadPlan.swift \
+  Verification/NetMirrorCDNChecks.swift -o .build/netmirror-cdn-checks
+.build/netmirror-cdn-checks
+# Optional real API/CDN reads, with every video probe capped at 1024 bytes:
+.build/netmirror-cdn-checks --live
+bash build.sh
+```
+
+Fixtures cover exact movie/year matching, requested TV season and pagination, CDN gateway
+paths, embedded children, removal of dummy video URLs, real MPEG-TS bytes, independent
+video end detection, rejection of HTML/HTTP failures and missing audio, all quality masters,
+English/Hindi audio, subtitle language normalization, offline quality/audio selection, bounded
+requests and cancellation. The production wrapper is checked without any cloud session call.
+
+Live Swift HTTP checks passed Se7en (5.43 seconds, 7,597-second inferred video timeline) and
+Wednesday S1E2 (26.44 seconds, 2,921-second inferred timeline), both with the three nominal
+quality paths. These timings describe this test connection, not iPhone startup. Separate
+256 KiB Se7en samples established H.264 dimensions, and three 720p frames decoded with FFmpeg.
+
+## Historical session implementation and measurements
+
+The following describes the earlier session implementation. It is retained as history and
+for its compatibility fixtures; the current app path is described above.
 
 The provider sets `StreamSource.provider` to `NetMirror`. `LocalPlayback` carries that
 name through the media relay, and `PlaybackView` passes it to `PlayerView`. The existing
@@ -120,6 +184,7 @@ Run in WSL from `/mnt/d/ipa/Plush`:
 /opt/swift/usr/bin/swiftc -swift-version 6 \
   Sources/Plush/StreamSupport.swift Sources/Plush/NetMirrorSessionStore.swift \
   Sources/Plush/NetMirrorSessionBroker.swift \
+  Sources/Plush/NetMirrorCDNProvider.swift \
   Sources/Plush/NetMirrorStreamProvider.swift \
   Verification/NetMirrorChecks.swift -o .build/netmirror-checks
 .build/netmirror-checks
