@@ -425,24 +425,10 @@ struct DownloadRecord: Identifiable, Codable, Sendable {
             var replacement = next; replacement.attempt = attempt
             let dir = self.directory(replacement), oldDirectory = self.directory(next)
             do {
-                let options = next.options
-                let planner: DownloadSourceChoice.Planner = { media, source in
-                    let language = recovering ? next.audioLanguage : DownloadRecovery.audioLanguage(type: media.type, original: media.language, override: options.audioLanguage)
-                    return try await DownloadPlanner().build(source: source, height: options.quality.rawValue, audioLanguage: language, subtitles: options.includeEnglishSubtitles)
-                }
-                // A resumed download stays on its source so saved pieces can be reused; a new one
-                // takes whichever source has the highest bitrate.
-                let media: StreamMedia, source: StreamSource, rawPlan: DownloadPlan
-                if recovering {
-                    (media, source) = try await LocalPlayback.resolveSource(next.request, provider: next.provider)
-                    try Task.checkCancellation()
-                    rawPlan = try await planner(media, source)
-                } else {
-                    let best = try await DownloadSourceChoice.best(next.request, allowsCellular: options.allowsCellular, plan: planner)
-                    (media, source, rawPlan) = (best.media, best.source, best.plan)
-                }
+                let (media, source) = try await LocalPlayback.resolveSource(next.request, provider: recovering ? next.provider : nil)
                 try Task.checkCancellation()
-                let language = recovering ? next.audioLanguage : DownloadRecovery.audioLanguage(type: media.type, original: media.language, override: options.audioLanguage)
+                let language = recovering ? next.audioLanguage : DownloadRecovery.audioLanguage(type: media.type, original: media.language, override: next.options.audioLanguage)
+                let rawPlan = try await DownloadPlanner().build(source: source, height: next.options.quality.rawValue, audioLanguage: language, subtitles: next.options.includeEnglishSubtitles)
                 var sizedPlan = rawPlan
                 if rawPlan.hls { sizedPlan.size = await DownloadSizer.measure(rawPlan, allowsCellular: next.options.allowsCellular) }
                 let plan = sizedPlan

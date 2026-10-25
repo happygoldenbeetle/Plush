@@ -1,6 +1,6 @@
 {
-  "build": 341,
-  "version": "1.0.341",
-  "notes": "Downloads come from the source with the highest bitrate",
+  "build": 342,
+  "version": "1.0.342",
+  "notes": "Downloads use the first source that has the title again",
   "ipa": "com.spotify.client.ipa"
 }
