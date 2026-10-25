@@ -370,6 +370,9 @@ actor NetMirrorStreamProvider {
                 for await (index, result) in group { found[index] = result }
                 return found
             }
+            // Same-named results a year or two off (a film's US release vs its original one) are
+            // kept until the catalog has no exact-year one.
+            var nearby: [(id: String, details: StreamJSON)] = []
             for index in names.indices {
                 guard let search = searches[index] else { continue }
                 let result = try search.get()
@@ -384,17 +387,26 @@ actor NetMirrorStreamProvider {
                         log("\(media.title): \(catalog.rawValue) result \(id) rejected: \(Self.mismatch(details, media: media))")
                         continue
                     }
-                    let episode: String
-                    if media.type == "movie" { episode = id }
-                    else {
-                        guard let found = try await episodeID(details: details, id: id, catalog: catalog, media: media) else { continue }
-                        episode = found
-                    }
-                    do { return try await use(episode, catalog) }
-                    catch is CancellationError { throw CancellationError() }
-                    catch Failure.session(let reason) { throw Failure.session(reason) }
-                    catch { try Task.checkCancellation() }
+                    guard Self.matches(details, media: media, yearsOff: 0) else { nearby.append((id, details)); continue }
+                    if let found = try await play(id: id, details: details) { return found }
                 }
+            }
+            for (id, details) in nearby {
+                log("\(media.title): \(catalog.rawValue) result \(id) accepted with a nearby year: \(Self.mismatch(details, media: media))")
+                if let found = try await play(id: id, details: details) { return found }
+            }
+            /// Nil when this result has no such episode or `use` couldn't play it.
+            func play(id: String, details: StreamJSON) async throws -> T? {
+                let episode: String
+                if media.type == "movie" { episode = id }
+                else {
+                    guard let found = try await episodeID(details: details, id: id, catalog: catalog, media: media) else { return nil }
+                    episode = found
+                }
+                do { return try await use(episode, catalog) }
+                catch is CancellationError { throw CancellationError() }
+                catch Failure.session(let reason) { throw Failure.session(reason) }
+                catch { try Task.checkCancellation(); return nil }
             }
         }
         throw StreamFailure(Self.noMatch)
@@ -407,13 +419,15 @@ actor NetMirrorStreamProvider {
             "wanted \(media.type == "movie" ? "movie" : "series") '\(media.title)' (\(media.year == 0 ? "no year" : String(media.year)))"
     }
 
-    static func matches(_ details: StreamJSON, media: StreamMedia) -> Bool {
+    /// Release years can differ by country (Italy 1965, US 1967), so by default a couple of years
+    /// either way still counts.
+    static func matches(_ details: StreamJSON, media: StreamMedia, yearsOff: Int = 2) -> Bool {
         guard details["type"].string == (media.type == "movie" ? "m" : "t"),
               ([media.title] + media.aliases).contains(where: {
                   StreamTools.normalized($0) == StreamTools.normalized(details["title"].string)
               }) else { return false }
         let year = Int(details["year"].string.prefix(4)) ?? 0
-        return year == 0 || media.year == 0 || year == media.year
+        return year == 0 || media.year == 0 || abs(year - media.year) <= yearsOff
     }
 
     static func episode(in data: StreamJSON, season: Int, number: Int) -> String? {

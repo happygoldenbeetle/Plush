@@ -299,6 +299,9 @@ import FoundationNetworking
         var mismatched = movie; mismatched.year = 2019
         let details = try StreamJSON(data: Data(#"{"title":"Seven","type":"m","year":"1995"}"#.utf8))
         try expect(!NetMirrorStreamProvider.matches(details, media: mismatched), "wrong year release rejected")
+        var abroad = movie; abroad.year = 1997
+        try expect(NetMirrorStreamProvider.matches(details, media: abroad), "release two years apart accepted")
+        try expect(!NetMirrorStreamProvider.matches(details, media: abroad, yearsOff: 0), "exact year preferred")
         print("PASS: prepared/persisted sessions, restart reuse, expiry, independent cancellation, lazy quality roots, renewal, matching, episode mapping, headers, captions and provider identity")
 
         // A cloud session must work from this different network without silently renewing here.
