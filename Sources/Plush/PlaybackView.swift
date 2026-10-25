@@ -66,7 +66,7 @@ struct PlaybackScreen: View {
                 PlayerView(model: model, title: request.title, source: playback?.provider,
                            sources: playback.flatMap { p in p.media.map { availability.listed($0, current: p.provider) } } ?? [],
                            checkingSources: playback?.media.map { availability.checking($0) } ?? false,
-                           switchingSource: switchingSource, selectSource: selectSource, menuOpened: checkSources,
+                           switchingSource: switchingSource, selectSource: selectSource, menuOpened: gearOpened,
                            landscape: landscape, rotating: rotating, rotate: rotate, close: close)
             }
             if let failure {
@@ -106,8 +106,10 @@ struct PlaybackScreen: View {
         .alert("Couldn't switch source", isPresented: Binding(get: { switchFailure != nil }, set: { if !$0 { switchFailure = nil } })) {
             Button("OK") { switchFailure = nil }
         } message: { Text(switchFailure ?? "") }
-        // A few seconds in, so the lookups don't compete with the video starting.
+        // What's already known is listed at once; the lookups wait a few seconds so they don't
+        // compete with the video starting.
         .task(id: model.map(ObjectIdentifier.init)) {
+            if model != nil, let playback, let media = playback.media { availability.showKnown(media, current: playback.provider) }
             try? await Task.sleep(for: .seconds(5))
             guard !Task.isCancelled else { return }
             checkSources()
@@ -159,6 +161,14 @@ struct PlaybackScreen: View {
     private func checkSources() {
         guard !closing, let playback, let media = playback.media else { return }
         availability.check(media, current: playback.provider)
+    }
+
+    /// Opening the gear starts the checks if they haven't begun, and notes what it lists.
+    private func gearOpened() {
+        checkSources()
+        guard let playback, let media = playback.media else { return }
+        let listed = availability.listed(media, current: playback.provider)
+        RemoteLog.info("sources", "\(request.title): gear opened listing \(listed.joined(separator: ", "))\(availability.checking(media) ? "; still checking" : "")")
     }
 
     private func selectSource(_ name: String) {

@@ -1168,9 +1168,11 @@ private struct PlayerMenuButton: UIViewRepresentable {
         }
         let menu = UIMenu(title: title, identifier: UIMenu.Identifier("plush-player-\(title)"), children: groups)
         button.menu = menu
-        // Sources found while the menu is open show up in it straight away.
+        // Sources found while the menu is open show up in it straight away. Matched by title too:
+        // the menu on screen can be UIKit's copy, without the identifier it was given.
         button.visibleInteraction?.updateVisibleMenu { visible in
-            visible.identifier == menu.identifier ? menu : groups.first { $0.identifier == visible.identifier } ?? visible
+            if visible.identifier == menu.identifier || visible.title == menu.title { return menu }
+            return groups.first { $0.identifier == visible.identifier || (!$0.title.isEmpty && $0.title == visible.title) } ?? visible
         }
     }
 

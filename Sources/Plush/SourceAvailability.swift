@@ -28,21 +28,28 @@ import Observation
         return media.providers.filter { $0 == current || (known && states[$0] == .available) }
     }
 
-    /// Starts checking `media`'s other sources, unless they're already known. `current` is the one
-    /// playing, which plainly has it.
-    func check(_ media: StreamMedia, current: String) {
+    /// Lists what's already known for `media` without asking anyone: the one playing, sources
+    /// that aren't checked, and answers from the last half hour. Returns the sources still to ask.
+    @discardableResult
+    func showKnown(_ media: StreamMedia, current: String) -> [String] {
         if let old = self.media, Self.key(old) != Self.key(media) { cancel(); states = [:] }
         self.media = media
         states[current] = .available
         Self.remember(media, current, available: true)
-        var pending: [String] = []
+        var unknown: [String] = []
         for provider in media.providers where provider != current {
             if Self.unchecked.contains(provider) { states[provider] = .available; continue }
             if let known = Self.recall(media, provider) { states[provider] = known ? .available : .missing; continue }
-            if states[provider] == .checking { continue }
-            states[provider] = .checking
-            pending.append(provider)
+            if states[provider] != .checking { unknown.append(provider) }
         }
+        return unknown
+    }
+
+    /// Starts checking `media`'s other sources, unless they're already known. `current` is the one
+    /// playing, which plainly has it.
+    func check(_ media: StreamMedia, current: String) {
+        let pending = showKnown(media, current: current)
+        for provider in pending { states[provider] = .checking }
         guard !pending.isEmpty else { return }
         let title = media.type == "tv" ? "\(media.title) S\(media.season) E\(media.episode)" : media.title
         let previous = task
