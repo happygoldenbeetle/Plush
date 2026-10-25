@@ -213,6 +213,7 @@ import Observation
         guard !hash.isEmpty else { throw BrowserProblem(message: "NetMirror did not finish loading its verification page. Check your connection and try again.") }
         message = "Complete the check below. Waiting for NetMirror to confirm it."
         var accepted = false
+        var lastAnswer = ""
         while Date.now < deadline {
             try check(ticket)
             try await Task.sleep(for: .seconds(2))
@@ -224,8 +225,21 @@ import Observation
             request.setValue("application/x-www-form-urlencoded", forHTTPHeaderField: "Content-Type")
             request.setValue("XMLHttpRequest", forHTTPHeaderField: "X-Requested-With")
             // The original page may reload after its own poll; try again when it settles.
-            guard let (data, _) = try? await fetch(request, limit: 32 * 1024),
-                  let result = try? StreamJSON(data: data), result["statusup"].string == "All Done" else { continue }
+            let answer: String
+            do {
+                let (data, _) = try await fetch(request, limit: 32 * 1024)
+                let status = (try? StreamJSON(data: data))?["statusup"].string ?? ""
+                answer = status.isEmpty ? "no status (\(data.count) bytes)" : status
+                if status == "All Done" { accepted = true }
+            } catch {
+                try Task.checkCancellation()
+                answer = "request failed; page at \(root.map(locationLabel) ?? "none")"
+            }
+            if answer != lastAnswer {
+                lastAnswer = answer
+                RemoteLog.info("netmirror", "Verification poll: \(answer)")
+            }
+            guard accepted else { continue }
             accepted = true
             break
         }

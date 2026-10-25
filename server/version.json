@@ -1,6 +1,6 @@
 {
-  "build": 329,
-  "version": "1.0.329",
-  "notes": "NetMirror sign-in pages can be allowed from the laptop",
+  "build": 330,
+  "version": "1.0.330",
+  "notes": "Logs NetMirror's answers while waiting for the check",
   "ipa": "com.spotify.client.ipa"
 }
