@@ -1,6 +1,6 @@
 {
-  "build": 336,
-  "version": "1.0.336",
-  "notes": "NetMirror starts about a second sooner: it no longer downloads a video piece before playing",
+  "build": 337,
+  "version": "1.0.337",
+  "notes": "NetMirror searches each catalog in one go, so titles it lacks move on sooner",
   "ipa": "com.spotify.client.ipa"
 }

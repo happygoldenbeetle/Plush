@@ -22,7 +22,8 @@ import Observation
     private var job: Task<Void, Never>?
     private var warming: Task<Void, Never>?
     private var attempt = UUID()
-    private var requestBusy = false
+    private var requestsInFlight = 0
+    private var requestCatalog = ""
     private var resolving = false
     private var processFailed = false
     private var rootIsQuiet = false
@@ -355,12 +356,17 @@ import Observation
     private func fetch(_ request: URLRequest, limit: Int) async throws -> (Data, HTTPURLResponse) {
         guard let url = request.url, NetMirrorVerificationPolicy.permitsMetadata(url),
               let site = NetMirrorBrowserSite.matching(url), let view = root, view.url?.host == url.host else { throw StreamFailure() }
-        while requestBusy { try await Task.sleep(for: .milliseconds(20)) }
-        try Task.checkCancellation()
-        requestBusy = true
-        defer { requestBusy = false }
         // Catalog selection is public state. HttpOnly authentication stays in WebKit's cookie jar.
         let publicCookies = (request.value(forHTTPHeaderField: "Cookie") ?? "").components(separatedBy: ";")
+        // The catalog is a cookie shared by the whole browser, so requests for the same catalog
+        // run together and another catalog waits until they finish.
+        let catalog = publicCookies.lazy.map { $0.trimmingCharacters(in: .whitespaces) }
+            .first { $0.hasPrefix("ott=") }.map { String($0.dropFirst(4)) } ?? ""
+        while requestsInFlight > 0 && requestCatalog != catalog { try await Task.sleep(for: .milliseconds(20)) }
+        try Task.checkCancellation()
+        requestCatalog = catalog
+        requestsInFlight += 1
+        defer { requestsInFlight -= 1 }
         for pair in publicCookies {
             let parts = pair.trimmingCharacters(in: .whitespaces).split(separator: "=", maxSplits: 1).map(String.init)
             guard parts.count == 2, (parts[0] == "ott" && ["nf", "pv", "hs"].contains(parts[1])) ||

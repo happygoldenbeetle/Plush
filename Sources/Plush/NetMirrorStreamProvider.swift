@@ -356,8 +356,23 @@ actor NetMirrorStreamProvider {
         let aliases = ([media.title] + media.aliases).filter { !$0.isEmpty && seen.insert(StreamTools.normalized($0)).inserted }
         for catalog in Catalog.allCases {
             var checked: Set<String> = []
-            for alias in aliases.prefix(3) {
-                let result = try await json(catalog.directory(prefix: apiPrefix) + "/search.php", params: ["s": alias], catalog: catalog)
+            // A catalog's searches go out together; catalogs stay one after another because the
+            // browser picks the catalog with a cookie.
+            let names = Array(aliases.prefix(3))
+            let searches = await withTaskGroup(of: (Int, Result<StreamJSON, any Error>).self) { group in
+                for (index, alias) in names.enumerated() {
+                    group.addTask {
+                        do { return (index, .success(try await self.json(catalog.directory(prefix: self.apiPrefix) + "/search.php", params: ["s": alias], catalog: catalog))) }
+                        catch { return (index, .failure(error)) }
+                    }
+                }
+                var found: [Int: Result<StreamJSON, any Error>] = [:]
+                for await (index, result) in group { found[index] = result }
+                return found
+            }
+            for index in names.indices {
+                guard let search = searches[index] else { continue }
+                let result = try search.get()
                 let exact = result["searchResult"].array.filter { item in
                     ([media.title] + media.aliases).contains { StreamTools.normalized($0) == StreamTools.normalized(item["t"].string) }
                 }
@@ -365,7 +380,10 @@ actor NetMirrorStreamProvider {
                     let id = item["id"].string
                     guard !id.isEmpty, checked.insert(id).inserted else { continue }
                     let details = try await json(catalog.directory(prefix: apiPrefix) + "/post.php", params: ["id": id], catalog: catalog)
-                    guard Self.matches(details, media: media) else { continue }
+                    guard Self.matches(details, media: media) else {
+                        log("\(media.title): \(catalog.rawValue) result \(id) rejected: \(Self.mismatch(details, media: media))")
+                        continue
+                    }
                     let episode: String
                     if media.type == "movie" { episode = id }
                     else {
@@ -380,6 +398,13 @@ actor NetMirrorStreamProvider {
             }
         }
         throw StreamFailure(Self.noMatch)
+    }
+
+    /// What differs, for the log when a same-named result turns out to be another title.
+    static func mismatch(_ details: StreamJSON, media: StreamMedia) -> String {
+        let type = details["type"].string == "m" ? "movie" : details["type"].string == "t" ? "series" : "type '\(details["type"].string)'"
+        return "it is \(type) '\(details["title"].string)' (\(details["year"].string.isEmpty ? "no year" : details["year"].string)); " +
+            "wanted \(media.type == "movie" ? "movie" : "series") '\(media.title)' (\(media.year == 0 ? "no year" : String(media.year)))"
     }
 
     static func matches(_ details: StreamJSON, media: StreamMedia) -> Bool {
