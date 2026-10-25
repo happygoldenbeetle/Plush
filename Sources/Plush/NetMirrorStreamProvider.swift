@@ -8,7 +8,13 @@ actor NetMirrorStreamProvider {
     typealias HTTPTransport = @Sendable (URLRequest, Int, Bool) async throws -> (Data, HTTPURLResponse)
     static let shared = NetMirrorStreamProvider(reconstructed: NetMirrorCDNProvider(cloudRebuild: {
         try await NetMirrorCloudProvider.shared.resolve(id: $0, catalog: $1, master: $2)
-    }))
+    }), verifiedResolve: {
+        #if canImport(WebKit) && canImport(UIKit)
+        return try await NetMirrorVerification.shared.resolveIfReady($0)
+        #else
+        return nil
+        #endif
+    })
     static let userAgent = "Mozilla/5.0 (Linux; Android 12; RMX2117 Build/SP1A.210812.016; wv) AppleWebKit/537.36 (KHTML, like Gecko) Version/4.0 Chrome/147.0.7727.55 Mobile Safari/537.36 /OS.Gatu v3.0"
     private static let appID = "app.netmirror.netmirrornew"
     private let origin: URL
@@ -18,6 +24,7 @@ actor NetMirrorStreamProvider {
     private let store: NetMirrorSessionStore
     private let broker: @Sendable () async -> Data?
     private let reconstructed: NetMirrorCDNProvider?
+    private let verifiedResolve: (@Sendable (StreamMedia) async throws -> StreamSource?)?
     private let sessionUserAgent: String
     private let requestedWith: String
     private var brokerRetryAt = Date.distantPast
@@ -38,6 +45,7 @@ actor NetMirrorStreamProvider {
          brokerRetryDelay: TimeInterval = 10,
          broker: @escaping @Sendable () async -> Data? = { nil },
          reconstructed: NetMirrorCDNProvider? = nil,
+         verifiedResolve: (@Sendable (StreamMedia) async throws -> StreamSource?)? = nil,
          sessionUserAgent: String = NetMirrorStreamProvider.userAgent,
          requestedWith: String = "app.netmirror.netmirrornew",
          load: @escaping HTTPTransport = { try await StreamHTTP.load($0, limit: $1, followRedirects: $2) },
@@ -47,6 +55,7 @@ actor NetMirrorStreamProvider {
         self.store = store
         self.broker = broker
         self.reconstructed = reconstructed
+        self.verifiedResolve = verifiedResolve
         self.sessionUserAgent = sessionUserAgent; self.requestedWith = requestedWith
         self.brokerRetryDelay = brokerRetryDelay
     }
@@ -87,8 +96,12 @@ actor NetMirrorStreamProvider {
 
     func resolve(_ media: StreamMedia, allowLocalVerification: Bool = true) async throws -> StreamSource {
         if let reconstructed {
-            let source = try await reconstructed.resolve(media)
-            log("\(media.title): reconstructed CDN source ready; qualities \(source.qualities.map(\.height))")
+            let source: StreamSource
+            if let verifiedResolve {
+                source = try await Self.firstWorking(browser: { try await verifiedResolve(media) },
+                    fallback: { try await reconstructed.resolve(media) })
+            } else { source = try await reconstructed.resolve(media) }
+            log("\(media.title): source ready; qualities \(source.qualities.map(\.height))")
             return source
         }
         // A stale saved session and a rejected cloud session are distinct recovery steps.
@@ -114,6 +127,44 @@ actor NetMirrorStreamProvider {
             }
         }
         throw StreamFailure()
+    }
+
+    /// A slow or rejected browser session cannot hold up the existing reconstruction path.
+    /// Unstructured children are canceled on every exit; AsyncStream lets the winner return
+    /// immediately even while WebKit finishes aborting its bounded in-flight request.
+    static func firstWorking(browser: @escaping @Sendable () async throws -> StreamSource?,
+                             fallback: @escaping @Sendable () async throws -> StreamSource) async throws -> StreamSource {
+        enum Outcome: Sendable { case browser(StreamSource?), fallback(Result<StreamSource, any Error>) }
+        let (events, sink) = AsyncStream<Outcome>.makeStream()
+        let browserTask = Task {
+            do { sink.yield(.browser(try await browser())) }
+            catch { sink.yield(.browser(nil)) }
+        }
+        let fallbackTask = Task {
+            do { sink.yield(.fallback(.success(try await fallback()))) }
+            catch { sink.yield(.fallback(.failure(error))) }
+        }
+        defer { browserTask.cancel(); fallbackTask.cancel(); sink.finish() }
+        return try await withTaskCancellationHandler {
+            var failure: (any Error)?
+            var browserDone = false
+            for await outcome in events {
+                try Task.checkCancellation()
+                switch outcome {
+                case .browser(let source):
+                    if let source { return source }
+                    browserDone = true
+                    if let failure { throw failure }
+                case .fallback(.success(let source)): return source
+                case .fallback(.failure(let error)):
+                    failure = error
+                    if browserDone { throw error }
+                }
+            }
+            throw CancellationError()
+        } onCancel: {
+            browserTask.cancel(); fallbackTask.cancel(); sink.finish()
+        }
     }
 
     private func ensureSession(allowLocalVerification: Bool) async throws {
@@ -255,7 +306,7 @@ actor NetMirrorStreamProvider {
             if let expires = item.expires { properties[.expires] = expires }
             if let cookie = HTTPCookie(properties: properties) { restored[cookie.name] = cookie }
         }
-        guard let token = restored["t_hash_t"]?.value, !rejectedSessions.contains(token) else { return false }
+        guard let token = restored["t_hash_t"]?.value, !token.isEmpty, !rejectedSessions.contains(token) else { return false }
         cookies = restored; sessionExpires = saved.expires; generation += 1
         return true
     }

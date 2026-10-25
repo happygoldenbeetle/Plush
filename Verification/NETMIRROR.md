@@ -1,5 +1,75 @@
 # NetMirror in Plush
 
+## User initiated device verification
+
+Settings > NetMirror > Verify NetMirror Session opens a dedicated verification sheet.
+Only the user's Verify button starts the website flow. Launching the app, opening a player,
+changing a title, and resuming the app do not open this sheet or begin a new challenge.
+
+The current phone APK (version 3.1, package `app.netmirror.nmv2`) was inspected statically,
+including its Hermes bundle and native WebView methods. Its main browser enables JavaScript
+and DOM storage, uses the device WebView user agent with ` /OS.Gatu v3.1` appended, and sets
+an empty `X-Requested-With` header. The website performs the bootstrap and verification;
+the APK does not contain a separate session minting algorithm. Its native page-finish hook
+flushes Android cookies to persistent storage. The APK was not executed on Android, so this
+inspection does not prove its current runtime success.
+
+Plush uses the corresponding WebKit behavior: the actual iPhone WebKit identity, persistent
+website storage, and native access to HttpOnly cookies. It opens the page-provided verification
+host inside the sheet, permits Cloudflare's required challenge frames, and polls the same
+first party verification endpoint. New windows and navigation to advertising domains or external
+apps are canceled. There is no Safari presentation or external URL opening in this flow.
+
+An `All Done` response and `t_hash_t` are not sufficient for success. A fresh candidate must
+resolve Se7en (1995) through exact title/year matching, obtain a genuine signed HLS root with
+no placeholder links, and pass the existing bounded video validation before replacing the saved
+session. The last accepted snapshot is kept if a new candidate fails. Snapshots use a separate
+device-only Keychain account from the historical native/Worker session. Expiry is the earlier of
+the issued cookie's expiry and twelve hours. NetMirror may reject it sooner.
+
+After verification, the home document is replaced with a first party JSON document to end its
+ad timers while retaining the browser context. Protected metadata and signed root requests stay
+in this browser with its actual cookie jar. Only public catalog/HD preferences are set by the
+app. Secret cookies are never attached to the player, CDN, logs, or Worker. Metadata fetches
+have an eight-second abort timer and a maximum 512 KiB response. Closing or failing verification
+replaces the remaining website documents with empty documents, retaining navigation guards
+until their views are released.
+
+Playback restores a saved browser context only when needed and reuses it without polling or
+opening verification. Browser metadata refusal removes the accepted session rather than
+silently renewing it. A WebKit cookie missing after restart, a changed browser identity, or an
+expired snapshot requires explicit verification again. The accepted browser resolver races the
+existing Cloudflare/device reconstruction. Either valid source can win; absent, rejected, or
+slow browser state cannot delay a successful reconstruction. Provider order, the relay, and
+download privacy settings are unchanged.
+
+The device feature has passed fixtures and an iOS SDK compilation. It has **not** passed a
+physical iPhone CAPTCHA or playback test. These checks do not establish faster initial buffering.
+On the iPhone, verify that the checkbox appears, only the verification sheet opens, cancel stops
+it, success requires real validation, a second title does not reopen verification, relaunch
+reuses an unexpired session, and expiry/rejection preserves automatic playback fallback.
+
+```bash
+/opt/swift/usr/bin/swiftc -swift-version 6 \
+  Sources/Plush/StreamSupport.swift Sources/Plush/NetMirrorSessionStore.swift \
+  Sources/Plush/NetMirrorVerificationPolicy.swift Sources/Plush/NetMirrorSessionBroker.swift \
+  Sources/Plush/NetMirrorCDNProvider.swift Sources/Plush/NetMirrorCloudProvider.swift \
+  Sources/Plush/NetMirrorStreamProvider.swift \
+  Verification/NetMirrorBrowserChecks.swift -o .build/netmirror-browser-checks
+.build/netmirror-browser-checks
+bash build.sh
+```
+
+Fixtures cover navigation restrictions, required challenge frames, browser identity, persistence
+only after playable validation, restart reuse without bootstrap, rejected/expired candidates,
+preservation of the last accepted snapshot, session rejection without renewal, secret-free player
+headers, the browser/reconstruction race, failure isolation, and cancellation. WebKit rendering
+and live website acceptance require the phone test described above.
+
+References: [current APK download page](https://netmirror.gg/10/en-pk),
+[Android cookie persistence](https://developer.android.com/reference/android/webkit/CookieManager#flush()),
+and [Cloudflare's WebView requirements](https://developers.cloudflare.com/turnstile/get-started/mobile-implementation/).
+
 ## Build 315 reconstruction with Cloudflare acceleration
 
 The app uses build 315's `NetMirrorCDNProvider`, a native Swift
@@ -57,6 +127,7 @@ bounded Se7en samples decoded as 960x540 for `480p`, 1280x720 for `720p`, and 19
 /opt/swift/usr/bin/swiftc -swift-version 6 \
   Sources/Plush/StreamSupport.swift Sources/Plush/StreamPlaylist.swift \
   Sources/Plush/NetMirrorSessionStore.swift Sources/Plush/NetMirrorSessionBroker.swift \
+  Sources/Plush/NetMirrorVerificationPolicy.swift \
   Sources/Plush/NetMirrorStreamProvider.swift Sources/Plush/NetMirrorCDNProvider.swift \
   Sources/Plush/NetMirrorCloudProvider.swift \
   Sources/Plush/DownloadSize.swift Sources/Plush/DownloadPlan.swift \
@@ -79,7 +150,7 @@ Cloud checks additionally cover graph decoding, wrong content IDs, private-addre
 credential-free bounded POSTs, device validation, per-CDN cooldown, cancellation, avoiding
 local rebuilding when cloud is fast, and immediate/hedged device fallback when cloud fails
 or stalls. Compile `Verification/NetMirrorCloudChecks.swift` with StreamSupport, the three
-NetMirror provider files, NetMirrorSessionStore and NetMirrorSessionBroker. The optional
+NetMirror provider files, NetMirrorSessionStore, NetMirrorVerificationPolicy and NetMirrorSessionBroker. The optional
 `--live` flag contacts the deployed Worker and takes one bounded device-network video sample.
 That live path passed in 2.55 seconds for the saved episode sample on October 25. This excludes
 title/episode metadata requests and is not a measured iPhone playback startup time.
@@ -211,6 +282,7 @@ Run in WSL from `/mnt/d/ipa/Plush`:
 ```bash
 /opt/swift/usr/bin/swiftc -swift-version 6 \
   Sources/Plush/StreamSupport.swift Sources/Plush/NetMirrorSessionStore.swift \
+  Sources/Plush/NetMirrorVerificationPolicy.swift \
   Sources/Plush/NetMirrorSessionBroker.swift \
   Sources/Plush/NetMirrorCDNProvider.swift \
   Sources/Plush/NetMirrorCloudProvider.swift \

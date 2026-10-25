@@ -20,7 +20,7 @@ struct NetMirrorVerificationPolicy: Sendable {
         if host == handshakeHost && Self.validHandshakeHost(host) { return true }
         guard host == Self.origin.host else { return false }
         if !mainFrame { return true }
-        return ["/mobile/home", "/mobile/verify2.php"].contains(url.path) || url.path.hasPrefix("/cdn-cgi/")
+        return ["/mobile/home", "/mobile/verify2.php", "/mobile/playlist.php"].contains(url.path) || url.path.hasPrefix("/cdn-cgi/")
     }
 
     static func permitsMetadata(_ url: URL) -> Bool {

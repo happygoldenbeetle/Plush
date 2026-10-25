@@ -5,6 +5,7 @@ struct SettingsView: View {
     @Environment(\.dismiss) private var dismiss
     @AppStorage(TabBarColor.storageKey) private var tabBarColor = ""
     @State private var storage: DeviceStorage?
+    @State private var showingNetMirrorVerification = false
     @AppStorage(DownloadSettings.qualityKey) private var downloadQuality = DownloadQuality.p720.rawValue
     @AppStorage(DownloadSettings.cellularKey) private var downloadOnCellular = false
     @AppStorage(PlayerSource.showKey) private var showVideoSource = false
@@ -31,6 +32,19 @@ struct SettingsView: View {
                 Section("Player") {
                     Toggle("Show Video Source", isOn: $showVideoSource)
                         .tint(pickedColor.wrappedValue)
+                }
+
+                Section {
+                    Button("Verify NetMirror Session") { showingNetMirrorVerification = true }
+                    TimelineView(.periodic(from: .now, by: 60)) { _ in
+                        if let expiry = NetMirrorVerification.shared.readyUntil, expiry > .now {
+                            LabeledContent("Saved Until") { Text(expiry, style: .time) }
+                        } else {
+                            Text("No saved browser session").foregroundStyle(.secondary)
+                        }
+                    }
+                } header: { Text("NetMirror") } footer: {
+                    Text("Open verification here when needed. A confirmed session is reused for playback until it expires or is rejected.")
                 }
 
                 Section("Downloads") {
@@ -126,6 +140,7 @@ struct SettingsView: View {
                 }
             }
             .onAppear(perform: syncServerText)
+            .sheet(isPresented: $showingNetMirrorVerification) { NetMirrorVerificationView() }
             .alert(
                 "Update available",
                 isPresented: Binding(

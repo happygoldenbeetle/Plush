@@ -69,6 +69,7 @@ import FoundationNetworking
         try check(!policy.permits(challenge, mainFrame: true), "challenge must remain embedded")
         try check(!NetMirrorVerificationPolicy.validHandshakeHost("userver.net52.cc.evil.test"), "reject misleading handshake hostname")
         try check(!NetMirrorVerificationPolicy.permitsMetadata(URL(string: "https://ads.invalid/mobile/playlist.php")!), "metadata stays on provider origin")
+        try check(policy.permits(URL(string: "https://net52.cc/mobile/playlist.php?id=950149")!, mainFrame: true), "quiet JSON parking page")
 
         let cache = Cache(), server = Server(), client = provider(server, cache)
         let absent = try await client.resolveBrowserSession(media)
@@ -96,6 +97,38 @@ import FoundationNetworking
         do { _ = try await client.resolveBrowserSession(media); throw StreamFailure("Accepted rejected cookie") }
         catch let error as StreamFailure { try check(error.message != "Accepted rejected cookie", "clear revoked cookie without renewing") }
         try check(cache.value == nil, "revocation removes saved session")
+        let browserSource = StreamSource(provider: "browser fixture", url: URL(string: "https://cdn.fixture/video.m3u8")!, hls: true, headers: [:])
+        let fallbackSource = StreamSource(provider: "reconstruction fixture", url: browserSource.url, hls: true, headers: [:])
+        let fastBrowser = try await NetMirrorStreamProvider.firstWorking(browser: { browserSource }, fallback: {
+            try await Task.sleep(for: .seconds(30)); return fallbackSource
+        })
+        try check(fastBrowser.provider == browserSource.provider, "accepted browser source can win")
+        let started = Date.now
+        let fastFallback = try await NetMirrorStreamProvider.firstWorking(browser: {
+            // Deliberately ignore cancellation, like an in-flight WebKit callback.
+            try? await Task.sleep(for: .seconds(30)); return nil
+        }, fallback: { fallbackSource })
+        try check(fastFallback.provider == fallbackSource.provider && Date.now.timeIntervalSince(started) < 1,
+                  "fallback returns immediately without awaiting a slow browser")
+        let rejected = try await NetMirrorStreamProvider.firstWorking(browser: { throw StreamFailure() }, fallback: { fallbackSource })
+        try check(rejected.provider == fallbackSource.provider, "browser refusal retains reconstruction")
+        let noSession = try await NetMirrorStreamProvider.firstWorking(browser: { nil }, fallback: { fallbackSource })
+        try check(noSession.provider == fallbackSource.provider, "missing session retains reconstruction")
+        let fallbackError = try await NetMirrorStreamProvider.firstWorking(browser: {
+            try await Task.sleep(for: .milliseconds(30)); return browserSource
+        }, fallback: { throw StreamFailure() })
+        try check(fallbackError.provider == browserSource.provider, "fallback failure still allows browser success")
+        do {
+            _ = try await NetMirrorStreamProvider.firstWorking(browser: { nil }, fallback: { throw StreamFailure("fixture failure") })
+            throw StreamFailure("Accepted two failures")
+        } catch let failure as StreamFailure { try check(failure.message == "fixture failure", "preserve fallback error") }
+        let canceled = Task { try await NetMirrorStreamProvider.firstWorking(browser: {
+            try await Task.sleep(for: .seconds(30)); return browserSource
+        }, fallback: { try await Task.sleep(for: .seconds(30)); return fallbackSource }) }
+        canceled.cancel()
+        do { _ = try await canceled.value; throw StreamFailure("Ignored cancellation") }
+        catch is CancellationError { }
         print("PASS: verification navigation, ad escapes, browser identity, validated persistence, restart reuse and rejection without automatic renewal")
+        print("PASS: browser/reconstruction race, slow browser isolation, failures and cancellation")
     }
 }
