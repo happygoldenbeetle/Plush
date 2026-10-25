@@ -53,8 +53,6 @@ import Observation
         job = Task { [weak self] in
             guard let self else { return }
             do {
-                self.policy.extra = await Self.extraPages()
-                try self.check(ticket)
                 try await self.verify(ticket)
                 try self.check(ticket)
                 self.working = false
@@ -447,29 +445,6 @@ import Observation
             decisionHandler(.cancel); return
         }
         decisionHandler(.allow)
-    }
-
-    /// Pages the laptop's update server adds to the allowlist, so trying a new one needs no build.
-    /// Away from the laptop the last list it gave is reused.
-    private static func extraPages() async -> [URL] {
-        struct List: Codable { var pages: [String] }
-        let key = "NetMirrorExtraPages"
-        let address = UserDefaults.standard.string(forKey: UpdateService.serverKey)
-            ?? Bundle.main.object(forInfoDictionaryKey: "HGUpdateServer") as? String
-        var list = UserDefaults.standard.data(forKey: key).flatMap { try? JSONDecoder().decode(List.self, from: $0) }
-        if let server = address.flatMap(URL.init(string:)) {
-            let request = URLRequest(url: server.appending(path: "netmirror-allow.json"),
-                                     cachePolicy: .reloadIgnoringLocalCacheData, timeoutInterval: 3)
-            if let (data, response) = try? await URLSession.shared.data(for: request),
-               (response as? HTTPURLResponse)?.statusCode == 200,
-               let fresh = try? JSONDecoder().decode(List.self, from: data) {
-                list = fresh
-                UserDefaults.standard.set(data, forKey: key)
-            }
-        }
-        let pages = (list?.pages ?? []).compactMap(URL.init(string:)).filter { $0.scheme == "https" && $0.host != nil }
-        RemoteLog.info("netmirror", "Extra allowed pages: \(pages.isEmpty ? "none" : pages.map(destination).joined(separator: ", "))")
-        return pages
     }
 
     /// Host and path only: queries can carry sign-in tokens.

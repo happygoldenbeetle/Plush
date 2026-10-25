@@ -1,6 +1,6 @@
 {
-  "build": 334,
-  "version": "1.0.334",
-  "notes": "NetMirror also gets ready when Continue Watching shows",
+  "build": 335,
+  "version": "1.0.335",
+  "notes": "NetMirror sign-in works without the laptop",
   "ipa": "com.spotify.client.ipa"
 }

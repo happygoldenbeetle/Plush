@@ -18,9 +18,14 @@ enum NetMirrorBrowserSite: String, Sendable {
 struct NetMirrorVerificationPolicy: Sendable {
     static let origin = URL(string: "https://net52.cc")!
     var handshakeHost: String?
-    /// Extra https pages from the laptop's `netmirror-allow.json`: each allows its host and
-    /// every path under its own. It can only add pages, never lift the rules below.
-    var extra: [URL] = []
+    /// NetMirror's Google sign-in, found by logging what it was blocked on: each allows its host
+    /// and every path under its own. They only add pages, never lift the rules below.
+    var extra: [URL] = [
+        "https://accounts.google.com/",
+        "https://accounts.google.com.pk/accounts/",
+        "https://accounts.youtube.com/accounts/",
+        "https://net52.cc/move.php",
+    ].compactMap(URL.init(string:))
 
     func permitsExtra(_ url: URL) -> Bool {
         guard url.scheme == "https", let host = url.host?.lowercased() else { return false }
