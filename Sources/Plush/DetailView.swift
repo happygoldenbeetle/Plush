@@ -103,6 +103,8 @@ struct DetailView: View {
         }
         .task { await load() }
         .task(id: item.id) { await loadArt() }
+        // Play is likely from here: get NetMirror's browser ready if a session is saved.
+        .onAppear { NetMirrorVerification.shared.warmUp() }
         .fullScreenCover(item: $playback) { PlaybackScreen(request: $0) }
         // More Like This cards offer Play in their hold menus.
         .environment(\.playTitle) { playback = $0 }

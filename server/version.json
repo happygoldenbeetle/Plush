@@ -1,6 +1,6 @@
 {
-  "build": 332,
-  "version": "1.0.332",
-  "notes": "Resumed videos load from where you left off instead of from the start",
+  "build": 333,
+  "version": "1.0.333",
+  "notes": "NetMirror gets ready while a show page is open, so Play starts sooner",
   "ipa": "com.spotify.client.ipa"
 }

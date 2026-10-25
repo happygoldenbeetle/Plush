@@ -20,6 +20,7 @@ import Observation
     private var provider: NetMirrorStreamProvider?
     private var acceptedSession: Data?
     private var job: Task<Void, Never>?
+    private var warming: Task<Void, Never>?
     private var attempt = UUID()
     private var requestBusy = false
     private var resolving = false
@@ -83,41 +84,29 @@ import Observation
     }
 
     /// No browser navigation at launch. A saved session is restored only for a real playback request.
-    func resolveIfReady(_ media: StreamMedia) async throws -> StreamSource? {
-        guard !working, !resolving else { return nil }
-        guard let data = NetMirrorSessionStore.browser.read() ?? acceptedSession,
-              let saved = try? JSONDecoder().decode(NetMirrorBrowserSession.self, from: data), saved.usable(),
-              let origin = URL(string: saved.origin), let site = NetMirrorBrowserSite.matching(origin) else {
-            readyUntil = nil; acceptedSession = nil
-            return nil
+    /// Gets the hidden NetMirror browser ready while a show's page is open, so Play can search
+    /// straight away. The same for every title; it does nothing without a saved session.
+    func warmUp() {
+        guard warming == nil, !working, !resolving, provider == nil || processFailed,
+              (readyUntil ?? .distantPast) > .now else { return }
+        warming = Task { [weak self] in
+            guard let self else { return }
+            self.resolving = true
+            do { _ = try await self.prepareBrowser() }
+            catch { if !self.rootIsQuiet || self.processFailed { self.stopBrowser() } }
+            self.resolving = false
+            self.warming = nil
         }
+    }
+
+    func resolveIfReady(_ media: StreamMedia) async throws -> StreamSource? {
+        // Play pressed while the show page's warm-up is still running: finish that instead.
+        if let warming { await warming.value }
+        guard !working, !resolving else { return nil }
         resolving = true
         defer { resolving = false }
         do {
-            if provider == nil || processFailed {
-                let started = ContinuousClock.now
-                stopBrowser()
-                let view = try await makeRoot()
-                guard saved.userAgent == agent else {
-                    NetMirrorSessionStore.browser.write(nil); readyUntil = nil; acceptedSession = nil
-                    stopBrowser()
-                    return nil
-                }
-                // WebKit persists HttpOnly and clearance cookies itself. Do not overwrite those
-                // attributes with the provider's deliberately smaller Keychain representation.
-                let current = await view.configuration.websiteDataStore.httpCookieStore.allCookies()
-                let savedToken = saved.cookies.first { $0.name == "t_hash_t" }?.value
-                guard current.contains(where: { $0.name == "t_hash_t" && $0.value == savedToken && !$0.value.isEmpty &&
-                    $0.domain.trimmingCharacters(in: CharacterSet(charactersIn: ".")) == site.origin.host &&
-                    ($0.expiresDate == nil || $0.expiresDate! > .now) }) else {
-                    NetMirrorSessionStore.browser.write(nil); readyUntil = nil; acceptedSession = nil
-                    stopBrowser()
-                    return nil
-                }
-                try await park(view, site: site)
-                provider = makeProvider(site: site)
-                RemoteLog.info("netmirror", "step session page ready: \(NetMirrorStreamProvider.milliseconds(since: started)) ms")
-            }
+            guard try await prepareBrowser() else { return nil }
             let result = try await provider?.resolveBrowserSession(media)
             if await provider?.hasBrowserSession() != true { readyUntil = nil; acceptedSession = nil }
             return result
@@ -128,6 +117,41 @@ import Observation
             if !rootIsQuiet || processFailed { stopBrowser() }
             throw error
         }
+    }
+
+    /// False when there's no usable saved session.
+    private func prepareBrowser() async throws -> Bool {
+        guard let data = NetMirrorSessionStore.browser.read() ?? acceptedSession,
+              let saved = try? JSONDecoder().decode(NetMirrorBrowserSession.self, from: data), saved.usable(),
+              let origin = URL(string: saved.origin), let site = NetMirrorBrowserSite.matching(origin) else {
+            readyUntil = nil; acceptedSession = nil
+            return false
+        }
+        if provider == nil || processFailed {
+            let started = ContinuousClock.now
+            stopBrowser()
+            let view = try await makeRoot()
+            guard saved.userAgent == agent else {
+                NetMirrorSessionStore.browser.write(nil); readyUntil = nil; acceptedSession = nil
+                stopBrowser()
+                return false
+            }
+            // WebKit persists HttpOnly and clearance cookies itself. Do not overwrite those
+            // attributes with the provider's deliberately smaller Keychain representation.
+            let current = await view.configuration.websiteDataStore.httpCookieStore.allCookies()
+            let savedToken = saved.cookies.first { $0.name == "t_hash_t" }?.value
+            guard current.contains(where: { $0.name == "t_hash_t" && $0.value == savedToken && !$0.value.isEmpty &&
+                $0.domain.trimmingCharacters(in: CharacterSet(charactersIn: ".")) == site.origin.host &&
+                ($0.expiresDate == nil || $0.expiresDate! > .now) }) else {
+                NetMirrorSessionStore.browser.write(nil); readyUntil = nil; acceptedSession = nil
+                stopBrowser()
+                return false
+            }
+            try await park(view, site: site)
+            provider = makeProvider(site: site)
+            RemoteLog.info("netmirror", "step session page ready: \(NetMirrorStreamProvider.milliseconds(since: started)) ms")
+        }
+        return true
     }
 
     private func check(_ ticket: UUID) throws {
