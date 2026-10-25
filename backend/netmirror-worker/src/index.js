@@ -1,4 +1,5 @@
-// Only prepares anonymous provider sessions. Video never passes through this Worker.
+// Prepares anonymous sessions and rebuilds playlist metadata. Video is never proxied.
+import { rebuild, validateRebuild } from './rebuild.js';
 export const ORIGIN = 'https://net52.cc';
 export const USER_AGENT = 'Mozilla/5.0 (Linux; Android 12; RMX2117 Build/SP1A.210812.016; wv) AppleWebKit/537.36 (KHTML, like Gecko) Version/4.0 Chrome/147.0.7727.55 Mobile Safari/537.36 /OS.Gatu v3.0';
 const APP_ID = 'app.netmirror.netmirrornew';
@@ -134,6 +135,22 @@ export default {
   async fetch(request, env) {
     const path = new URL(request.url).pathname;
     if (path === '/health' && request.method === 'GET') return response(200, { ok: true });
+    if (path === '/v1/rebuild' && request.method === 'POST') {
+      const { success } = await env.REBUILD_LIMITER.limit({ key: `rebuild:${request.headers.get('CF-Connecting-IP') || 'unknown'}` });
+      if (!success) return response(429, { error: 'too-many-requests' });
+      if (request.headers.get('Content-Type')?.split(';')[0] !== 'application/json') return response(415, { error: 'json-required' });
+      if (Number(request.headers.get('Content-Length')) > 128 * 1024) return response(413, { error: 'manifest-too-large' });
+      let input;
+      try { input = JSON.parse(await readText(request, 128 * 1024)); validateRebuild(input); }
+      catch { return response(400, { error: 'invalid-manifest' }); }
+      try { return response(200, await rebuild(input, { signal: AbortSignal.timeout(8000) })); }
+      catch (error) {
+        const code = ['cdn-unavailable', 'audio-unavailable', 'invalid-video', 'video-unavailable', 'timeline-too-large',
+          'incomplete-video', 'rebuild-budget-exceeded', 'rebuild-timeout', 'upstream-response-too-large'].includes(error.message)
+          ? error.message : 'rebuild-unavailable';
+        return response(502, { error: code });
+      }
+    }
     if (path === '/v1/session' && request.method === 'GET') {
       // Guest access is read-only: it cannot initiate verification or modify the stored session.
       const { success } = await env.SESSION_LIMITER.limit({ key: `session:${request.headers.get('CF-Connecting-IP') || 'unknown'}` });

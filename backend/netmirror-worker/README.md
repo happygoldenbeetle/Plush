@@ -1,4 +1,36 @@
-# Plush NetMirror session Worker
+# Plush NetMirror Worker
+
+## Playlist reconstruction
+
+`POST /v1/rebuild` performs build 315's audio timeline and video segment reconstruction on
+Cloudflare. The phone supplies `{id, catalog, master}` after its existing metadata/title matching.
+On October 25, all working discovery hosts returned `tv.imgcdn.kim`, whose search, post and
+HLS metadata endpoints returned HTTP 403 from a real Cloudflare preview. Some direct CDNs
+also refused Cloudflare, while the tested My Demon gateway served valid audio/video bytes.
+Consequently this is a cloud reconstruction adapter, not a cloud title search or session bypass.
+
+The Worker fetches audio in parallel, probes video with at most 1024 bytes per sample, finds
+the real video end, and returns complete masters, generated video playlists, audio, subtitles,
+qualities and duration. It preserves build 315's inferred timing behavior. Full videos continue
+to stream directly to the phone. Independent requests run through four slots; timeline binary
+search still has sequential dependencies. No two-to-three-second latency is promised.
+
+Input is limited to 128 KiB and validated before fetching. Only fixed HTTPS `freecdnN.top`
+host patterns and matching content/audio paths can be requested; redirects are never followed.
+No client cookies, authorization or arbitrary fetch URL are forwarded. Rebuilds have an
+eight-second deadline, a 48-subrequest budget, bounded audio bodies, no response cache, and
+a separate 12-request-per-minute IP limit. Errors return safe codes without media URLs.
+The app must retain its existing device reconstruction when a cloud request is unavailable.
+
+The JavaScript port retains LooStream's MIT attribution in `LICENSE-LooStream.txt`.
+
+Nineteen Node checks passed. A real Cloudflare remote preview reconstructed the saved
+`81257205` CDN sample with a 2921.83-second inferred duration and three checked qualities.
+The initial implementation took 7.53 seconds cold and 0.52 seconds on repeat; after batching
+neighboring end probes, another request completed in 1.92 seconds. These include the local
+Wrangler preview connection, exclude phone metadata matching, and are not iPhone timings.
+
+## Historical session service
 
 This Worker runs the existing anonymous HTTP verification flow ahead of playback. It stores
 the issued session in a private Workers KV namespace. Every 15 minutes it checks that
