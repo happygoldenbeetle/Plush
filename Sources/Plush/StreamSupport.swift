@@ -153,7 +153,9 @@ enum StreamTools {
         request.setValue("bytes=0-1023", forHTTPHeaderField: "Range")
         return try await StreamHTTP.load(request, limit: 1024, sample: true).0
     }
-    static func verifyHLS(_ input: StreamSource) async throws -> StreamSource {
+    /// `sampleMedia: false` stops at the quality's playlist, for a source whose session was
+    /// already proven with a video sample; the player then loads the video itself.
+    static func verifyHLS(_ input: StreamSource, sampleMedia: Bool = true) async throws -> StreamSource {
         var source = input
         let master: String
         if let resolved = source.master { master = resolved }
@@ -180,6 +182,7 @@ enum StreamTools {
         let lines = playlist.replacingOccurrences(of: "\r\n", with: "\n").components(separatedBy: "\n")
         source.duration = lines.filter { $0.hasPrefix("#EXTINF:") }.reduce(0) { $0 + (Double($1.dropFirst(8).split(separator: ",").first ?? "") ?? 0) }
         guard let segment = lines.first(where: { !$0.isEmpty && !$0.hasPrefix("#") }) else { throw StreamFailure() }
+        guard sampleMedia else { return source }
         let bytes = try await sample(mediaURL(segment, relativeTo: base), headers: source.headers)
         guard !bytes.isEmpty, !String(decoding: bytes.prefix(64), as: UTF8.self).lowercased().contains("<html") else { throw StreamFailure() }
         return source

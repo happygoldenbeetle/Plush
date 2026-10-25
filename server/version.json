@@ -1,6 +1,6 @@
 {
-  "build": 335,
-  "version": "1.0.335",
-  "notes": "NetMirror sign-in works without the laptop",
+  "build": 336,
+  "version": "1.0.336",
+  "notes": "NetMirror starts about a second sooner: it no longer downloads a video piece before playing",
   "ipa": "com.spotify.client.ipa"
 }

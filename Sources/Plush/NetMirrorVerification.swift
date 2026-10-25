@@ -288,11 +288,12 @@ import Observation
                 .init(name: $0.name, value: $0.value, domain: $0.domain, path: $0.path, secure: $0.isSecure, expires: $0.expiresDate)
             })
         guard snapshot.usable() else { throw StreamFailure() }
-        let candidate = makeProvider(site: site)
+        let candidate = makeProvider(site: site, sampleMedia: true)
         let data = try JSONEncoder().encode(snapshot)
         _ = try await candidate.acceptBrowserSession(data, checking: Self.sample)
         try check(ticket)
-        provider = candidate; readyUntil = expires; acceptedSession = data
+        // Plays after this use the playlist-only check; the session is in the store now.
+        provider = makeProvider(site: site); readyUntil = expires; acceptedSession = data
     }
 
     private func showChallenge(_ url: URL, configuration: WKWebViewConfiguration?) {
@@ -337,7 +338,9 @@ import Observation
         throw StreamFailure()
     }
 
-    private func makeProvider(site: NetMirrorBrowserSite) -> NetMirrorStreamProvider {
+    /// Verification samples real video to prove a new session; playback with that session then
+    /// only checks the playlist, since downloading a piece took about a second before Play.
+    private func makeProvider(site: NetMirrorBrowserSite, sampleMedia: Bool = false) -> NetMirrorStreamProvider {
         NetMirrorStreamProvider(origin: site.origin, apiPrefix: site.apiPrefix, store: .browser, sessionUserAgent: agent, requestedWith: "", load: { [weak self] request, limit, follow in
             guard let url = request.url else { throw StreamFailure() }
             if url.host == site.origin.host {
@@ -346,7 +349,7 @@ import Observation
             }
             // The provider attaches secret cookies only to its own origin.
             return try await StreamHTTP.load(request, limit: limit, followRedirects: follow)
-        })
+        }, verify: { try await StreamTools.verifyHLS($0, sampleMedia: sampleMedia) })
     }
 
     private func fetch(_ request: URLRequest, limit: Int) async throws -> (Data, HTTPURLResponse) {
