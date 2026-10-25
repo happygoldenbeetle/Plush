@@ -1,5 +1,19 @@
 import Foundation
 
+/// The provider routes iPhone browsers to its web site, while the Android APK stays on mobile.
+enum NetMirrorBrowserSite: String, Sendable {
+    case mobile, web
+    var origin: URL { URL(string: self == .mobile ? "https://net52.cc" : "https://net77.cc")! }
+    var apiPrefix: String { self == .mobile ? "/mobile" : "" }
+    var home: URL { URL(string: origin.absoluteString + apiPrefix + "/home" + (self == .mobile ? "?app=1" : ""))! }
+    var playlistPath: String { apiPrefix + "/playlist.php" }
+    static func matching(_ url: URL) -> Self? {
+        guard url.scheme == "https", url.user == nil, url.password == nil,
+              url.port == nil || url.port == 443 else { return nil }
+        switch url.host?.lowercased() { case "net52.cc": return .mobile; case "net77.cc": return .web; default: return nil }
+    }
+}
+
 /// Limits browser navigation without rewriting Cloudflare's scripts or opening Safari.
 struct NetMirrorVerificationPolicy: Sendable {
     static let origin = URL(string: "https://net52.cc")!
@@ -18,14 +32,22 @@ struct NetMirrorVerificationPolicy: Sendable {
               url.port == nil || url.port == 443, let host = url.host?.lowercased() else { return false }
         if !mainFrame && host == "challenges.cloudflare.com" { return true }
         if host == handshakeHost && Self.validHandshakeHost(host) { return true }
+        if host == NetMirrorBrowserSite.web.origin.host {
+            if !mainFrame { return true }
+            return ["", "/", "/home", "/verify2", "/playlist.php"].contains(url.path) ||
+                url.path.hasPrefix("/cdn-cgi/") ||
+                url.path.range(of: #"^/login_[0-9]{1,3}(?:-[0-9]{1,3}){3}$"#, options: .regularExpression) != nil
+        }
         guard host == Self.origin.host else { return false }
         if !mainFrame { return true }
         return ["/mobile/home", "/mobile/verify2.php", "/mobile/playlist.php"].contains(url.path) || url.path.hasPrefix("/cdn-cgi/")
     }
 
     static func permitsMetadata(_ url: URL) -> Bool {
-        url.scheme == "https" && url.host == origin.host && url.user == nil && url.password == nil &&
-        (url.port == nil || url.port == 443) && url.path.hasPrefix("/mobile/")
+        guard let site = NetMirrorBrowserSite.matching(url) else { return false }
+        if site == .mobile { return url.path.hasPrefix("/mobile/") }
+        return url.path.range(of: #"^/(?:pv/|hs/)?(?:search|post|episodes|playlist)\.php$"#, options: .regularExpression) != nil ||
+            url.path.hasPrefix("/hls/")
     }
 }
 
@@ -45,10 +67,12 @@ struct NetMirrorBrowserSession: Codable, Sendable {
     let cookies: [Cookie]
 
     func usable(at now: Date = .now) -> Bool {
-        origin == NetMirrorVerificationPolicy.origin.absoluteString && !userAgent.isEmpty &&
+        guard let url = URL(string: origin), let site = NetMirrorBrowserSite.matching(url),
+              origin == site.origin.absoluteString else { return false }
+        return !userAgent.isEmpty &&
         expires > now && expires <= now.addingTimeInterval(12 * 3600) &&
         cookies.contains { $0.name == "t_hash_t" && !$0.value.isEmpty &&
-            $0.domain.trimmingCharacters(in: CharacterSet(charactersIn: ".")) == "net52.cc" &&
+            $0.domain.trimmingCharacters(in: CharacterSet(charactersIn: ".")) == site.origin.host &&
             ($0.expires == nil || $0.expires! > now) }
     }
 }

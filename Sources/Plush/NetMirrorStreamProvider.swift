@@ -18,6 +18,7 @@ actor NetMirrorStreamProvider {
     static let userAgent = "Mozilla/5.0 (Linux; Android 12; RMX2117 Build/SP1A.210812.016; wv) AppleWebKit/537.36 (KHTML, like Gecko) Version/4.0 Chrome/147.0.7727.55 Mobile Safari/537.36 /OS.Gatu v3.0"
     private static let appID = "app.netmirror.netmirrornew"
     private let origin: URL
+    private let apiPrefix: String
     private let pollInterval: Duration
     private let load: HTTPTransport
     private let verify: @Sendable (StreamSource) async throws -> StreamSource
@@ -41,6 +42,7 @@ actor NetMirrorStreamProvider {
 
     /// The transport overrides make session/episode fixtures independent of external services.
     init(origin: URL = URL(string: "https://net52.cc")!, pollInterval: Duration = .seconds(4),
+         apiPrefix: String = "/mobile",
          store: NetMirrorSessionStore = .transient,
          brokerRetryDelay: TimeInterval = 10,
          broker: @escaping @Sendable () async -> Data? = { nil },
@@ -50,7 +52,7 @@ actor NetMirrorStreamProvider {
          requestedWith: String = "app.netmirror.netmirrornew",
          load: @escaping HTTPTransport = { try await StreamHTTP.load($0, limit: $1, followRedirects: $2) },
          verify: @escaping @Sendable (StreamSource) async throws -> StreamSource = { try await StreamTools.verifyHLS($0) }) {
-        self.origin = origin; self.pollInterval = pollInterval
+        self.origin = origin; self.apiPrefix = apiPrefix; self.pollInterval = pollInterval
         self.load = load; self.verify = verify
         self.store = store
         self.broker = broker
@@ -63,7 +65,7 @@ actor NetMirrorStreamProvider {
     private enum Failure: Error { case session(String), preparing }
     private enum Catalog: String, CaseIterable, Sendable {
         case netflix = "nf", prime = "pv", hotstar = "hs"
-        var directory: String { self == .netflix ? "/mobile" : "/mobile/\(rawValue)" }
+        func directory(prefix: String) -> String { prefix + (self == .netflix ? "" : "/\(rawValue)") }
     }
 
     /// Start the small session handshake while the catalog is visible, without waiting to open a player.
@@ -338,14 +340,14 @@ actor NetMirrorStreamProvider {
         for catalog in Catalog.allCases {
             var checked: Set<String> = []
             for alias in aliases.prefix(3) {
-                let result = try await json(catalog.directory + "/search.php", params: ["s": alias], catalog: catalog)
+                let result = try await json(catalog.directory(prefix: apiPrefix) + "/search.php", params: ["s": alias], catalog: catalog)
                 let exact = result["searchResult"].array.filter { item in
                     ([media.title] + media.aliases).contains { StreamTools.normalized($0) == StreamTools.normalized(item["t"].string) }
                 }
                 for item in exact.prefix(4) {
                     let id = item["id"].string
                     guard !id.isEmpty, checked.insert(id).inserted else { continue }
-                    let details = try await json(catalog.directory + "/post.php", params: ["id": id], catalog: catalog)
+                    let details = try await json(catalog.directory(prefix: apiPrefix) + "/post.php", params: ["id": id], catalog: catalog)
                     guard Self.matches(details, media: media) else { continue }
                     let episode: String
                     if media.type == "movie" { episode = id }
@@ -385,7 +387,7 @@ actor NetMirrorStreamProvider {
         guard let season = details["season"].array.first(where: { $0["s"].string == String(media.season) }),
               !season["id"].string.isEmpty else { return nil }
         for page in 1...40 {
-            let result = try await json(catalog.directory + "/episodes.php", params: [
+            let result = try await json(catalog.directory(prefix: apiPrefix) + "/episodes.php", params: [
                 "s": season["id"].string, "series": id, "page": String(page),
             ], catalog: catalog)
             if let found = Self.episode(in: result, season: media.season, number: media.episode) { return found }
@@ -395,7 +397,7 @@ actor NetMirrorStreamProvider {
     }
 
     private func stream(episode: String, catalog: Catalog) async throws -> StreamSource {
-        let playlist = try await json(catalog.directory + "/playlist.php", params: ["id": episode], catalog: catalog)
+        let playlist = try await json(catalog.directory(prefix: apiPrefix) + "/playlist.php", params: ["id": episode], catalog: catalog)
         var seen: Set<URL> = []
         var qualities: [StreamQuality] = []
         var subtitles: [StreamSubtitle] = []
@@ -460,7 +462,7 @@ actor NetMirrorStreamProvider {
 
     private var mediaHeaders: [String: String] {
         ["User-Agent": sessionUserAgent, "X-Requested-With": requestedWith,
-         "Referer": origin.appendingPathComponent("mobile/home").absoluteString + "?app=1", "Accept": "*/*"]
+         "Referer": origin.absoluteString + apiPrefix + "/home" + (apiPrefix == "/mobile" ? "?app=1" : ""), "Accept": "*/*"]
     }
 
     private func json(_ path: String, params: [String: String], catalog: Catalog) async throws -> StreamJSON {

@@ -17,6 +17,8 @@ import FoundationNetworking
         var store: NetMirrorSessionStore { .init(read: { self.value }, write: { value in self.lock.withLock { self.data = value } }) }
     }
     actor Server {
+        let site: NetMirrorBrowserSite
+        init(site: NetMirrorBrowserSite = .mobile) { self.site = site }
         var reject = false
         var reads = 0
         func setRejected() { reject = true }
@@ -26,6 +28,7 @@ import FoundationNetworking
             try check(request.value(forHTTPHeaderField: "User-Agent") == agent, "retain actual browser identity")
             try check(request.value(forHTTPHeaderField: "X-Requested-With") == "", "APK blank app header")
             let url = request.url!
+            try check(url.host == site.origin.host && url.path.hasPrefix(site.apiPrefix + "/"), "use the matching site's metadata origin and API prefix")
             try check(!url.path.contains("verify") && !url.path.contains("home"), "playback must never initiate verification")
             let cookie = request.value(forHTTPHeaderField: "Cookie") ?? ""
             try check(cookie.contains("t_hash_t=fixture"), "use issued cookie on first party metadata")
@@ -40,15 +43,15 @@ import FoundationNetworking
             } else if url.path.hasSuffix(".m3u8") {
                 text = "#EXTM3U\n#EXT-X-STREAM-INF:BANDWIDTH=1000000,RESOLUTION=1280x720\nhttps://cdn.fixture/video.m3u8\n"
             } else { throw StreamFailure("Unexpected request") }
-            return (Data(text.utf8), response)
+            return (Data(text.replacingOccurrences(of: "/mobile/", with: site.apiPrefix + "/").utf8), response)
         }
     }
-    static func candidate(agent: String = agent, expires: Date = .now.addingTimeInterval(3600)) throws -> Data {
-        try JSONEncoder().encode(NetMirrorBrowserSession(origin: "https://net52.cc", userAgent: agent, expires: expires,
-            cookies: [.init(name: "t_hash_t", value: "fixture", domain: ".net52.cc", path: "/", secure: true, expires: expires)]))
+    static func candidate(agent: String = agent, expires: Date = .now.addingTimeInterval(3600), site: NetMirrorBrowserSite = .mobile) throws -> Data {
+        try JSONEncoder().encode(NetMirrorBrowserSession(origin: site.origin.absoluteString, userAgent: agent, expires: expires,
+            cookies: [.init(name: "t_hash_t", value: "fixture", domain: "." + site.origin.host!, path: "/", secure: true, expires: expires)]))
     }
-    static func provider(_ server: Server, _ cache: Cache, rejectMedia: Bool = false) -> NetMirrorStreamProvider {
-        NetMirrorStreamProvider(store: cache.store, sessionUserAgent: agent, requestedWith: "",
+    static func provider(_ server: Server, _ cache: Cache, rejectMedia: Bool = false, site: NetMirrorBrowserSite = .mobile) -> NetMirrorStreamProvider {
+        NetMirrorStreamProvider(origin: site.origin, apiPrefix: site.apiPrefix, store: cache.store, sessionUserAgent: agent, requestedWith: "",
             load: { try await server.load($0, $1, $2) }, verify: { source in
                 if rejectMedia { throw StreamFailure("Invalid media sample") }
                 try check(source.headers["Cookie"] == nil, "never expose session cookie to player or CDN")
@@ -57,11 +60,13 @@ import FoundationNetworking
     }
     static func main() async throws {
         let policy = NetMirrorVerificationPolicy(handshakeHost: "userver.net52.cc")
-        for raw in ["https://net52.cc/mobile/home?app=1", "https://userver.net52.cc/?secret=fixture", "about:blank", "about:srcdoc"] {
+        for raw in ["https://net52.cc/mobile/home?app=1", "https://userver.net52.cc/?secret=fixture", "about:blank", "about:srcdoc",
+                    "https://net77.cc/", "https://net77.cc/home", "https://net77.cc/verify2", "https://net77.cc/login_192-0-2-1"] {
             try check(policy.permits(URL(string: raw)!, mainFrame: true), "required verification navigation")
         }
         for raw in ["https://ads.invalid", "https://net52.cc.evil.test/mobile/home", "http://net52.cc/mobile/home",
-                    "https://net52.cc:444/mobile/home", "https://user:pass@net52.cc/mobile/home", "tel:123", "https://net52.cc/ad.php"] {
+                    "https://net52.cc:444/mobile/home", "https://user:pass@net52.cc/mobile/home", "tel:123", "https://net52.cc/ad.php",
+                    "https://net77.cc.evil.test/verify2", "http://net77.cc/home", "https://net77.cc/ad.php", "https://net77.cc/login_ad-redirect"] {
             try check(!policy.permits(URL(string: raw)!, mainFrame: true), "block ads and external application escapes")
         }
         let challenge = URL(string: "https://challenges.cloudflare.com/cdn-cgi/challenge-platform/")!
@@ -70,6 +75,15 @@ import FoundationNetworking
         try check(!NetMirrorVerificationPolicy.validHandshakeHost("userver.net52.cc.evil.test"), "reject misleading handshake hostname")
         try check(!NetMirrorVerificationPolicy.permitsMetadata(URL(string: "https://ads.invalid/mobile/playlist.php")!), "metadata stays on provider origin")
         try check(policy.permits(URL(string: "https://net52.cc/mobile/playlist.php?id=950149")!, mainFrame: true), "quiet JSON parking page")
+        try check(NetMirrorVerificationPolicy.permitsMetadata(URL(string: "https://net77.cc/pv/playlist.php?id=fixture")!), "web catalog API")
+        try check(!NetMirrorVerificationPolicy.permitsMetadata(URL(string: "https://net77.cc/verify2")!), "verification is not a metadata endpoint")
+        let webCache = Cache(), webServer = Server(site: .web)
+        let webData = try candidate(site: .web)
+        try check(try JSONDecoder().decode(NetMirrorBrowserSession.self, from: webData).usable(), "web cookie snapshot belongs to its own origin")
+        _ = try await provider(webServer, webCache, site: .web).acceptBrowserSession(webData, checking: media)
+        _ = try await provider(webServer, webCache, site: .web).resolveBrowserSession(media)
+        let webReads = await webServer.count()
+        try check(webReads == 8 && webCache.value != nil, "web signed HLS validation and reuse without mobile endpoints")
 
         let cache = Cache(), server = Server(), client = provider(server, cache)
         let absent = try await client.resolveBrowserSession(media)
