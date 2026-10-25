@@ -61,7 +61,7 @@ import FoundationNetworking
     static func main() async throws {
         let policy = NetMirrorVerificationPolicy(handshakeHost: "userver.net52.cc")
         for raw in ["https://net52.cc/mobile/home?app=1", "https://userver.net52.cc/?secret=fixture", "about:blank", "about:srcdoc",
-                    "https://net77.cc/", "https://net77.cc/home", "https://net77.cc/verify2", "https://net77.cc/login_192-0-2-1"] {
+                    "https://net77.cc/", "https://net77.cc/home", "https://net77.cc/verify2", "https://net77.cc/login_192-0-2-1", "https://net77.cc/login-status"] {
             try check(policy.permits(URL(string: raw)!, mainFrame: true), "required verification navigation")
         }
         for raw in ["https://ads.invalid", "https://net52.cc.evil.test/mobile/home", "http://net52.cc/mobile/home",

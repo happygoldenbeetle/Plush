@@ -34,7 +34,7 @@ struct NetMirrorVerificationPolicy: Sendable {
         if host == handshakeHost && Self.validHandshakeHost(host) { return true }
         if host == NetMirrorBrowserSite.web.origin.host {
             if !mainFrame { return true }
-            return ["", "/", "/home", "/verify2", "/playlist.php"].contains(url.path) ||
+            return ["", "/", "/home", "/verify2", "/playlist.php", "/login-status"].contains(url.path) ||
                 url.path.hasPrefix("/cdn-cgi/") ||
                 url.path.range(of: #"^/login_[0-9]{1,3}(?:-[0-9]{1,3}){3}$"#, options: .regularExpression) != nil
         }
