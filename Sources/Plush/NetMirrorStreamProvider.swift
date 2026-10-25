@@ -3,10 +3,12 @@ import Foundation
 import FoundationNetworking
 #endif
 
-/// Build 315 NetMirror CDN resolver. No session verification or browser is used in production.
+/// Build 315 NetMirror resolver with cloud reconstruction and automatic device fallback.
 actor NetMirrorStreamProvider {
     typealias HTTPTransport = @Sendable (URLRequest, Int, Bool) async throws -> (Data, HTTPURLResponse)
-    static let shared = NetMirrorStreamProvider(reconstructed: NetMirrorCDNProvider())
+    static let shared = NetMirrorStreamProvider(reconstructed: NetMirrorCDNProvider(cloudRebuild: {
+        try await NetMirrorCloudProvider.shared.resolve(id: $0, catalog: $1, master: $2)
+    }))
     static let userAgent = "Mozilla/5.0 (Linux; Android 12; RMX2117 Build/SP1A.210812.016; wv) AppleWebKit/537.36 (KHTML, like Gecko) Version/4.0 Chrome/147.0.7727.55 Mobile Safari/537.36 /OS.Gatu v3.0"
     private static let appID = "app.netmirror.netmirrornew"
     private let origin: URL

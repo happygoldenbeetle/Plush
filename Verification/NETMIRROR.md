@@ -1,11 +1,24 @@
 # NetMirror in Plush
 
-## Restored build 315 implementation
+## Build 315 reconstruction with Cloudflare acceleration
 
 The app uses build 315's `NetMirrorCDNProvider`, a native Swift
 adaptation of [LooStream's extractor](https://github.com/Loo-stick/loostream/blob/main/src/scrapers/netmirror.ts).
 Its MIT notice is bundled in `Plush_Plush.bundle/LooStream.txt`. Provider routing and UI stay
 as configured in the current checkout. The provider is still named `NetMirror`.
+
+The phone retains title matching and NewTV metadata requests because the current API returns
+HTTP 403 to Cloudflare. It submits the matched content ID, catalog and original rendition
+metadata to the existing Worker's `/v1/rebuild` endpoint. The Worker fetches audio and checks
+video in bounded parallel batches, then returns the complete generated playlist graph. No
+CAPTCHA, provider session, account credential or administrative key is used.
+
+The existing device reconstruction remains available. Cloudflare gets a 750 ms head start;
+then the device path can compete, with the first valid result canceling the other task. A
+failed/unavailable cloud response starts the device path immediately. A blocked CDN skips
+further cloud attempts for 60 seconds. Before accepting a cloud graph, the phone reads at most
+1024 video bytes to confirm MPEG-TS from its own connection. Video streaming and downloads
+still use the original device relay and private storage. No generated source is cached.
 
 * Discover the NewTV API through `checknewtv.php`, with `https://tv.imgcdn.kim` as fallback.
 * Use NewTV search, post and paginated episode metadata with the app headers and `Ott` catalog.
@@ -45,11 +58,14 @@ bounded Se7en samples decoded as 960x540 for `480p`, 1280x720 for `720p`, and 19
   Sources/Plush/StreamSupport.swift Sources/Plush/StreamPlaylist.swift \
   Sources/Plush/NetMirrorSessionStore.swift Sources/Plush/NetMirrorSessionBroker.swift \
   Sources/Plush/NetMirrorStreamProvider.swift Sources/Plush/NetMirrorCDNProvider.swift \
+  Sources/Plush/NetMirrorCloudProvider.swift \
   Sources/Plush/DownloadSize.swift Sources/Plush/DownloadPlan.swift \
   Verification/NetMirrorCDNChecks.swift -o .build/netmirror-cdn-checks
 .build/netmirror-cdn-checks
 # Optional real API/CDN reads, with every video probe capped at 1024 bytes:
 .build/netmirror-cdn-checks --live
+# Full title matching with cloud reconstruction and the device fallback enabled:
+.build/netmirror-cdn-checks --cloud-live
 bash build.sh
 ```
 
@@ -58,6 +74,18 @@ paths, embedded children, removal of dummy video URLs, real MPEG-TS bytes, indep
 video end detection, rejection of HTML/HTTP failures and missing audio, all quality masters,
 English/Hindi audio, subtitle language normalization, offline quality/audio selection, bounded
 requests and cancellation. The production wrapper is checked without any cloud session call.
+
+Cloud checks additionally cover graph decoding, wrong content IDs, private-address rejection,
+credential-free bounded POSTs, device validation, per-CDN cooldown, cancellation, avoiding
+local rebuilding when cloud is fast, and immediate/hedged device fallback when cloud fails
+or stalls. Compile `Verification/NetMirrorCloudChecks.swift` with StreamSupport, the three
+NetMirror provider files, NetMirrorSessionStore and NetMirrorSessionBroker. The optional
+`--live` flag contacts the deployed Worker and takes one bounded device-network video sample.
+That live path passed in 2.55 seconds for the saved episode sample on October 25. This excludes
+title/episode metadata requests and is not a measured iPhone playback startup time.
+Full cloud-enabled live resolution also passed Se7en in 22.13 seconds and Wednesday S1E2
+in 31.92 seconds in this run, with all three quality graphs validated. Those end-to-end
+resolver timings include metadata and fallback work and do not establish 2–3 second startup.
 
 Live Swift HTTP checks passed Se7en (5.43 seconds, 7,597-second inferred video timeline) and
 Wednesday S1E2 (26.44 seconds, 2,921-second inferred timeline), both with the three nominal
@@ -185,6 +213,7 @@ Run in WSL from `/mnt/d/ipa/Plush`:
   Sources/Plush/StreamSupport.swift Sources/Plush/NetMirrorSessionStore.swift \
   Sources/Plush/NetMirrorSessionBroker.swift \
   Sources/Plush/NetMirrorCDNProvider.swift \
+  Sources/Plush/NetMirrorCloudProvider.swift \
   Sources/Plush/NetMirrorStreamProvider.swift \
   Verification/NetMirrorChecks.swift -o .build/netmirror-checks
 .build/netmirror-checks

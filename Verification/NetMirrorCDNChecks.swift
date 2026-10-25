@@ -136,16 +136,43 @@ import Darwin
             do { _ = try await provider(Server(mode)).resolve(movie); throw StreamFailure("accepted invalid CDN response") }
             catch let error as StreamFailure { try require(error.message != "accepted invalid CDN response", "invalid video or audio rejected") }
         }
+        let cloudServer = Server()
+        let cloudFirst = NetMirrorCDNProvider(api: URL(string: "https://api.fixture")!, discovery: [],
+            cloudRebuild: { id, catalog, original in
+                try require(id == "950149" && catalog == "nf" && original.contains("TYPE=AUDIO"), "cloud receives matched episode metadata")
+                return source
+            }, load: { try await cloudServer.fetch($0, $1) })
+        _ = try await cloudFirst.resolve(movie)
+        let cloudRequests = await cloudServer.snapshot()
+        try require(!cloudRequests.contains { $0.path.contains("/a/") || $0.path.hasSuffix(".jpg") }, "fast cloud reconstruction avoids device audio/segment rebuilding")
+        for slowCloud in [false, true] {
+            let fallbackServer = Server()
+            let fallback = NetMirrorCDNProvider(api: URL(string: "https://api.fixture")!, discovery: [],
+                cloudRebuild: { _, _, _ in
+                    if slowCloud { try await Task.sleep(for: .seconds(10)) }
+                    return nil
+                }, deviceDelay: slowCloud ? .milliseconds(2) : .seconds(10), load: { try await fallbackServer.fetch($0, $1) })
+            let started = Date.now
+            let result = try await fallback.resolve(movie)
+            try require(result.qualities.map(\.height) == [720, 1080] && Date.now.timeIntervalSince(started) < 1,
+                        "unavailable or slow cloud retains the device resolver without waiting for cloud timeout")
+        }
         let available = try await provider(Server(.noMatch)).isAvailable(movie)
         try require(!available, "missing catalog match")
         let task = Task { try await provider(Server(.slow)).resolve(movie) }
         try await Task.sleep(for: .milliseconds(20)); task.cancel()
         do { _ = try await task.value; throw StreamFailure("cancellation ignored") } catch is CancellationError {}
-        print("PASS: NewTV discovery, exact matching, requested TV season/page, real CDN video, independent end count, placeholder/HTML/error rejection, audio/subtitles, quality playlists, offline graph, credential-free requests and cancellation")
+        print("PASS: cloud-first graph handoff, prompt device fallback for failed/slow cloud; NewTV matching and season/page, real CDN video and end count, invalid media rejection, audio/subtitles, quality/offline graphs, credential-free requests and cancellation")
     }
 
-    static func live() async throws {
-        let provider = NetMirrorCDNProvider()
+    static func live(cloud: Bool = false) async throws {
+        let rebuild: NetMirrorCDNProvider.CloudRebuild?
+        if cloud {
+            rebuild = { id, catalog, master in
+                try await NetMirrorCloudProvider.shared.resolve(id: id, catalog: catalog, master: master)
+            }
+        } else { rebuild = nil }
+        let provider = NetMirrorCDNProvider(cloudRebuild: rebuild)
         for media in [movie, show] {
             let start = Date.now
             let source = try await provider.resolve(media)
@@ -153,7 +180,7 @@ import Darwin
             // This validates the generated child graph and takes one more bounded video sample.
             let verified = try await StreamTools.verifyHLS(source)
             try require(abs(verified.duration - source.duration) < 0.1, "generated duration")
-            print("PASS LIVE: \(media.title) S\(media.season)E\(media.episode), \(String(format: "%.2f", Date.now.timeIntervalSince(start))) seconds, duration=\(Int(source.duration)), qualities=\(source.qualities.map(\.height)), no session; each video probe <=1024 bytes")
+            print("PASS LIVE: \(media.title) S\(media.season)E\(media.episode), \(String(format: "%.2f", Date.now.timeIntervalSince(start))) seconds, duration=\(Int(source.duration)), qualities=\(source.qualities.map(\.height)), cloud-enabled=\(cloud), no session; each video probe <=1024 bytes")
         }
     }
 
@@ -161,6 +188,7 @@ import Darwin
         do {
             try await checks()
             if CommandLine.arguments.contains("--live") { try await live() }
+            if CommandLine.arguments.contains("--cloud-live") { try await live(cloud: true) }
         } catch { print("FAIL: \(error.localizedDescription)"); exit(1) }
     }
 }

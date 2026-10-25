@@ -9,21 +9,26 @@ import FoundationNetworking
 /// Attribution and upstream MIT license: Resources/LooStream.txt (bundled with the app).
 actor NetMirrorCDNProvider {
     typealias Transport = @Sendable (URLRequest, Int) async throws -> (Data, HTTPURLResponse)
+    typealias CloudRebuild = @Sendable (String, String, String) async throws -> StreamSource?
     static let userAgent = "Mozilla/5.0 (Windows NT 10.0; Win64; x64; rv:136.0) Gecko/20100101 Firefox/136.0 /OS.GatuNewTV v1.0"
     private let fallback: URL
     private let discovery: [URL]
     private let load: Transport
+    private let cloudRebuild: CloudRebuild?
+    private let deviceDelay: Duration
     private var resolved: (URL, Date)?
 
     init(api: URL = URL(string: "https://tv.imgcdn.kim")!,
          discovery: [URL] = ["https://mobidetect.art", "https://mobidetect.cc", "https://mobidetect.live"].compactMap(URL.init(string:)),
+         cloudRebuild: CloudRebuild? = nil, deviceDelay: Duration = .milliseconds(750),
          load: @escaping Transport = { request, limit in
              try await StreamHTTP.load(request, limit: limit, sample: request.value(forHTTPHeaderField: "Range") != nil, allowNotFound: true)
          }) {
         fallback = api; self.discovery = discovery; self.load = load
+        self.cloudRebuild = cloudRebuild; self.deviceDelay = deviceDelay
     }
 
-    private enum Catalog: String, CaseIterable { case netflix = "nf", prime = "pv", hotstar = "hs" }
+    private enum Catalog: String, CaseIterable, Sendable { case netflix = "nf", prime = "pv", hotstar = "hs" }
     private struct Audio: Sendable {
         let line: String
         let url: URL
@@ -188,6 +193,42 @@ actor NetMirrorCDNProvider {
         let masterURL = try endpoint(base, "hls/\(catalog.rawValue)/\(id).m3u8")
         let original = try await text(masterURL, headers: cdnHeaders)
         guard original.hasPrefix("#EXTM3U") else { throw StreamFailure() }
+        guard let cloudRebuild else { return try await reconstructDevice(id: id, catalog: catalog, masterURL: masterURL, original: original) }
+        // A slow/blocked cloud path must not hold playback for its whole timeout.
+        // The existing device resolver starts after a short head start; first valid result wins.
+        return try await withThrowingTaskGroup(of: StreamSource.self) { group in
+            let (wakeDevice, resumeDevice) = AsyncStream<Void>.makeStream(bufferingPolicy: .bufferingNewest(1))
+            group.addTask {
+                do {
+                    guard let source = try await cloudRebuild(id, catalog.rawValue, original) else { throw StreamFailure("Cloud reconstruction unavailable") }
+                    return source
+                } catch {
+                    resumeDevice.yield(()); resumeDevice.finish()
+                    throw error
+                }
+            }
+            group.addTask { [self] in
+                let timer = Task {
+                    try? await Task.sleep(for: deviceDelay)
+                    guard !Task.isCancelled else { return }
+                    resumeDevice.yield(()); resumeDevice.finish()
+                }
+                defer { timer.cancel() }
+                for await _ in wakeDevice { break }
+                try Task.checkCancellation()
+                return try await self.reconstructDevice(id: id, catalog: catalog, masterURL: masterURL, original: original)
+            }
+            defer { group.cancelAll() }
+            var failure: (any Error)?
+            while !group.isEmpty {
+                do { if let source = try await group.next() { return source } }
+                catch { try Task.checkCancellation(); failure = error }
+            }
+            throw failure ?? StreamFailure()
+        }
+    }
+
+    private func reconstructDevice(id: String, catalog: Catalog, masterURL: URL, original: String) async throws -> StreamSource {
         var audio: [Audio] = [], subtitleLines: [String] = []
         var playlists: [URL: String] = [:]
         for line in original.components(separatedBy: .newlines) where line.hasPrefix("#EXT-X-MEDIA:") {

@@ -1,6 +1,6 @@
 {
-  "build": 323,
-  "version": "1.0.323",
-  "notes": "KissKH plays again",
+  "build": 324,
+  "version": "1.0.324",
+  "notes": "Use Cloudflare NetMirror playlist reconstruction with automatic device fallback",
   "ipa": "com.spotify.client.ipa"
 }
