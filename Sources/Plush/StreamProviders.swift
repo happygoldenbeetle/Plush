@@ -2,6 +2,9 @@ import Foundation
 #if canImport(FoundationNetworking)
 import FoundationNetworking
 #endif
+#if canImport(Network)
+import Network
+#endif
 
 enum VixStreamProvider {
     static func resolve(_ media: StreamMedia) async throws -> StreamSource {
@@ -32,6 +35,28 @@ enum VixStreamProvider {
 
 /// One instance per resolution: tokens and signed headers are never shared across playback jobs.
 struct MovieBoxStreamProvider {
+    /// Wi-Fi or wired, not mobile data or Low Data Mode. Unknown counts as metered.
+    static func onUnmeteredNetwork() async -> Bool {
+        #if canImport(Network)
+        final class Once: @unchecked Sendable {
+            private let lock = NSLock()
+            private var done = false
+            func first() -> Bool { lock.lock(); defer { lock.unlock() }; if done { return false }; done = true; return true }
+        }
+        return await withCheckedContinuation { continuation in
+            let monitor = NWPathMonitor(), once = Once()
+            monitor.pathUpdateHandler = { path in
+                guard once.first() else { return }
+                monitor.cancel()
+                continuation.resume(returning: path.status == .satisfied && !path.isExpensive && !path.isConstrained)
+            }
+            monitor.start(queue: .global(qos: .userInitiated))
+        }
+        #else
+        return false
+        #endif
+    }
+
     private let api = "https://h5-api.aoneroom.com/wefeed-h5api-bff"
     private let webHeaders = ["Referer": "https://moviebox.ph/", "Origin": "https://moviebox.ph", "Accept": "application/json"]
 
@@ -119,7 +144,10 @@ struct MovieBoxStreamProvider {
             do {
                 guard let found = try await playableStreams(for: match, media: media, domain: domain) else { continue }
                 let (referer, streams) = found
-                guard let chosen = streams.last(where: { $0["resolutions"].int <= 720 }) ?? streams.first else { continue }
+                // MovieBox's files are one quality each and can't adapt, so the start decides: up
+                // to 1080p on Wi-Fi, 720p on mobile data or Low Data Mode.
+                let ceiling = await Self.onUnmeteredNetwork() ? 1080 : 720
+                guard let chosen = streams.last(where: { $0["resolutions"].int <= ceiling }) ?? streams.first else { continue }
                 func streamHeaders(_ item: StreamJSON) -> [String: String] {
                     var result = ["Referer": referer]
                     if !item["signCookie"].string.isEmpty, item["signHeaderKey"].string.isEmpty || item["signHeaderKey"].string.lowercased() == "cookie" { result["Cookie"] = item["signCookie"].string }

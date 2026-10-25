@@ -124,7 +124,7 @@ import FoundationNetworking
                     masterReads += 1
                     let audio = "#EXTM3U\n#EXT-X-MEDIA:TYPE=AUDIO,GROUP-ID=\"aac\",LANGUAGE=\"eng\",NAME=\"English\",DEFAULT=YES,URI=\"https://cdn.fixture/audio.m3u8\"\n"
                     let size = param("q") == "720p" ? "1280x720" : param("q") == "480p" ? "854x480" : "1920x1080"
-                    text = audio + (url.host == "netmirror.fixture" && param("q").isEmpty && !cookie.contains("hd=on") ? "" : "#EXT-X-STREAM-INF:BANDWIDTH=1000000,AUDIO=\"aac\",RESOLUTION=\(size)\nhttps://cdn.fixture/video.m3u8\n")
+                    text = audio + (url.host == "netmirror.fixture" && param("q").isEmpty && !cookie.contains("hd=on") ? "" : "#EXT-X-STREAM-INF:BANDWIDTH=1000000,AUDIO=\"aac\",RESOLUTION=\(size)\nhttps://cdn.fixture/video-\(size).m3u8\n")
                 } else { throw StreamFailure("Unexpected fixture path: " + path) }
             }
             let data = try text.map { Data($0.utf8) } ?? JSONSerialization.data(withJSONObject: json)
@@ -169,12 +169,16 @@ import FoundationNetworking
         try expect(film.provider == "NetMirror" && episode.provider == "NetMirror", "resolved provider identity")
         try expect(film.qualities.map(\.height) == [480, 720, 1080], "all HLS quality choices")
         try expect(film.qualities.first(where: { $0.height == 720 })?.master?.hasPrefix("#EXTM3U") == true, "selected quality retains complete audio master")
-        try expect(film.qualities.filter { $0.master != nil }.count == 1, "unused quality masters must not delay startup")
+        // Every quality's playlist loads alongside the starting one, so Auto can move between them.
+        try expect(film.qualities.allSatisfy { $0.master?.hasPrefix("#EXTM3U") == true }, "every quality master loaded together")
+        try expect((film.master ?? "").components(separatedBy: "\n").filter { $0.hasPrefix("#EXT-X-STREAM-INF:") }.count >= 2,
+                   "Auto playlist lists more than the starting quality")
         try expect(film.subtitles.first?.language == "en", "caption language inference")
         let counts = await server.counts(), snapshots = await server.snapshots()
         try expect(counts.0 == 1 && counts.2 == 1, "concurrent resolutions reuse one session")
         let reads = await server.masterCount()
-        try expect(reads == 2, "one root request per playback instead of fetching every quality")
+        // Two playbacks with three qualities each, all fetched together for Auto.
+        try expect(reads == 6, "every quality root read once per playback")
         let fhd = film.qualities.first { $0.height == 1080 }!
         try expect(fhd.headers["Cookie"] == "hd=on", "lazy first-party FHD root retains the HD preference without session credentials")
         var qualityRequest = URLRequest(url: fhd.url); qualityRequest.allHTTPHeaderFields = fhd.headers
@@ -299,6 +303,18 @@ import FoundationNetworking
         var mismatched = movie; mismatched.year = 2019
         let details = try StreamJSON(data: Data(#"{"title":"Seven","type":"m","year":"1995"}"#.utf8))
         try expect(!NetMirrorStreamProvider.matches(details, media: mismatched), "wrong year release rejected")
+        let low = "#EXTM3U\n#EXT-X-VERSION:3\n#EXT-X-MEDIA:TYPE=AUDIO,GROUP-ID=\"aud\",NAME=\"English\",LANGUAGE=\"en\",URI=\"a/en.m3u8\"\n#EXT-X-STREAM-INF:BANDWIDTH=600000,RESOLUTION=1280x720,AUDIO=\"aud\"\nv/720.m3u8\n"
+        let high = "#EXTM3U\n#EXT-X-MEDIA:TYPE=AUDIO,GROUP-ID=\"aud\",NAME=\"English\",LANGUAGE=\"en\",URI=\"a/en.m3u8\"\n#EXT-X-STREAM-INF:BANDWIDTH=1000000,RESOLUTION=1920x1080,AUDIO=\"aud\"\nv/1080.m3u8\n"
+        let combined = NetMirrorStreamProvider.combinedMaster([(URL(string: "https://cdn.fixture/720/root.m3u8")!, low),
+                                                               (URL(string: "https://cdn.fixture/1080/root.m3u8")!, high)])
+        let combinedLines = combined.components(separatedBy: "\n")
+        try expect(combinedLines.filter { $0.hasPrefix("#EXT-X-STREAM-INF:") }.count == 2, "combined playlist lists every quality")
+        try expect(combinedLines.filter { $0.hasPrefix("#EXT-X-MEDIA:") }.count == 1, "shared audio listed once")
+        try expect(combinedLines.contains("https://cdn.fixture/720/v/720.m3u8") && combinedLines.contains("https://cdn.fixture/1080/v/1080.m3u8"),
+                   "each quality resolved against its own root")
+        try expect(combinedLines.firstIndex(of: "https://cdn.fixture/720/v/720.m3u8")! < combinedLines.firstIndex(of: "https://cdn.fixture/1080/v/1080.m3u8")!,
+                   "starting quality listed first")
+        try expect(combinedLines.contains("#EXT-X-VERSION:3"), "first root's header kept")
         var abroad = movie; abroad.year = 1997
         try expect(NetMirrorStreamProvider.matches(details, media: abroad), "release two years apart accepted")
         try expect(!NetMirrorStreamProvider.matches(details, media: abroad, yearsOff: 0), "exact year preferred")

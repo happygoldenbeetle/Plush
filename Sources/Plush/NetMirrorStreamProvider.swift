@@ -487,17 +487,24 @@ actor NetMirrorStreamProvider {
         // Fetch the signed root while the session is available. Only public playback headers,
         // never the session cookie, travel to the CDN through the relay or downloader.
         var started = ContinuousClock.now
+        // Each quality is its own playlist here. The others load alongside the chosen one and go
+        // into one playlist with it, so Auto can move up to 1080p (and down) like other sources.
+        async let otherRoots = roots(for: qualities.filter { $0.height > 0 && $0.url != chosen.url }, catalog: catalog)
         let master = try await requestURL(chosen.url, catalog: catalog)
-        log("step signed playlist: \(Self.milliseconds(since: started)) ms")
+        let others = await otherRoots
+        log("step signed playlist: \(Self.milliseconds(since: started)) ms; \(others.count + 1) of \(qualities.filter { $0.height > 0 }.count) qualities")
         guard master.trimmingCharacters(in: .whitespacesAndNewlines).hasPrefix("#EXTM3U") else { throw Failure.session("signed root returned invalid HLS") }
         if (master.removingPercentEncoding ?? master).contains("unknown::") { throw Failure.session("placeholder in signed HLS") }
         // Only the selected quality blocks startup. Other complete roots load through the relay
         // on selection, including audio/captions, without two more network round trips before Play.
         var prepared: [StreamQuality] = []
         for var quality in qualities where quality.height > 0 && !prepared.contains(where: { $0.height == quality.height }) {
-            if quality.url == chosen.url { quality.master = master }
+            if quality.url == chosen.url { quality.master = master } else { quality.master = others[quality.url] }
             prepared.append(quality)
         }
+        let combined = Self.combinedMaster([(chosen.url, master)] + qualities.compactMap { quality in
+            others[quality.url].map { (quality.url, $0) }
+        })
         // The relay exposes up to three sidecars. Keep usable English dialogue among them.
         subtitles.sort { a, b in
             func rank(_ track: StreamSubtitle) -> Int {
@@ -506,7 +513,7 @@ actor NetMirrorStreamProvider {
             return rank(a) < rank(b)
         }
         let source = StreamSource(provider: "NetMirror", url: chosen.url, hls: true, headers: mediaHeaders,
-                                  master: master, subtitles: subtitles, qualities: prepared)
+                                  master: combined, subtitles: subtitles, qualities: prepared)
         started = ContinuousClock.now
         defer { log("step stream check: \(Self.milliseconds(since: started)) ms") }
         return try await verify(source)
@@ -523,6 +530,59 @@ actor NetMirrorStreamProvider {
     private var mediaHeaders: [String: String] {
         ["User-Agent": sessionUserAgent, "X-Requested-With": requestedWith,
          "Referer": origin.absoluteString + apiPrefix + "/home" + (apiPrefix == "/mobile" ? "?app=1" : ""), "Accept": "*/*"]
+    }
+
+    /// The other quality playlists, fetched together; one that fails or is a placeholder is left out.
+    private func roots(for qualities: [StreamQuality], catalog: Catalog) async -> [URL: String] {
+        await withTaskGroup(of: (URL, String?).self) { group in
+            for quality in qualities {
+                group.addTask {
+                    let text = try? await self.requestURL(quality.url, catalog: catalog)
+                    guard let text, text.trimmingCharacters(in: .whitespacesAndNewlines).hasPrefix("#EXTM3U"),
+                          text.contains("#EXT-X-STREAM-INF:"), !(text.removingPercentEncoding ?? text).contains("unknown::") else { return (quality.url, nil) }
+                    return (quality.url, text)
+                }
+            }
+            var found: [URL: String] = [:]
+            for await (url, text) in group { if let text { found[url] = text } }
+            return found
+        }
+    }
+
+    /// One playlist listing every quality's video, the first root's first. Addresses are made
+    /// absolute since each root sits at its own URL; audio and subtitle tracks are listed once.
+    static func combinedMaster(_ roots: [(base: URL, text: String)]) -> String {
+        guard roots.count > 1, let first = roots.first else { return roots.first?.text ?? "" }
+        var header: [String] = [], media: [String] = [], variants: [String] = []
+        var seenMedia: Set<String> = [], seenVariants: Set<String> = []
+        func absolute(_ uri: String, _ base: URL) -> String { URL(string: uri, relativeTo: base)?.absoluteString ?? uri }
+        for (base, text) in roots {
+            let lines = text.replacingOccurrences(of: "\r\n", with: "\n").components(separatedBy: "\n").map { $0.trimmingCharacters(in: .whitespaces) }
+            var index = 0
+            while index < lines.count {
+                let line = lines[index]
+                if line.hasPrefix("#EXT-X-MEDIA:") {
+                    var entry = line
+                    if let uri = StreamTools.capture(#"URI="([^"]+)""#, in: line) {
+                        entry = line.replacingOccurrences(of: "URI=\"\(uri)\"", with: "URI=\"\(absolute(uri, base))\"")
+                    }
+                    let key = ["TYPE", "GROUP-ID", "NAME", "LANGUAGE"].map { StreamTools.capture("\($0)=\"?([^\",]*)", in: line) ?? "" }.joined(separator: "|")
+                    if seenMedia.insert(key).inserted { media.append(entry) }
+                } else if line.hasPrefix("#EXT-X-STREAM-INF:") {
+                    var next = index + 1
+                    while next < lines.count, lines[next].isEmpty || lines[next].hasPrefix("#") { next += 1 }
+                    if next < lines.count {
+                        let uri = absolute(lines[next], base)
+                        if seenVariants.insert(uri).inserted { variants += [line, uri] }
+                    }
+                    index = next
+                } else if base == first.base, line.hasPrefix("#"), line != "#EXTM3U", !line.hasPrefix("#EXT-X-I-FRAME") {
+                    header.append(line)
+                }
+                index += 1
+            }
+        }
+        return (["#EXTM3U"] + header + media + variants).joined(separator: "\n") + "\n"
     }
 
     static func milliseconds(since start: ContinuousClock.Instant) -> Int {

@@ -172,7 +172,11 @@ struct PlaybackScreen: View {
     }
 
     private func selectSource(_ name: String) {
-        guard switchingSource == nil, name != playback?.provider else { return }
+        guard switchingSource == nil, name != playback?.provider else {
+            RemoteLog.info("sources", "\(request.title): picked \(name) but ignored (\(switchingSource.map { "already opening \($0)" } ?? "already playing it"))")
+            return
+        }
+        RemoteLog.info("sources", "\(request.title): picked \(name); opening it")
         switchingSource = name
     }
 
@@ -181,7 +185,12 @@ struct PlaybackScreen: View {
     private func switchSource(to name: String) async {
         do {
             let resolved = try await LocalPlayback.resolve(request, provider: name)
-            guard !Task.isCancelled, !closing, let previous = model else { resolved.stop(); return }
+            guard !Task.isCancelled, !closing, let previous = model else {
+                resolved.stop()
+                RemoteLog.info("sources", "\(request.title): switch to \(name) dropped (\(Task.isCancelled ? "cancelled" : closing ? "player closing" : "no player"))")
+                if !Task.isCancelled { switchingSource = nil }
+                return
+            }
             let position = previous.current
             let length = previous.duration
             let carried = previous.choices
@@ -202,7 +211,10 @@ struct PlaybackScreen: View {
             if playing { next.player.play() }
             RemoteLog.info("playback", "\(request.title): switched to \(resolved.provider) at \(String(format: "%.1f", position)) seconds")
         } catch {
-            guard !Task.isCancelled, !closing else { return }
+            guard !Task.isCancelled, !closing else {
+                RemoteLog.info("sources", "\(request.title): switch to \(name) stopped (\(Task.isCancelled ? "cancelled" : "player closing"))")
+                return
+            }
             availability.markMissing(name)
             switchFailure = "\(name) couldn't play this title or episode. The current source is still playing."
             RemoteLog.warning("playback", "\(request.title): couldn't switch to \(name)", details: error.localizedDescription)

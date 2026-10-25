@@ -1,6 +1,6 @@
 {
-  "build": 339,
-  "version": "1.0.339",
-  "notes": "NetMirror finds films listed a year or two off, like a later US release",
+  "build": 340,
+  "version": "1.0.340",
+  "notes": "NetMirror Auto can reach 1080p; MovieBox starts at 1080p on Wi-Fi; source picks are logged",
   "ipa": "com.spotify.client.ipa"
 }
