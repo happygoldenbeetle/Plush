@@ -5,9 +5,9 @@
 	<key>CFBundleDisplayName</key>
 	<string>Plush</string>
 	<key>CFBundleShortVersionString</key>
-	<string>1.0.321</string>
+	<string>1.0.322</string>
 	<key>CFBundleVersion</key>
-	<string>321</string>
+	<string>322</string>
 	<key>HGUpdateServer</key>
 	<string>http://192.168.1.2:8080</string>
 	<key>LSSupportsOpeningDocumentsInPlace</key>

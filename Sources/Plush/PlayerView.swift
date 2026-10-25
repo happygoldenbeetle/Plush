@@ -1026,6 +1026,9 @@ private struct PlayerSurface: UIViewRepresentable {
         return view
     }
     func updateUIView(_ view: PlayerLayerView, context: Context) {
+        // Switching source brings a new player into the same surface; without this the picture
+        // stayed on the old, stopped one while the new one's sound played.
+        if view.playerLayer.player !== player { view.playerLayer.player = player }
         view.playerLayer.videoGravity = fill ? .resizeAspectFill : .resizeAspect
     }
 }

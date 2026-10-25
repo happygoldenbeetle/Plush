@@ -1,6 +1,6 @@
 {
-  "build": 321,
-  "version": "1.0.321",
-  "notes": "Gear menu lists known sources straight away",
+  "build": 322,
+  "version": "1.0.322",
+  "notes": "Picture shows again after switching source",
   "ipa": "com.spotify.client.ipa"
 }
