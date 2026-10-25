@@ -1,6 +1,6 @@
 {
-  "build": 324,
-  "version": "1.0.324",
-  "notes": "Use Cloudflare NetMirror playlist reconstruction with automatic device fallback",
+  "build": 325,
+  "version": "1.0.325",
+  "notes": "Add user opened NetMirror verification with saved device sessions and existing playback fallback",
   "ipa": "com.spotify.client.ipa"
 }
