@@ -11,9 +11,32 @@ struct LocalPlayback: Sendable {
     var media: StreamMedia? = nil
     func stop() { relay?.stop() }
 
-    /// With a `provider`, only that source is tried and a download is skipped.
-    @MainActor static func resolve(_ request: PlaybackRequest, provider: String? = nil) async throws -> LocalPlayback {
+    /// The sources a title can be played from by name (not "Downloaded").
+    static let streamSources: Set<String> = ["NetMirror", "VixSrc", "MovieBox", "KissKH"]
+
+    /// With a `provider`, only that source is tried and a download is skipped. A `preferred` source
+    /// is tried first, briefly, and the usual order follows if it can't play the title.
+    @MainActor static func resolve(_ request: PlaybackRequest, provider: String? = nil, preferred: String? = nil) async throws -> LocalPlayback {
         if provider == nil, let offline = try await DownloadManager.shared.offlinePlayback(for: request) { return offline }
+        if provider == nil, let preferred, streamSources.contains(preferred) {
+            let started = ContinuousClock.now
+            do {
+                let found = try await withThrowingTaskGroup(of: LocalPlayback.self) { group in
+                    group.addTask { try await resolve(request, provider: preferred) }
+                    group.addTask { try await Task.sleep(for: .seconds(15)); throw StreamFailure() }
+                    defer { group.cancelAll() }
+                    guard let first = try await group.next() else { throw StreamFailure() }
+                    return first
+                }
+                RemoteLog.info("playback", "\(request.title): resumed from the remembered source, \(preferred)")
+                return found
+            } catch {
+                try Task.checkCancellation()
+                let wait = (ContinuousClock.now - started).formatted(.units(allowed: [.seconds], fractionalPart: .show(length: 1)))
+                RemoteLog.warning("playback", "\(request.title): remembered source \(preferred) couldn't play it after \(wait); trying the usual order",
+                                  details: error.localizedDescription)
+            }
+        }
         let (target, source) = try await resolveSource(request, provider: provider, allowLocalVerification: provider != nil)
         try Task.checkCancellation()
         let relay = try MediaRelay(source: source)

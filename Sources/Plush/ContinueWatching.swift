@@ -17,6 +17,8 @@ final class WatchProgress {
         let updated: Date
         /// The episode after one that was finished, not started yet.
         var upNext: Bool?
+        /// The source it last played from (NetMirror, VixSrc…), tried first when it's resumed.
+        var source: String?
 
         var id: String { item.id }
         var fraction: Double { duration > 0 ? min(max(position / duration, 0), 1) : 0 }
@@ -43,21 +45,24 @@ final class WatchProgress {
     /// Notes how far `request` has got. Under half a minute in doesn't count as started. Near the
     /// end it counts as watched, but only once the player closes (`final`), so the row isn't
     /// changed under a player that's still open over the credits.
-    func record(_ request: PlaybackRequest, position: Double, duration: Double, final: Bool) {
+    /// `source` is what's playing it; a download isn't a source to go back to, so the one already
+    /// noted is kept.
+    func record(_ request: PlaybackRequest, position: Double, duration: Double, final: Bool, source: String? = nil) {
         guard duration > 0, position.isFinite, duration.isFinite else { return }
+        let source = LocalPlayback.streamSources.contains(source ?? "") ? source : entry(for: request.item)?.source
         let finished = duration - position < max(duration * 0.05, 45)
         if finished {
-            if final { finish(request) }
+            if final { finish(request, source: source) }
             return
         }
         guard position >= 30 else { return }
         place(Entry(item: request.item, season: request.season, episode: request.episode,
-                    position: position, duration: duration, updated: .now))
+                    position: position, duration: duration, updated: .now, source: source))
     }
 
     /// A finished film goes to Watched. A finished episode queues the next one (which Play and the
     /// row then start); after the last episode out, the show goes to Watched.
-    private func finish(_ request: PlaybackRequest) {
+    private func finish(_ request: PlaybackRequest, source: String?) {
         let item = request.item
         guard let season = request.season, let episode = request.episode else {
             remove(item.id)
@@ -72,7 +77,7 @@ final class WatchProgress {
             }
             if let next {
                 place(Entry(item: item, season: next.season, episode: next.episode,
-                            position: 0, duration: 0, updated: .now, upNext: true))
+                            position: 0, duration: 0, updated: .now, upNext: true, source: source))
             } else {
                 remove(item.id)
                 MyList.shared.markWatched(item)

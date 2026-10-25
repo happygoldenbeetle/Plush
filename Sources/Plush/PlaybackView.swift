@@ -140,7 +140,7 @@ struct PlaybackScreen: View {
     }
     private func saveProgress(final: Bool) {
         guard let model, model.duration > 0 else { return }
-        WatchProgress.shared.record(request, position: model.current, duration: model.duration, final: final)
+        WatchProgress.shared.record(request, position: model.current, duration: model.duration, final: final, source: playback?.provider)
     }
 
     private func rotate() {
@@ -190,10 +190,10 @@ struct PlaybackScreen: View {
                 failure = message
                 RemoteLog.error("playback", "\(request.title): stopped while playing", details: message)
             }
-            saveProgress(final: false)
             previous.stop()
             playback?.stop()
             playback = resolved
+            saveProgress(final: false)
             model = next
             resumeFrom = position
             knownLength = length
@@ -231,7 +231,9 @@ struct PlaybackScreen: View {
         let started = ContinuousClock.now
         RemoteLog.info("playback", "Opening \(request.title); resume position \(String(format: "%.1f", resumeFrom)) seconds")
         do {
-            let resolved = try await LocalPlayback.resolve(request)
+            // A title carries on from the source it last played from; Try Again uses the usual order.
+            let remembered = attempt == 0 ? WatchProgress.shared.entry(for: request.item)?.source : nil
+            let resolved = try await LocalPlayback.resolve(request, preferred: remembered)
             guard !Task.isCancelled, !closing else {
                 resolved.stop()
                 RemoteLog.info("playback", "\(request.title): closed before it started")
