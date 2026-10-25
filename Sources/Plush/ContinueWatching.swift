@@ -163,6 +163,8 @@ struct ContinueWatchingRow: View {
             }
             .environment(\.playTitle) { playback = $0 }
             .fullScreenCover(item: $playback) { PlaybackScreen(request: $0) }
+            // These play straight from here, without a details page to get NetMirror ready.
+            .onAppear { NetMirrorVerification.shared.warmUp() }
         }
     }
 }

@@ -1,6 +1,6 @@
 {
-  "build": 333,
-  "version": "1.0.333",
-  "notes": "NetMirror gets ready while a show page is open, so Play starts sooner",
+  "build": 334,
+  "version": "1.0.334",
+  "notes": "NetMirror also gets ready when Continue Watching shows",
   "ipa": "com.spotify.client.ipa"
 }
