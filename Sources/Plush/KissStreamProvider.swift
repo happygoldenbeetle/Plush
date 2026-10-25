@@ -62,10 +62,17 @@ enum KissStreamProvider {
         let rules: WKContentRuleList
         if let cached = Self.rules { rules = cached }
         else {
-            guard let compiled = try await WKContentRuleListStore.default().compileContentRuleList(forIdentifier: "PlushTokensWithoutMedia-v1", encodedContentRuleList: #"""
+            // WebKit's url-filter has no alternation (a|b): a rule using it fails the whole list
+            // (WKError 6), so each media extension is its own rule.
+            guard let compiled = try await WKContentRuleListStore.default().compileContentRuleList(forIdentifier: "PlushTokensWithoutMedia-v2", encodedContentRuleList: #"""
             [
               {"trigger":{"url-filter":".*","resource-type":["media","image","font"]},"action":{"type":"block"}},
-              {"trigger":{"url-filter":".*\\.(m3u8|mp4|m4s|ts|mp3|aac)([?].*)?$"},"action":{"type":"block"}},
+              {"trigger":{"url-filter":"\\.m3u8([?].*)?$"},"action":{"type":"block"}},
+              {"trigger":{"url-filter":"\\.mp4([?].*)?$"},"action":{"type":"block"}},
+              {"trigger":{"url-filter":"\\.m4s([?].*)?$"},"action":{"type":"block"}},
+              {"trigger":{"url-filter":"\\.ts([?].*)?$"},"action":{"type":"block"}},
+              {"trigger":{"url-filter":"\\.mp3([?].*)?$"},"action":{"type":"block"}},
+              {"trigger":{"url-filter":"\\.aac([?].*)?$"},"action":{"type":"block"}},
               {"trigger":{"url-filter":"^https?://","unless-domain":["kisskh.co","*.kisskh.co","cloudflare.com","*.cloudflare.com"]},"action":{"type":"block"}}
             ]
             """#) else { throw StreamFailure("The provider could not be opened safely.") }
