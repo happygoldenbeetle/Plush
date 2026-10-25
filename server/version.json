@@ -1,6 +1,6 @@
 {
-  "build": 330,
-  "version": "1.0.330",
-  "notes": "Logs NetMirror's answers while waiting for the check",
+  "build": 331,
+  "version": "1.0.331",
+  "notes": "NetMirror only plays with a saved session, otherwise the next source starts; NetMirror step timings in logs",
   "ipa": "com.spotify.client.ipa"
 }

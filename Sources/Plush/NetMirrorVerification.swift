@@ -95,6 +95,7 @@ import Observation
         defer { resolving = false }
         do {
             if provider == nil || processFailed {
+                let started = ContinuousClock.now
                 stopBrowser()
                 let view = try await makeRoot()
                 guard saved.userAgent == agent else {
@@ -115,6 +116,7 @@ import Observation
                 }
                 try await park(view, site: site)
                 provider = makeProvider(site: site)
+                RemoteLog.info("netmirror", "step session page ready: \(NetMirrorStreamProvider.milliseconds(since: started)) ms")
             }
             let result = try await provider?.resolveBrowserSession(media)
             if await provider?.hasBrowserSession() != true { readyUntil = nil; acceptedSession = nil }

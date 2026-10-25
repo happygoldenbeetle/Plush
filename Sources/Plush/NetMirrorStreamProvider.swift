@@ -14,6 +14,12 @@ actor NetMirrorStreamProvider {
         #else
         return nil
         #endif
+    }, verifiedReady: {
+        #if canImport(WebKit) && canImport(UIKit)
+        return await MainActor.run { (NetMirrorVerification.shared.readyUntil ?? .distantPast) > .now }
+        #else
+        return false
+        #endif
     })
     static let userAgent = "Mozilla/5.0 (Linux; Android 12; RMX2117 Build/SP1A.210812.016; wv) AppleWebKit/537.36 (KHTML, like Gecko) Version/4.0 Chrome/147.0.7727.55 Mobile Safari/537.36 /OS.Gatu v3.0"
     private static let appID = "app.netmirror.netmirrornew"
@@ -26,6 +32,7 @@ actor NetMirrorStreamProvider {
     private let broker: @Sendable () async -> Data?
     private let reconstructed: NetMirrorCDNProvider?
     private let verifiedResolve: (@Sendable (StreamMedia) async throws -> StreamSource?)?
+    private let verifiedReady: (@Sendable () async -> Bool)?
     private let sessionUserAgent: String
     private let requestedWith: String
     private var brokerRetryAt = Date.distantPast
@@ -48,6 +55,7 @@ actor NetMirrorStreamProvider {
          broker: @escaping @Sendable () async -> Data? = { nil },
          reconstructed: NetMirrorCDNProvider? = nil,
          verifiedResolve: (@Sendable (StreamMedia) async throws -> StreamSource?)? = nil,
+         verifiedReady: (@Sendable () async -> Bool)? = nil,
          sessionUserAgent: String = NetMirrorStreamProvider.userAgent,
          requestedWith: String = "app.netmirror.netmirrornew",
          load: @escaping HTTPTransport = { try await StreamHTTP.load($0, limit: $1, followRedirects: $2) },
@@ -57,7 +65,7 @@ actor NetMirrorStreamProvider {
         self.store = store
         self.broker = broker
         self.reconstructed = reconstructed
-        self.verifiedResolve = verifiedResolve
+        self.verifiedResolve = verifiedResolve; self.verifiedReady = verifiedReady
         self.sessionUserAgent = sessionUserAgent; self.requestedWith = requestedWith
         self.brokerRetryDelay = brokerRetryDelay
     }
@@ -97,12 +105,19 @@ actor NetMirrorStreamProvider {
     }
 
     func resolve(_ media: StreamMedia, allowLocalVerification: Bool = true) async throws -> StreamSource {
+        // Playback only uses a session verified in Settings. Without one NetMirror is skipped
+        // straight away so the next source starts, instead of rebuilding the stream.
+        if let verifiedResolve {
+            let started = ContinuousClock.now
+            guard let source = try await verifiedResolve(media) else {
+                log("\(media.title): no saved session; skipping NetMirror")
+                throw StreamFailure("NetMirror needs verifying in Settings. Trying another source.")
+            }
+            log("\(media.title): source ready in \(Self.milliseconds(since: started)) ms; qualities \(source.qualities.map(\.height))")
+            return source
+        }
         if let reconstructed {
-            let source: StreamSource
-            if let verifiedResolve {
-                source = try await Self.firstWorking(browser: { try await verifiedResolve(media) },
-                    fallback: { try await reconstructed.resolve(media) })
-            } else { source = try await reconstructed.resolve(media) }
+            let source = try await reconstructed.resolve(media)
             log("\(media.title): source ready; qualities \(source.qualities.map(\.height))")
             return source
         }
@@ -316,6 +331,8 @@ actor NetMirrorStreamProvider {
     /// Whether NetMirror has this film or episode: the same search and matching as playback, without
     /// fetching its playlist. Never waits for verification on the phone; throws when it can't tell.
     func isAvailable(_ media: StreamMedia) async throws -> Bool {
+        // Without a saved session playback skips NetMirror, so the Source menu shouldn't offer it.
+        if let verifiedReady, !(await verifiedReady()) { return false }
         if let reconstructed { return try await reconstructed.isAvailable(media) }
         do { try await ensureSession(allowLocalVerification: false) }
         catch Failure.preparing {
@@ -430,7 +447,9 @@ actor NetMirrorStreamProvider {
         guard let chosen = qualities.last(where: { $0.height <= 720 }) ?? qualities.first else { throw StreamFailure() }
         // Fetch the signed root while the session is available. Only public playback headers,
         // never the session cookie, travel to the CDN through the relay or downloader.
+        var started = ContinuousClock.now
         let master = try await requestURL(chosen.url, catalog: catalog)
+        log("step signed playlist: \(Self.milliseconds(since: started)) ms")
         guard master.trimmingCharacters(in: .whitespacesAndNewlines).hasPrefix("#EXTM3U") else { throw Failure.session("signed root returned invalid HLS") }
         if (master.removingPercentEncoding ?? master).contains("unknown::") { throw Failure.session("placeholder in signed HLS") }
         // Only the selected quality blocks startup. Other complete roots load through the relay
@@ -449,6 +468,8 @@ actor NetMirrorStreamProvider {
         }
         let source = StreamSource(provider: "NetMirror", url: chosen.url, hls: true, headers: mediaHeaders,
                                   master: master, subtitles: subtitles, qualities: prepared)
+        started = ContinuousClock.now
+        defer { log("step stream check: \(Self.milliseconds(since: started)) ms") }
         return try await verify(source)
     }
 
@@ -465,7 +486,14 @@ actor NetMirrorStreamProvider {
          "Referer": origin.absoluteString + apiPrefix + "/home" + (apiPrefix == "/mobile" ? "?app=1" : ""), "Accept": "*/*"]
     }
 
+    static func milliseconds(since start: ContinuousClock.Instant) -> Int {
+        let elapsed = ContinuousClock.now - start
+        return Int(elapsed.components.seconds * 1000 + elapsed.components.attoseconds / 1_000_000_000_000_000)
+    }
+
     private func json(_ path: String, params: [String: String], catalog: Catalog) async throws -> StreamJSON {
+        let started = ContinuousClock.now
+        defer { log("step \(path): \(Self.milliseconds(since: started)) ms") }
         let body = try await request(path, params: params.merging(["t": String(Int(Date.now.timeIntervalSince1970)),
                                                                  "tm": String(Int(Date.now.timeIntervalSince1970))]) { a, _ in a }, catalog: catalog)
         guard let data = body.data(using: .utf8), let result = try? StreamJSON(data: data) else { throw Failure.session("catalog returned invalid JSON") }
