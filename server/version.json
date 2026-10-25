@@ -1,6 +1,6 @@
 {
-  "build": 340,
-  "version": "1.0.340",
-  "notes": "NetMirror Auto can reach 1080p; MovieBox starts at 1080p on Wi-Fi; source picks are logged",
+  "build": 341,
+  "version": "1.0.341",
+  "notes": "Downloads come from the source with the highest bitrate",
   "ipa": "com.spotify.client.ipa"
 }
