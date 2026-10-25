@@ -10,6 +10,7 @@ import Observation
     private(set) var working = false
     private(set) var message = "Complete NetMirror's check to save a session on this device."
     private(set) var readyUntil: Date?
+    private(set) var pageLoading = false
     private var root: WKWebView?
     private var challenge: WKWebView?
     private var policy = NetMirrorVerificationPolicy()
@@ -23,6 +24,8 @@ import Observation
     private var processFailed = false
     private var rootIsQuiet = false
     private var stage = "opening"
+    private var loadFailure: BrowserProblem?
+    private struct BrowserProblem: Error { let message: String }
     private static let sample = StreamMedia(type: "movie", id: 807, title: "Se7en", aliases: ["Seven"],
         year: 1995, language: "en", countries: [], anime: false, season: 1, episode: 1)
 
@@ -57,8 +60,9 @@ import Observation
                 guard self.attempt == ticket else { return }
                 self.working = false
                 self.stopBrowser()
-                self.message = error is CancellationError ? "Verification canceled." :
+                self.message = (error as? BrowserProblem)?.message ?? (error is CancellationError ? "Verification canceled." :
                     "NetMirror did not confirm a playable session. You can retry. Other playback sources remain available."
+                )
                 RemoteLog.info("netmirror", "Device browser verification ended during \(self.stage); no session accepted")
             }
         }
@@ -66,6 +70,7 @@ import Observation
 
     func cancel() {
         guard working else { return }
+        RemoteLog.info("netmirror", "Device browser verification canceled during \(stage)")
         attempt = UUID()
         job?.cancel(); job = nil
         working = false
@@ -77,7 +82,8 @@ import Observation
     func resolveIfReady(_ media: StreamMedia) async throws -> StreamSource? {
         guard !working, !resolving else { return nil }
         guard let data = NetMirrorSessionStore.browser.read() ?? acceptedSession,
-              let saved = try? JSONDecoder().decode(NetMirrorBrowserSession.self, from: data), saved.usable() else {
+              let saved = try? JSONDecoder().decode(NetMirrorBrowserSession.self, from: data), saved.usable(),
+              let origin = URL(string: saved.origin), let site = NetMirrorBrowserSite.matching(origin) else {
             readyUntil = nil; acceptedSession = nil
             return nil
         }
@@ -97,14 +103,14 @@ import Observation
                 let current = await view.configuration.websiteDataStore.httpCookieStore.allCookies()
                 let savedToken = saved.cookies.first { $0.name == "t_hash_t" }?.value
                 guard current.contains(where: { $0.name == "t_hash_t" && $0.value == savedToken && !$0.value.isEmpty &&
-                    $0.domain.trimmingCharacters(in: CharacterSet(charactersIn: ".")) == "net52.cc" &&
+                    $0.domain.trimmingCharacters(in: CharacterSet(charactersIn: ".")) == site.origin.host &&
                     ($0.expiresDate == nil || $0.expiresDate! > .now) }) else {
                     NetMirrorSessionStore.browser.write(nil); readyUntil = nil; acceptedSession = nil
                     stopBrowser()
                     return nil
                 }
-                try await park(view)
-                provider = makeProvider()
+                try await park(view, site: site)
+                provider = makeProvider(site: site)
             }
             let result = try await provider?.resolveBrowserSession(media)
             if await provider?.hasBrowserSession() != true { readyUntil = nil; acceptedSession = nil }
@@ -120,7 +126,9 @@ import Observation
 
     private func check(_ ticket: UUID) throws {
         try Task.checkCancellation()
-        guard attempt == ticket, !processFailed else { throw CancellationError() }
+        guard attempt == ticket else { throw CancellationError() }
+        if let loadFailure { throw loadFailure }
+        guard !processFailed else { throw BrowserProblem(message: "The verification browser stopped. Please retry.") }
     }
 
     private func makeRoot() async throws -> WKWebView {
@@ -133,6 +141,7 @@ import Observation
         view.navigationDelegate = self; view.uiDelegate = self
         view.allowsLinkPreview = false
         root = view; processFailed = false
+        loadFailure = nil
         rootIsQuiet = false
         let actual = try await view.evaluateJavaScript("navigator.userAgent") as? String
         try Task.checkCancellation()
@@ -148,14 +157,40 @@ import Observation
         try check(ticket)
         browser = view
         stage = "home page"
+        RemoteLog.info("netmirror", "Loading device verification home with iPhone WebKit identity")
         var home = URLRequest(url: URL(string: "https://net52.cc/mobile/home?app=1")!)
         home.setValue("", forHTTPHeaderField: "X-Requested-With")
+        home.timeoutInterval = 30
         view.load(home)
         let deadline = Date.now.addingTimeInterval(180)
         var hash = ""
         while Date.now < deadline {
             try check(ticket)
-            if !view.isLoading, let html = try? await view.evaluateJavaScript("document.documentElement.outerHTML") as? String,
+            let document = (try? await view.evaluateJavaScript("({origin: location.origin, ready: document.readyState, title: document.title})")) as? [String: String]
+            // A usable document can precede completion of slow advertising subresources.
+            let documentReady = ["interactive", "complete"].contains(document?["ready"] ?? "")
+            // The provider redirects iPhones to net77.cc. Its web session is issued by the
+            // website after the visible check, and must use that origin's API and cookies.
+            if documentReady, document?["origin"] == NetMirrorBrowserSite.web.origin.absoluteString {
+                if stage != "iPhone web verification" {
+                    stage = "iPhone web verification"
+                    message = "Complete NetMirror's iPhone browser check below."
+                    RemoteLog.info("netmirror", "Following provider iPhone redirect to net77.cc verification")
+                }
+                let cookies = await view.configuration.websiteDataStore.httpCookieStore.allCookies()
+                let title = document?["title"] ?? ""
+                if cookies.contains(where: { $0.name == "t_hash_t" && !$0.value.isEmpty &&
+                    $0.domain.trimmingCharacters(in: CharacterSet(charactersIn: ".")) == "net77.cc" &&
+                    ($0.expiresDate == nil || $0.expiresDate! > .now) }),
+                    !title.localizedCaseInsensitiveContains("just a moment") {
+                    try await accept(view, site: .web, ticket: ticket)
+                    return
+                }
+                try await Task.sleep(for: .seconds(1))
+                continue
+            }
+            if documentReady, document?["origin"] == NetMirrorBrowserSite.mobile.origin.absoluteString,
+               let html = try? await view.evaluateJavaScript("document.documentElement.outerHTML") as? String,
                let found = StreamTools.capture(#"data-addhash\s*=\s*["']([^"']+)"#, in: html),
                let query = StreamTools.capture(#"\bQury\s*=\s*["']([^"']+)"#, in: html),
                let server = StreamTools.capture(#"\bVsite2\s*=\s*["']([^"']+)"#, in: html),
@@ -171,7 +206,7 @@ import Observation
             }
             try await Task.sleep(for: .seconds(1))
         }
-        guard !hash.isEmpty else { throw StreamFailure() }
+        guard !hash.isEmpty else { throw BrowserProblem(message: "NetMirror did not finish loading its verification page. Check your connection and try again.") }
         message = "Complete the check below. Waiting for NetMirror to confirm it."
         var accepted = false
         while Date.now < deadline {
@@ -190,24 +225,28 @@ import Observation
             accepted = true
             break
         }
-        guard accepted else { throw StreamFailure() }
+        guard accepted else { throw BrowserProblem(message: "NetMirror did not confirm the check before it timed out. You can try again.") }
+        try await accept(view, site: .mobile, ticket: ticket)
+    }
+
+    private func accept(_ view: WKWebView, site: NetMirrorBrowserSite, ticket: UUID) async throws {
         try check(ticket)
         if let challenge { retire(challenge) }
         challenge = nil; browser = nil
         message = "Checking the issued session with a real playlist and video sample."
         stage = "playback validation"
-        try await park(view) // End the website's ad timers before accepting any session.
+        try await park(view, site: site) // End the website's ad timers before accepting any session.
         try check(ticket)
         let cookies = await view.configuration.websiteDataStore.httpCookieStore.allCookies()
         guard let token = cookies.first(where: { $0.name == "t_hash_t" && !$0.value.isEmpty &&
-            $0.domain.trimmingCharacters(in: CharacterSet(charactersIn: ".")) == "net52.cc" }) else { throw StreamFailure() }
+            $0.domain.trimmingCharacters(in: CharacterSet(charactersIn: ".")) == site.origin.host }) else { throw StreamFailure() }
         let expires = min(token.expiresDate ?? .now.addingTimeInterval(12 * 3600), .now.addingTimeInterval(12 * 3600))
-        let snapshot = NetMirrorBrowserSession(origin: "https://net52.cc", userAgent: agent, expires: expires,
-            cookies: cookies.filter { $0.domain.trimmingCharacters(in: CharacterSet(charactersIn: ".")) == "net52.cc" }.map {
+        let snapshot = NetMirrorBrowserSession(origin: site.origin.absoluteString, userAgent: agent, expires: expires,
+            cookies: cookies.filter { $0.domain.trimmingCharacters(in: CharacterSet(charactersIn: ".")) == site.origin.host }.map {
                 .init(name: $0.name, value: $0.value, domain: $0.domain, path: $0.path, secure: $0.isSecure, expires: $0.expiresDate)
             })
         guard snapshot.usable() else { throw StreamFailure() }
-        let candidate = makeProvider()
+        let candidate = makeProvider(site: site)
         let data = try JSONEncoder().encode(snapshot)
         _ = try await candidate.acceptBrowserSession(data, checking: Self.sample)
         try check(ticket)
@@ -232,11 +271,11 @@ import Observation
         view.load(request)
     }
 
-    private func park(_ view: WKWebView) async throws {
+    private func park(_ view: WKWebView, site: NetMirrorBrowserSite) async throws {
         // A JSON document keeps the first party origin and cookies, without home page ad scripts.
         view.stopLoading()
         rootIsQuiet = false
-        var request = URLRequest(url: try StreamTools.url("https://net52.cc/mobile/playlist.php", ["id": "950149",
+        var request = URLRequest(url: try StreamTools.url(site.origin.absoluteString + site.playlistPath, ["id": "950149",
             "t": String(Int(Date.now.timeIntervalSince1970))]))
         request.setValue("", forHTTPHeaderField: "X-Requested-With")
         view.load(request)
@@ -244,7 +283,8 @@ import Observation
         repeat {
             try Task.checkCancellation()
             try await Task.sleep(for: .milliseconds(100))
-            if !view.isLoading, view.url?.host == "net52.cc", view.url?.path == "/mobile/playlist.php" {
+            if let loadFailure { throw loadFailure }
+            if !view.isLoading, view.url?.host == site.origin.host, view.url?.path == site.playlistPath {
                 // A challenge HTML response must never remain running invisibly.
                 let contentType = try await view.evaluateJavaScript("document.contentType") as? String ?? ""
                 guard !contentType.lowercased().contains("html") else { throw StreamFailure() }
@@ -255,10 +295,10 @@ import Observation
         throw StreamFailure()
     }
 
-    private func makeProvider() -> NetMirrorStreamProvider {
-        NetMirrorStreamProvider(store: .browser, sessionUserAgent: agent, requestedWith: "", load: { [weak self] request, limit, follow in
+    private func makeProvider(site: NetMirrorBrowserSite) -> NetMirrorStreamProvider {
+        NetMirrorStreamProvider(origin: site.origin, apiPrefix: site.apiPrefix, store: .browser, sessionUserAgent: agent, requestedWith: "", load: { [weak self] request, limit, follow in
             guard let url = request.url else { throw StreamFailure() }
-            if url.host == "net52.cc" {
+            if url.host == site.origin.host {
                 guard let self else { throw StreamFailure() }
                 return try await self.fetch(request, limit: limit)
             }
@@ -268,7 +308,8 @@ import Observation
     }
 
     private func fetch(_ request: URLRequest, limit: Int) async throws -> (Data, HTTPURLResponse) {
-        guard let url = request.url, NetMirrorVerificationPolicy.permitsMetadata(url), let view = root else { throw StreamFailure() }
+        guard let url = request.url, NetMirrorVerificationPolicy.permitsMetadata(url),
+              let site = NetMirrorBrowserSite.matching(url), let view = root, view.url?.host == url.host else { throw StreamFailure() }
         while requestBusy { try await Task.sleep(for: .milliseconds(20)) }
         try Task.checkCancellation()
         requestBusy = true
@@ -279,7 +320,7 @@ import Observation
             let parts = pair.trimmingCharacters(in: .whitespaces).split(separator: "=", maxSplits: 1).map(String.init)
             guard parts.count == 2, (parts[0] == "ott" && ["nf", "pv", "hs"].contains(parts[1])) ||
                 (parts[0] == "hd" && parts[1] == "on") else { continue }
-            if let cookie = HTTPCookie(properties: [.name: parts[0], .value: parts[1], .domain: ".net52.cc", .path: "/", .secure: "TRUE"]) {
+            if let cookie = HTTPCookie(properties: [.name: parts[0], .value: parts[1], .domain: "." + site.origin.host!, .path: "/", .secure: "TRUE"]) {
                 await view.configuration.websiteDataStore.httpCookieStore.setCookie(cookie)
             }
         }
@@ -289,7 +330,7 @@ import Observation
         do {
             result = try await view.callAsyncJavaScript(Self.fetchScript, arguments: ["url": url.absoluteString,
                 "method": request.httpMethod ?? "GET", "body": request.httpBody.flatMap { String(data: $0, encoding: .utf8) } ?? "",
-                "headers": headers, "limit": min(limit, 512 * 1024)], in: nil, contentWorld: .page) as Any
+                "headers": headers, "referrer": site.home.absoluteString, "limit": min(limit, 512 * 1024)], in: nil, contentWorld: .page) as Any
         } catch {
             try Task.checkCancellation()
             throw StreamFailure("The video source could not be reached.")
@@ -310,7 +351,7 @@ import Observation
         try {
             const response = await fetch(url, {method, headers, body: method === 'POST' ? body : undefined,
                 credentials: 'include', cache: 'no-store', redirect: 'error', signal: controller.signal,
-                referrer: 'https://net52.cc/mobile/home?app=1'});
+                referrer});
             const reader = response.body.getReader();
             const decoder = new TextDecoder(); let text = ''; let count = 0;
             while (true) {
@@ -330,6 +371,7 @@ import Observation
             view.removeFromSuperview()
         }
         root = nil; challenge = nil; browser = nil
+        pageLoading = false
         provider = nil; rootIsQuiet = false
         policy = NetMirrorVerificationPolicy()
     }
@@ -346,8 +388,12 @@ import Observation
         guard let url = action.request.url else { decisionHandler(.cancel); return }
         if action.targetFrame != nil && url.absoluteString == "about:blank" { decisionHandler(.allow); return }
         let main = action.targetFrame?.isMainFrame ?? true
-        guard policy.permits(url, mainFrame: main) else { decisionHandler(.cancel); return }
-        if !working && (webView !== root || (main && url.path != "/mobile/playlist.php")) {
+        guard policy.permits(url, mainFrame: main) else {
+            if main { RemoteLog.info("netmirror", "Blocked browser navigation outside verification routes") }
+            decisionHandler(.cancel); return
+        }
+        let parking = NetMirrorBrowserSite.matching(url).map { url.path == $0.playlistPath } ?? false
+        if !working && (webView !== root || (main && !parking)) {
             decisionHandler(.cancel); return
         }
         // target=_blank never escapes into another app. Only the expected challenge may appear.
@@ -356,6 +402,56 @@ import Observation
             decisionHandler(.cancel); return
         }
         decisionHandler(.allow)
+    }
+
+    private func locationLabel(_ view: WKWebView) -> String {
+        guard let url = view.url else { return "initial page" }
+        if let site = NetMirrorBrowserSite.matching(url) { return site == .web ? "iPhone web site" : "mobile site" }
+        return "verification host"
+    }
+
+    func webView(_ webView: WKWebView, didStartProvisionalNavigation navigation: WKNavigation!) {
+        guard webView === root || webView === challenge else { return }
+        if webView === browser { pageLoading = true }
+    }
+
+    func webView(_ webView: WKWebView, didFinish navigation: WKNavigation!) {
+        guard webView === root || webView === challenge else { return }
+        if webView === browser { pageLoading = false }
+        RemoteLog.info("netmirror", "Browser document loaded at \(locationLabel(webView))")
+    }
+
+    func webView(_ webView: WKWebView, decidePolicyFor response: WKNavigationResponse,
+                 decisionHandler: @escaping @MainActor @Sendable (WKNavigationResponsePolicy) -> Void) {
+        if response.isForMainFrame, let http = response.response as? HTTPURLResponse,
+           webView === root || webView === challenge {
+            // A 403 can contain the real human challenge and must remain visible.
+            RemoteLog.info("netmirror", "Browser main document HTTP \(http.statusCode) at \(locationLabel(webView))")
+            if http.statusCode == 404 || http.statusCode >= 500 {
+                loadFailure = BrowserProblem(message: "NetMirror's verification page returned HTTP \(http.statusCode). Try again later.")
+            }
+        }
+        decisionHandler(.allow)
+    }
+
+    private func navigationFailed(_ view: WKWebView, error: any Error) {
+        guard view === root || view === challenge else { return }
+        let error = error as NSError
+        guard !(error.domain == NSURLErrorDomain && error.code == NSURLErrorCancelled),
+              !(error.domain == "WebKitErrorDomain" && error.code == 102) else { return }
+        let kind = error.domain == NSURLErrorDomain ? "network" : "browser"
+        loadFailure = BrowserProblem(message: "NetMirror's page could not load (\(kind) error \(error.code)). Check your connection and retry.")
+        pageLoading = false
+        // NSError descriptions and userInfo can contain complete URLs. Log only the category/code.
+        RemoteLog.error("netmirror", "Verification \(kind) error \(error.code) at \(locationLabel(view))")
+    }
+
+    func webView(_ webView: WKWebView, didFailProvisionalNavigation navigation: WKNavigation!, withError error: any Error) {
+        navigationFailed(webView, error: error)
+    }
+
+    func webView(_ webView: WKWebView, didFail navigation: WKNavigation!, withError error: any Error) {
+        navigationFailed(webView, error: error)
     }
 
     func webView(_ webView: WKWebView, createWebViewWith configuration: WKWebViewConfiguration,
@@ -369,6 +465,8 @@ import Observation
         guard webView === root || webView === challenge else { return }
         processFailed = true
         provider = nil
+        loadFailure = BrowserProblem(message: "The verification browser stopped. Please retry.")
+        RemoteLog.error("netmirror", "Verification web content process terminated")
     }
 
     func webView(_ webView: WKWebView, runJavaScriptAlertPanelWithMessage message: String,
@@ -389,6 +487,7 @@ struct NetMirrorVerificationView: View {
         NavigationStack {
             VStack(spacing: 16) {
                 Text(session.message).font(.callout).padding(.horizontal)
+                if session.pageLoading { ProgressView().accessibilityLabel("Loading verification page") }
                 if let browser = session.browser {
                     NetMirrorBrowserView(browser: browser)
                 } else {

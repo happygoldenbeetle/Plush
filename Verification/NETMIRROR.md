@@ -15,12 +15,29 @@ flushes Android cookies to persistent storage. The APK was not executed on Andro
 inspection does not prove its current runtime success.
 
 Plush uses the corresponding WebKit behavior: the actual iPhone WebKit identity, persistent
-website storage, and native access to HttpOnly cookies. It opens the page-provided verification
-host inside the sheet, permits Cloudflare's required challenge frames, and polls the same
-first party verification endpoint. New windows and navigation to advertising domains or external
+website storage, and native access to HttpOnly cookies. On the Android mobile route it opens
+the page-provided verification host inside the sheet and polls the first party endpoint. On the
+iPhone route it follows the provider's web verification redirects inside the same sheet, watches
+for the issued web session cookie, and validates using that origin's web API. Cloudflare's required
+challenge frames remain permitted. New windows and navigation to advertising domains or external
 apps are canceled. There is no Safari presentation or external URL opening in this flow.
 
-An `All Done` response and `t_hash_t` are not sufficient for success. A fresh candidate must
+Build 325 showed a blank verification view on the physical iPhone. Its logs did not record
+navigation errors. A fresh bounded HTTP check on October 25 found that an iPhone user agent
+received `net52.cc/mobile/home` -> `net77.cc/` -> `net77.cc/login_<address>` -> `net77.cc/verify2`
+(Cloudflare challenge), while the Android APK user agent received the mobile bootstrap directly.
+Build 325's navigation guard canceled the web redirect, and its session adapter assumed the mobile
+API prefix. The correction admits only the required web routes and uses the web origin's own
+cookies, referrer, and `/search.php`, `/post.php`, `/episodes.php`, `/playlist.php`, and `/hls/`
+endpoints. Cookies never transfer between the mobile and web origins. Anonymous web API responses
+confirmed search/playlist shapes and placeholder streams; those are not authenticated playback proof.
+
+Navigation callbacks now report sanitized HTTP status and network/browser error codes, with no
+full URLs, login addresses, cookies, or query strings. Load failures display an error instead of
+waiting silently for the overall human verification timeout. A loading indicator accompanies
+page navigation. The existing ad navigation restrictions remain in force.
+
+An `All Done` response on mobile or an issued web `t_hash_t` are not sufficient for success. A fresh candidate must
 resolve Se7en (1995) through exact title/year matching, obtain a genuine signed HLS root with
 no placeholder links, and pass the existing bounded video validation before replacing the saved
 session. The last accepted snapshot is kept if a new candidate fails. Snapshots use a separate
@@ -60,7 +77,7 @@ reuses an unexpired session, and expiry/rejection preserves automatic playback f
 bash build.sh
 ```
 
-Fixtures cover navigation restrictions, required challenge frames, browser identity, persistence
+Fixtures cover iPhone verification redirects, web API prefixes and cookie isolation, navigation restrictions, required challenge frames, browser identity, persistence
 only after playable validation, restart reuse without bootstrap, rejected/expired candidates,
 preservation of the last accepted snapshot, session rejection without renewal, secret-free player
 headers, the browser/reconstruction race, failure isolation, and cancellation. WebKit rendering

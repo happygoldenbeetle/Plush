@@ -84,6 +84,10 @@ import FoundationNetworking
         _ = try await provider(webServer, webCache, site: .web).resolveBrowserSession(media)
         let webReads = await webServer.count()
         try check(webReads == 8 && webCache.value != nil, "web signed HLS validation and reuse without mobile endpoints")
+        do {
+            _ = try await provider(Server(), Cache()).acceptBrowserSession(webData, checking: media)
+            throw StreamFailure("Accepted another origin")
+        } catch let failure as StreamFailure { try check(failure.message != "Accepted another origin", "never import a web cookie into mobile origin") }
 
         let cache = Cache(), server = Server(), client = provider(server, cache)
         let absent = try await client.resolveBrowserSession(media)
