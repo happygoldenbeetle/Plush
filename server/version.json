@@ -1,6 +1,6 @@
 {
-  "build": 328,
-  "version": "1.0.328",
-  "notes": "Lets the NetMirror login button open its page",
+  "build": 329,
+  "version": "1.0.329",
+  "notes": "NetMirror sign-in pages can be allowed from the laptop",
   "ipa": "com.spotify.client.ipa"
 }

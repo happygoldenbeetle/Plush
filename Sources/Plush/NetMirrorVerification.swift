@@ -13,6 +13,8 @@ import Observation
     private(set) var pageLoading = false
     private var root: WKWebView?
     private var challenge: WKWebView?
+    /// A sign-in window opened by the page, only for a page on the laptop's extra list.
+    private var popup: WKWebView?
     private var policy = NetMirrorVerificationPolicy()
     private var agent = ""
     private var provider: NetMirrorStreamProvider?
@@ -50,6 +52,8 @@ import Observation
         job = Task { [weak self] in
             guard let self else { return }
             do {
+                self.policy.extra = await Self.extraPages()
+                try self.check(ticket)
                 try await self.verify(ticket)
                 try self.check(ticket)
                 self.working = false
@@ -231,8 +235,8 @@ import Observation
 
     private func accept(_ view: WKWebView, site: NetMirrorBrowserSite, ticket: UUID) async throws {
         try check(ticket)
-        if let challenge { retire(challenge) }
-        challenge = nil; browser = nil
+        for view in [challenge, popup].compactMap({ $0 }) { retire(view) }
+        challenge = nil; popup = nil; browser = nil
         message = "Checking the issued session with a real playlist and video sample."
         stage = "playback validation"
         try await park(view, site: site) // End the website's ad timers before accepting any session.
@@ -366,11 +370,11 @@ import Observation
         """#
 
     private func stopBrowser() {
-        for view in [root, challenge].compactMap({ $0 }) {
+        for view in [root, challenge, popup].compactMap({ $0 }) {
             retire(view)
             view.removeFromSuperview()
         }
-        root = nil; challenge = nil; browser = nil
+        root = nil; challenge = nil; popup = nil; browser = nil
         pageLoading = false
         provider = nil; rootIsQuiet = false
         policy = NetMirrorVerificationPolicy()
@@ -405,6 +409,29 @@ import Observation
         decisionHandler(.allow)
     }
 
+    /// Pages the laptop's update server adds to the allowlist, so trying a new one needs no build.
+    /// Away from the laptop the last list it gave is reused.
+    private static func extraPages() async -> [URL] {
+        struct List: Codable { var pages: [String] }
+        let key = "NetMirrorExtraPages"
+        let address = UserDefaults.standard.string(forKey: UpdateService.serverKey)
+            ?? Bundle.main.object(forInfoDictionaryKey: "HGUpdateServer") as? String
+        var list = UserDefaults.standard.data(forKey: key).flatMap { try? JSONDecoder().decode(List.self, from: $0) }
+        if let server = address.flatMap(URL.init(string:)) {
+            let request = URLRequest(url: server.appending(path: "netmirror-allow.json"),
+                                     cachePolicy: .reloadIgnoringLocalCacheData, timeoutInterval: 3)
+            if let (data, response) = try? await URLSession.shared.data(for: request),
+               (response as? HTTPURLResponse)?.statusCode == 200,
+               let fresh = try? JSONDecoder().decode(List.self, from: data) {
+                list = fresh
+                UserDefaults.standard.set(data, forKey: key)
+            }
+        }
+        let pages = (list?.pages ?? []).compactMap(URL.init(string:)).filter { $0.scheme == "https" && $0.host != nil }
+        RemoteLog.info("netmirror", "Extra allowed pages: \(pages.isEmpty ? "none" : pages.map(destination).joined(separator: ", "))")
+        return pages
+    }
+
     /// Host and path only: queries can carry sign-in tokens.
     private static func destination(_ url: URL) -> String {
         "\(url.scheme ?? "?")://\(url.host ?? "?")\(url.path)"
@@ -417,12 +444,12 @@ import Observation
     }
 
     func webView(_ webView: WKWebView, didStartProvisionalNavigation navigation: WKNavigation!) {
-        guard webView === root || webView === challenge else { return }
+        guard owns(webView) else { return }
         if webView === browser { pageLoading = true }
     }
 
     func webView(_ webView: WKWebView, didFinish navigation: WKNavigation!) {
-        guard webView === root || webView === challenge else { return }
+        guard owns(webView) else { return }
         if webView === browser { pageLoading = false }
         RemoteLog.info("netmirror", "Browser document loaded at \(locationLabel(webView))")
     }
@@ -430,7 +457,7 @@ import Observation
     func webView(_ webView: WKWebView, decidePolicyFor response: WKNavigationResponse,
                  decisionHandler: @escaping @MainActor @Sendable (WKNavigationResponsePolicy) -> Void) {
         if response.isForMainFrame, let http = response.response as? HTTPURLResponse,
-           webView === root || webView === challenge {
+           owns(webView) {
             // A 403 can contain the real human challenge and must remain visible.
             RemoteLog.info("netmirror", "Browser main document HTTP \(http.statusCode) at \(locationLabel(webView))")
             if http.statusCode == 404 || http.statusCode >= 500 {
@@ -441,7 +468,7 @@ import Observation
     }
 
     private func navigationFailed(_ view: WKWebView, error: any Error) {
-        guard view === root || view === challenge else { return }
+        guard owns(view) else { return }
         let error = error as NSError
         guard !(error.domain == NSURLErrorDomain && error.code == NSURLErrorCancelled),
               !(error.domain == "WebKitErrorDomain" && error.code == 102) else { return }
@@ -463,15 +490,33 @@ import Observation
     func webView(_ webView: WKWebView, createWebViewWith configuration: WKWebViewConfiguration,
                  for navigationAction: WKNavigationAction, windowFeatures: WKWindowFeatures) -> WKWebView? {
         // Navigation is handled in the existing verification sheet; never create ad windows.
-        if let url = navigationAction.request.url {
-            RemoteLog.info("netmirror", "Browser asked for a new window: \(Self.destination(url))")
-            showChallenge(url, configuration: nil)
+        guard let url = navigationAction.request.url else { return nil }
+        RemoteLog.info("netmirror", "Browser asked for a new window: \(Self.destination(url))")
+        // A sign-in window is returned to the page (it reports back through window.opener) and
+        // shown in place of the page that opened it until it closes.
+        if working, popup == nil, policy.permitsExtra(url) {
+            let view = WKWebView(frame: .zero, configuration: configuration)
+            view.customUserAgent = agent
+            view.navigationDelegate = self; view.uiDelegate = self
+            view.allowsLinkPreview = false
+            popup = view; browser = view
+            return view
         }
+        showChallenge(url, configuration: nil)
         return nil
     }
 
+    func webViewDidClose(_ webView: WKWebView) {
+        guard webView === popup else { return }
+        retire(webView)
+        popup = nil; browser = challenge ?? root
+        RemoteLog.info("netmirror", "Sign-in window closed")
+    }
+
+    private func owns(_ view: WKWebView) -> Bool { view === root || view === challenge || view === popup }
+
     func webViewWebContentProcessDidTerminate(_ webView: WKWebView) {
-        guard webView === root || webView === challenge else { return }
+        guard owns(webView) else { return }
         processFailed = true
         provider = nil
         loadFailure = BrowserProblem(message: "The verification browser stopped. Please retry.")

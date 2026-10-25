@@ -18,6 +18,16 @@ enum NetMirrorBrowserSite: String, Sendable {
 struct NetMirrorVerificationPolicy: Sendable {
     static let origin = URL(string: "https://net52.cc")!
     var handshakeHost: String?
+    /// Extra https pages from the laptop's `netmirror-allow.json`: each allows its host and
+    /// every path under its own. It can only add pages, never lift the rules below.
+    var extra: [URL] = []
+
+    func permitsExtra(_ url: URL) -> Bool {
+        guard url.scheme == "https", let host = url.host?.lowercased() else { return false }
+        return extra.contains { page in
+            page.scheme == "https" && page.host?.lowercased() == host && url.path.hasPrefix(page.path)
+        }
+    }
 
     static func validHandshakeHost(_ host: String) -> Bool {
         let suffix = ".net52.cc"
@@ -30,6 +40,7 @@ struct NetMirrorVerificationPolicy: Sendable {
         if ["about:blank", "about:srcdoc"].contains(url.absoluteString) { return true }
         guard url.scheme == "https", url.user == nil, url.password == nil,
               url.port == nil || url.port == 443, let host = url.host?.lowercased() else { return false }
+        if permitsExtra(url) { return true }
         if !mainFrame && host == "challenges.cloudflare.com" { return true }
         if host == handshakeHost && Self.validHandshakeHost(host) { return true }
         if host == NetMirrorBrowserSite.web.origin.host {
