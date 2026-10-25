@@ -1,6 +1,6 @@
 {
-  "build": 325,
-  "version": "1.0.325",
-  "notes": "Add user opened NetMirror verification with saved device sessions and existing playback fallback",
+  "build": 326,
+  "version": "1.0.326",
+  "notes": "Fix blank NetMirror verification by following iPhone web redirects and reporting page load errors",
   "ipa": "com.spotify.client.ipa"
 }
