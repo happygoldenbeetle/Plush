@@ -1,6 +1,6 @@
 {
-  "build": 326,
-  "version": "1.0.326",
-  "notes": "Fix blank NetMirror verification by following iPhone web redirects and reporting page load errors",
+  "build": 327,
+  "version": "1.0.327",
+  "notes": "Logs where the NetMirror sign-in tries to go",
   "ipa": "com.spotify.client.ipa"
 }

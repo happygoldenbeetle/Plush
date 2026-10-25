@@ -389,7 +389,7 @@ import Observation
         if action.targetFrame != nil && url.absoluteString == "about:blank" { decisionHandler(.allow); return }
         let main = action.targetFrame?.isMainFrame ?? true
         guard policy.permits(url, mainFrame: main) else {
-            if main { RemoteLog.info("netmirror", "Blocked browser navigation outside verification routes") }
+            if main { RemoteLog.info("netmirror", "Blocked browser navigation outside verification routes: \(Self.destination(url))") }
             decisionHandler(.cancel); return
         }
         let parking = NetMirrorBrowserSite.matching(url).map { url.path == $0.playlistPath } ?? false
@@ -398,10 +398,16 @@ import Observation
         }
         // target=_blank never escapes into another app. Only the expected challenge may appear.
         if action.targetFrame == nil {
+            RemoteLog.info("netmirror", "Browser link opens a new window: \(Self.destination(url))")
             showChallenge(url, configuration: nil)
             decisionHandler(.cancel); return
         }
         decisionHandler(.allow)
+    }
+
+    /// Host and path only: queries can carry sign-in tokens.
+    private static func destination(_ url: URL) -> String {
+        "\(url.scheme ?? "?")://\(url.host ?? "?")\(url.path)"
     }
 
     private func locationLabel(_ view: WKWebView) -> String {
@@ -457,7 +463,10 @@ import Observation
     func webView(_ webView: WKWebView, createWebViewWith configuration: WKWebViewConfiguration,
                  for navigationAction: WKNavigationAction, windowFeatures: WKWindowFeatures) -> WKWebView? {
         // Navigation is handled in the existing verification sheet; never create ad windows.
-        if let url = navigationAction.request.url { showChallenge(url, configuration: nil) }
+        if let url = navigationAction.request.url {
+            RemoteLog.info("netmirror", "Browser asked for a new window: \(Self.destination(url))")
+            showChallenge(url, configuration: nil)
+        }
         return nil
     }
 
