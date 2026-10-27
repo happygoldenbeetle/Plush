@@ -62,7 +62,7 @@ struct MovieBoxStreamProvider {
 
     static func score(_ item: StreamJSON, media: StreamMedia) -> Int {
         guard item["subjectType"].int == (media.type == "movie" ? 1 : 2),
-              media.aliases.contains(where: { StreamTools.normalized($0) == StreamTools.normalized(item["title"].string) }) else { return -1 }
+              StreamTitleSearch.matches(item["title"].string, media: media) else { return -1 }
         if media.anime && item["genre"].string.range(of: "anime|animation", options: [.regularExpression, .caseInsensitive]) == nil { return -1 }
         let year = Int(item["releaseDate"].string.prefix(4)) ?? 0
         if media.type == "movie", year > 0, media.year > 0, abs(year - media.year) > 1 { return -1 }
@@ -86,15 +86,18 @@ struct MovieBoxStreamProvider {
         return headers
     }
 
-    /// Titles matching `media`, best first, searched by up to three of its names.
+    /// Titles matching `media`, searched with the shared bounded title variants.
     private func findMatches(_ media: StreamMedia, headers: [String: String]) async throws -> [StreamJSON] {
-        var searched = Set<String>()
-        for title in ([media.title] + media.aliases).filter({ searched.insert($0).inserted }).prefix(3) {
+        var lastError: (any Error)?
+        for title in StreamTitleSearch.queries(media) {
             try Task.checkCancellation()
-            let found = try await request("/subject/search", headers: headers, body: ["keyword": title, "page": 1, "perPage": 50])
-            let matches = found["items"].array.filter { Self.score($0, media: media) >= 0 }.sorted { Self.score($0, media: media) > Self.score($1, media: media) }
-            if !matches.isEmpty { return matches }
+            do {
+                let found = try await request("/subject/search", headers: headers, body: ["keyword": title, "page": 1, "perPage": 50])
+                let matches = found["items"].array.filter { Self.score($0, media: media) >= 0 }.sorted { Self.score($0, media: media) > Self.score($1, media: media) }
+                if !matches.isEmpty { return matches }
+            } catch { try Task.checkCancellation(); lastError = error }
         }
+        if let lastError { throw lastError }
         return []
     }
 

@@ -1,6 +1,6 @@
 {
-  "build": 343,
-  "version": "1.0.343",
-  "notes": "Add VidSrc native playback and download fallback",
+  "build": 345,
+  "version": "1.0.345",
+  "notes": "Fix shared title searches across NetMirror, MovieBox and KissKH",
   "ipa": "com.spotify.client.ipa"
 }

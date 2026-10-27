@@ -6,18 +6,24 @@ enum KissStreamProvider {
     static func resolve(_ media: StreamMedia) async throws -> StreamSource {
         let origin = "https://kisskh.co"
         let headers = ["Referer": origin + "/"]
-        let queries = media.season > 1 ? ["\(media.title) Season \(media.season)"] : Array(media.aliases.prefix(3))
+        let queries = StreamTitleSearch.queries(media, suffix: media.season > 1 ? " Season \(media.season)" : "")
         var matches: [StreamJSON] = []
+        var lastError: (any Error)?
         for query in queries {
-            let found = try await StreamTools.json(StreamTools.url(origin + "/api/DramaList/Search", ["q": query, "type": "0"]), headers: headers)
+            try Task.checkCancellation()
+            let found: StreamJSON
+            do {
+                found = try await StreamTools.json(StreamTools.url(origin + "/api/DramaList/Search", ["q": query, "type": "0"]), headers: headers)
+            } catch { try Task.checkCancellation(); lastError = error; continue }
             matches = found.array.filter {
                 let title = $0["title"].string
                 let namedSeason = StreamTools.capture(#"\b(?:season|s)\s*(\d+)\b"#, in: title).flatMap(Int.init)
                 guard media.season > 1 ? namedSeason == media.season : namedSeason == nil || namedSeason == 1 else { return false }
-                return queries.contains { StreamTools.normalized($0) == StreamTools.normalized(title) }
+                return StreamTitleSearch.matches(title, media: media)
             }
             if !matches.isEmpty { break }
         }
+        if let lastError { throw lastError }
         for match in matches.prefix(4) {
             let detail = try await StreamTools.json(StreamTools.url(origin + "/api/DramaList/Drama/" + match["id"].string, ["isq": "false"]), headers: headers)
             if (media.language == "ko" || media.countries.contains("KR")) && detail["country"].string != "South Korea" { continue }

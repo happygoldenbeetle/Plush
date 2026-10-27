@@ -352,13 +352,12 @@ actor NetMirrorStreamProvider {
     /// Finds the film or episode in each catalog and hands its id to `use`. When `use` fails, the
     /// next match is tried.
     private func locate<T: Sendable>(_ media: StreamMedia, _ use: (String, Catalog) async throws -> T) async throws -> T {
-        var seen: Set<String> = []
-        let aliases = ([media.title] + media.aliases).filter { !$0.isEmpty && seen.insert(StreamTools.normalized($0)).inserted }
+        let names = StreamTitleSearch.queries(media)
+        var lastSearchError: (any Error)?
         for catalog in Catalog.allCases {
             var checked: Set<String> = []
             // A catalog's searches go out together; catalogs stay one after another because the
             // browser picks the catalog with a cookie.
-            let names = Array(aliases.prefix(3))
             let searches = await withTaskGroup(of: (Int, Result<StreamJSON, any Error>).self) { group in
                 for (index, alias) in names.enumerated() {
                     group.addTask {
@@ -375,9 +374,13 @@ actor NetMirrorStreamProvider {
             var nearby: [(id: String, details: StreamJSON)] = []
             for index in names.indices {
                 guard let search = searches[index] else { continue }
-                let result = try search.get()
+                let result: StreamJSON
+                do { result = try search.get() }
+                catch is CancellationError { throw CancellationError() }
+                catch Failure.session(let reason) { throw Failure.session(reason) }
+                catch { try Task.checkCancellation(); lastSearchError = error; continue }
                 let exact = result["searchResult"].array.filter { item in
-                    ([media.title] + media.aliases).contains { StreamTools.normalized($0) == StreamTools.normalized(item["t"].string) }
+                    StreamTitleSearch.matches(item["t"].string, media: media)
                 }
                 for item in exact.prefix(4) {
                     let id = item["id"].string
@@ -409,6 +412,7 @@ actor NetMirrorStreamProvider {
                 catch { try Task.checkCancellation(); return nil }
             }
         }
+        if let lastSearchError { throw lastSearchError }
         throw StreamFailure(Self.noMatch)
     }
 
@@ -423,9 +427,7 @@ actor NetMirrorStreamProvider {
     /// either way still counts.
     static func matches(_ details: StreamJSON, media: StreamMedia, yearsOff: Int = 2) -> Bool {
         guard details["type"].string == (media.type == "movie" ? "m" : "t"),
-              ([media.title] + media.aliases).contains(where: {
-                  StreamTools.normalized($0) == StreamTools.normalized(details["title"].string)
-              }) else { return false }
+              StreamTitleSearch.matches(details["title"].string, media: media) else { return false }
         let year = Int(details["year"].string.prefix(4)) ?? 0
         return year == 0 || media.year == 0 || abs(year - media.year) <= yearsOff
     }

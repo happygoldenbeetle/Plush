@@ -18,7 +18,7 @@ import Darwin
                                   language: "en", countries: [], anime: false, season: 1, episode: 2)
 
     actor Server {
-        enum Mode { case normal, htmlVideo, midstreamError, noMatch, missingAudio, slow }
+        enum Mode { case normal, htmlVideo, midstreamError, noMatch, missingAudio, slow, punctuation }
         let mode: Mode
         var requests: [URL] = []
         init(_ mode: Mode = .normal) { self.mode = mode }
@@ -38,12 +38,14 @@ import Darwin
                 try require(request.value(forHTTPHeaderField: "X-Requested-With") == "NetmirrorNewTV v1.0", "NewTV headers")
                 try require(request.value(forHTTPHeaderField: "Ott") != nil, "catalog header")
                 if url.path.hasSuffix("search.php") {
-                    let items: [[String: String]] = mode == .noMatch ? [] : param("s") == "Wednesday"
+                    let items: [[String: String]] = mode == .punctuation ? (param("s") == "500 Days of Summer" ? [["id": "1770000925", "t": "500 Days of Summer"]] : []) : mode == .noMatch ? [] : param("s") == "Wednesday"
                         ? [["id": "81231974", "t": "Wednesday"]]
                         : param("s") == "Seven" ? [["id": "1000", "t": "Seven"], ["id": "950149", "t": "Seven"]] : []
                     body = try json(["status": "y", "searchResult": items])
                 } else if url.path.hasSuffix("post.php") {
-                    if param("id") == "81231974" {
+                    if mode == .punctuation {
+                        body = try json(["title": "500 Days of Summer", "type": "m", "year": "2009", "main_id": "1770000925"])
+                    } else if param("id") == "81231974" {
                         body = try json(["title": "Wednesday", "type": "t", "year": "2022",
                                          "season": [["s": "Season 1 (8 EP)", "id": "81231975", "selected": false],
                                                     ["s": "Season 2 (8 EP)", "id": "81435630", "selected": true]],
@@ -98,6 +100,10 @@ import Darwin
     }
 
     static func checks() async throws {
+        let punctuation = Server(.punctuation)
+        let summer = StreamMedia(type: "movie", id: 19913, title: "(500) Days of Summer", aliases: ["(500) Days of Summer"], year: 2009,
+                                  language: "en", countries: [], anime: false, season: 1, episode: 1)
+        try require(await provider(punctuation).isAvailable(summer), "CDN search resolves punctuation alternative")
         let server = Server(), cdn = provider(server)
         let wrapped = NetMirrorStreamProvider(broker: { fatalError("new resolver must not request a cloud session") }, reconstructed: cdn)
         await wrapped.prepareSession()
@@ -187,6 +193,13 @@ import Darwin
     static func main() async {
         do {
             try await checks()
+            if CommandLine.arguments.contains("--search-live") {
+                let summer = StreamMedia(type: "movie", id: 19913, title: "(500) Days of Summer", aliases: ["(500) Days of Summer"], year: 2009,
+                                          language: "en", countries: [], anime: false, season: 1, episode: 1)
+                let found = try await NetMirrorCDNProvider().isAvailable(summer)
+                try require(found, "live NetMirror finds the correct 2009 title using shared variants")
+                print("PASS LIVE: NetMirror catalog matches (500) Days of Summer, movie, 2009; no video or session verification requested")
+            }
             if CommandLine.arguments.contains("--live") { try await live() }
             if CommandLine.arguments.contains("--cloud-live") { try await live(cloud: true) }
         } catch { print("FAIL: \(error.localizedDescription)"); exit(1) }

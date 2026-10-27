@@ -111,17 +111,14 @@ actor NetMirrorCDNProvider {
 
     private func locate<T: Sendable>(_ media: StreamMedia, base: URL,
                                     use: (String, Catalog) async throws -> T) async throws -> T? {
-        var seen = Set<String>()
-        let aliases = ([media.title] + media.aliases).filter { !$0.isEmpty && seen.insert(StreamTools.normalized($0)).inserted }
+        let queries = StreamTitleSearch.queries(media)
         var lastError: (any Error)?
         for catalog in Catalog.allCases {
             var checked = Set<String>()
-            for alias in aliases.prefix(3) {
+            for alias in queries {
                 do {
                     let result = try await json(endpoint(base, "search.php", ["s": alias]), catalog: catalog)
-                    for item in result["searchResult"].array where aliases.contains(where: {
-                        StreamTools.normalized($0) == StreamTools.normalized(item["t"].string)
-                    }) {
+                    for item in result["searchResult"].array where StreamTitleSearch.matches(item["t"].string, media: media) {
                         let id = item["id"].string
                         guard Self.validID(id), checked.insert(id).inserted else { continue }
                         let details = try await json(endpoint(base, "post.php", ["id": id]), catalog: catalog)

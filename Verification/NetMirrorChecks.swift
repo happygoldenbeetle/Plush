@@ -42,13 +42,16 @@ import FoundationNetworking
         let rejectOnce: Bool
         let rejectedTokens: Set<String>
         let cdnQualities: Bool
+        let titleLookup: (title: String, query: String, year: String)?
         var rejected = false
         init(staleOnce: Bool = false, primeOnly: Bool = false, blocked: Bool = false, rejectOnce: Bool = false,
-             rejectedTokens: Set<String> = [], cdnQualities: Bool = false) {
+             rejectedTokens: Set<String> = [], cdnQualities: Bool = false,
+             titleLookup: (title: String, query: String, year: String)? = nil) {
             self.staleOnce = staleOnce; self.primeOnly = primeOnly; self.blocked = blocked
             self.rejectOnce = rejectOnce
             self.rejectedTokens = rejectedTokens
             self.cdnQualities = cdnQualities
+            self.titleLookup = titleLookup
         }
         func counts() -> (Int, Int, Int) { (homes, polls, pingCount) }
         func masterCount() -> Int { masterReads }
@@ -89,9 +92,15 @@ import FoundationNetworking
                     json = ["status": "n", "error": "Invalid User"]
                 } else if path.hasSuffix("/search.php") {
                     let name = param("s").lowercased()
-                    let found = primeOnly && !path.contains("/pv/") ? [] :
-                        name.contains("seven") || name == "se7en" ? [["id": "wrong-year", "t": "Seven"], ["id": "950149", "t": "Seven"]] :
-                        name == "wednesday" ? [["id": "81231974", "t": "Wednesday"]] : []
+                    // A failed literal query must not cancel its useful punctuation variant.
+                    if let titleLookup, param("s") == titleLookup.title { throw StreamFailure("Literal search unavailable") }
+                    let found: [[String: String]]
+                    if let titleLookup { found = name == titleLookup.query.lowercased() ? [["id": "950149", "t": titleLookup.query]] : [] }
+                    else {
+                        found = primeOnly && !path.contains("/pv/") ? [] :
+                            name.contains("seven") || name == "se7en" ? [["id": "wrong-year", "t": "Seven"], ["id": "950149", "t": "Seven"]] :
+                            name == "wednesday" ? [["id": "81231974", "t": "Wednesday"]] : []
+                    }
                     json = ["status": "y", "searchResult": found]
                 } else if path.hasSuffix("/post.php") {
                     if rejectOnce && !rejected {
@@ -103,7 +112,7 @@ import FoundationNetworking
                                 "season": [["s": "1", "id": "season-one"], ["s": "2", "id": "season-two"]],
                                 "episodes": [["s": "S2", "ep": "E2", "id": "wrong-season"]]]
                     } else {
-                        json = ["status": "y", "type": "m", "title": "Seven", "year": param("id") == "wrong-year" ? "2019" : "1995", "episodes": [NSNull()]]
+                        json = ["status": "y", "type": "m", "title": titleLookup?.query ?? "Seven", "year": param("id") == "wrong-year" ? "2019" : titleLookup?.year ?? "1995", "episodes": [NSNull()]]
                     }
                 } else if path.hasSuffix("/episodes.php") {
                     try expect(param("s") == "season-one" && param("series") == "81231974", "season mapping")
@@ -162,6 +171,13 @@ import FoundationNetworking
     }
 
     static func main() async throws {
+        for (title, query, year) in [("(500) Days of Summer", "500 Days of Summer", 2009), ("Spider-Man", "Spider Man", 2002)] {
+            let target = StreamMedia(type: "movie", id: 1, title: title, aliases: [title], year: year,
+                                     language: "en", countries: [], anime: false, season: 1, episode: 1)
+            let server = Server(titleLookup: (title, query, String(year)))
+            let source = try await client(server).resolve(target)
+            try expect(source.provider == "NetMirror", "native search survives failed original and resolves cleaned query: " + title)
+        }
         let server = Server(), provider = client(server)
         async let a = provider.resolve(movie)
         async let b = provider.resolve(show)
@@ -299,7 +315,7 @@ import FoundationNetworking
         do { _ = try await pending.value; throw StreamFailure("cancellation ignored") }
         catch is CancellationError {}
         try expect(Date.now.timeIntervalSince(started) < 0.5, "cancel interrupts session waiting")
-        try expect(movie.providers == ["NetMirror", "VixSrc", "MovieBox"], "preferred source order")
+        try expect(movie.providers == ["NetMirror", "VixSrc", "MovieBox", "VidSrc"], "preferred source order")
         var mismatched = movie; mismatched.year = 2019
         let details = try StreamJSON(data: Data(#"{"title":"Seven","type":"m","year":"1995"}"#.utf8))
         try expect(!NetMirrorStreamProvider.matches(details, media: mismatched), "wrong year release rejected")

@@ -110,6 +110,51 @@ enum StreamSelection {
     }
 }
 
+/// Search spelling is deliberately separate from the key used to accept a title.
+/// Providers may index punctuation literally even when two names identify the same film.
+enum StreamTitleSearch {
+    static func queryKey(_ text: String) -> String {
+        text.split(whereSeparator: \.isWhitespace).joined(separator: " ")
+            .folding(options: [.caseInsensitive], locale: Locale(identifier: "en_US_POSIX"))
+    }
+
+    static func queries(_ media: StreamMedia, suffix: String = "") -> [String] {
+        var seenNames = Set<String>()
+        let names = ([media.title] + media.aliases).map {
+            $0.split(whereSeparator: \.isWhitespace).joined(separator: " ")
+        }.filter { !$0.isEmpty && seenNames.insert(queryKey($0)).inserted }.prefix(3)
+        var result: [String] = [], seenQueries = Set<String>()
+        func append(_ title: String, addSuffix: Bool = true) {
+            guard !title.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty else { return }
+            let title = (title + (addSuffix ? suffix : "")).split(whereSeparator: \.isWhitespace).joined(separator: " ")
+            if !title.isEmpty, seenQueries.insert(queryKey(title)).inserted { result.append(title) }
+        }
+        for name in names {
+            append(name)
+            // Apostrophes join letters; brackets, colons, dashes and other separators
+            // become spaces. Keep every letter and number, including non Latin names.
+            let readable = name.precomposedStringWithCompatibilityMapping
+                .replacingOccurrences(of: #"['’‘ʼ＇]"#, with: "", options: .regularExpression)
+                .replacingOccurrences(of: #"[^\p{L}\p{N}\p{M}\s]"#, with: " ", options: .regularExpression)
+            append(readable)
+        }
+        // Accent insensitive variants are fallback queries, never replacements for the original.
+        for name in Array(result) {
+            let folded = name.folding(options: [.diacriticInsensitive, .widthInsensitive], locale: Locale(identifier: "en_US_POSIX"))
+            append(folded, addSuffix: false)
+        }
+        return Array(result.prefix(8))
+    }
+
+    static func matches(_ title: String, media: StreamMedia) -> Bool {
+        func key(_ value: String) -> String {
+            StreamTools.normalized(value.folding(options: [.widthInsensitive], locale: Locale(identifier: "en_US_POSIX")))
+        }
+        let wanted = key(title)
+        return !wanted.isEmpty && ([media.title] + media.aliases).contains { key($0) == wanted }
+    }
+}
+
 enum StreamTools {
     static let userAgent = "Mozilla/5.0 (iPhone; CPU iPhone OS 26_0 like Mac OS X) AppleWebKit/605.1.15 (KHTML, like Gecko) Version/26.0 Mobile/15E148 Safari/604.1"
     static func normalized(_ text: String) -> String {

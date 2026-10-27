@@ -39,6 +39,10 @@ HLS feeds the same player, quality controls, resume handling and download planne
 sources. It never opens a WebView or embedded video player. See
 [`Verification/VIDSRC.md`](Verification/VIDSRC.md) for checks and limitations.
 
+NetMirror, MovieBox and KissKH share bounded title query variants for punctuation,
+spacing, accents and alternate names. Result identity and provider guards remain separate
+from search spelling. See [`Verification/TITLE-SEARCH.md`](Verification/TITLE-SEARCH.md).
+
 ## Requirements
 
 - Windows with WSL (Ubuntu), where the Swift toolchain is installed at `/opt/swift` and
