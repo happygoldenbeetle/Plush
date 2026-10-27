@@ -25,14 +25,19 @@ Sources are tried in order, and the first one that works plays.
 
 | Titles | Order |
 |---|---|
-| Korean | NetMirror → VixSrc → KissKH → MovieBox |
-| South Asian languages (hi, ur, ta, te, ml, kn, bn, mr, pa) | NetMirror → MovieBox → VixSrc |
-| Everything else | NetMirror → VixSrc → MovieBox |
+| Korean | NetMirror → VixSrc → KissKH → MovieBox → VidSrc |
+| South Asian languages (hi, ur, ta, te, ml, kn, bn, mr, pa) | NetMirror → MovieBox → VixSrc → VidSrc |
+| Everything else | NetMirror → VixSrc → MovieBox → VidSrc |
 
 For Korean titles, a source with English dialogue subtitles is preferred. If none has them,
 the first source that has video plays. A completed download always plays from the phone.
 The order is set in `StreamMedia.providers` in
 [`Sources/Plush/StreamSupport.swift`](Sources/Plush/StreamSupport.swift).
+
+VidSrc resolves through native Swift HTTP requests and a native stream decoder. Its verified
+HLS feeds the same player, quality controls, resume handling and download planner as other
+sources. It never opens a WebView or embedded video player. See
+[`Verification/VIDSRC.md`](Verification/VIDSRC.md) for checks and limitations.
 
 ## Requirements
 

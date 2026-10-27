@@ -101,6 +101,7 @@ import Observation
                 case "VixSrc": return try await VixStreamProvider.isAvailable(media)
                 case "MovieBox": return try await MovieBoxStreamProvider().isAvailable(media)
                 case "NetMirror": return try await NetMirrorStreamProvider.shared.isAvailable(media)
+                case "VidSrc": return try await VidSrcStreamProvider().isAvailable(media)
                 default: return true
                 }
             }

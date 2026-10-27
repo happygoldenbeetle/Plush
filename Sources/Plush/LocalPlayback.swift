@@ -12,7 +12,7 @@ struct LocalPlayback: Sendable {
     func stop() { relay?.stop() }
 
     /// The sources a title can be played from by name (not "Downloaded").
-    static let streamSources: Set<String> = ["NetMirror", "VixSrc", "MovieBox", "KissKH"]
+    static let streamSources: Set<String> = ["NetMirror", "VixSrc", "MovieBox", "KissKH", "VidSrc"]
 
     /// With a `provider`, only that source is tried and a download is skipped. A `preferred` source
     /// is tried first, briefly, and the usual order follows if it can't play the title.
@@ -88,6 +88,7 @@ struct LocalPlayback: Sendable {
                     case "MovieBox": return try await MovieBoxStreamProvider().resolve(target)
                     case "KissKH": return try await KissStreamProvider.resolve(target)
                     case "NetMirror": return try await NetMirrorStreamProvider.shared.resolve(target)
+                    case "VidSrc": return try await VidSrcStreamProvider().resolve(target)
                     default: return try await VixStreamProvider.resolve(target)
                     }
                 }
@@ -96,6 +97,7 @@ struct LocalPlayback: Sendable {
                     case "MovieBox": return try await MovieBoxStreamProvider().resolve(target)
                     case "KissKH": return try await KissStreamProvider.resolve(target)
                     case "NetMirror": return try await NetMirrorStreamProvider.shared.resolve(target, allowLocalVerification: allowLocalVerification)
+                    case "VidSrc": return try await VidSrcStreamProvider().resolve(target)
                     default: return try await VixStreamProvider.resolve(target)
                     }
                 }

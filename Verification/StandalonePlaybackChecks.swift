@@ -24,15 +24,15 @@ import FoundationNetworking
             #"{"title":"Solo Leveling","subjectType":2,"genre":"Drama"}"#,
             #"{"title":"Solo Leveling Specials","subjectType":2,"genre":"Anime"}"#
         ] { try expect(MovieBoxStreamProvider.score(try StreamJSON(data: Data(json.utf8)), media: anime) < 0, "reject incorrect language, type or title") }
-        try expect(anime.providers == ["NetMirror", "VixSrc", "MovieBox"], "anime routing")
+        try expect(anime.providers == ["NetMirror", "VixSrc", "MovieBox", "VidSrc"], "anime routing")
         for language in ["hi", "ur", "ta", "te", "ml", "kn", "bn", "mr", "pa"] {
             var southAsian = anime
             southAsian.language = language
             southAsian.anime = false
-            try expect(southAsian.providers == ["NetMirror", "MovieBox", "VixSrc"], "South Asian routing: " + language)
+            try expect(southAsian.providers == ["NetMirror", "MovieBox", "VixSrc", "VidSrc"], "South Asian routing: " + language)
         }
         anime.language = "ko"
-        try expect(anime.providers == ["NetMirror", "VixSrc", "KissKH", "MovieBox"], "Korean routing")
+        try expect(anime.providers == ["NetMirror", "VixSrc", "KissKH", "MovieBox", "VidSrc"], "Korean routing")
         let korean = anime
         let englishTrack = "#EXTM3U\n#EXT-X-MEDIA:TYPE=SUBTITLES,NAME=\"English\",LANGUAGE=\"eng\",FORCED=NO,URI=\"en.m3u8\"\n"
         let italianTrack = "#EXTM3U\n#EXT-X-MEDIA:TYPE=SUBTITLES,NAME=\"Italian\",LANGUAGE=\"ita\",URI=\"it.m3u8\"\n"
@@ -81,7 +81,7 @@ import FoundationNetworking
         try expect(!forced.hasNativeEnglishSubtitles, "forced language suffix must not count as full dialogue")
         var mp4 = kiss; mp4.hls = false
         try expect(!mp4.hasNativeEnglishSubtitles, "MP4 external subtitles are not native HLS subtitles")
-        print("PASS: VixSrc first, NetMirror and KissKH fallback for Korean video/subtitles, no unnecessary browser, usable-video preservation")
+        print("PASS: NetMirror first, Korean video/subtitle fallback, VidSrc final fallback, usable-video preservation")
         try expect(StreamTools.normalized("Frieren: Beyond Journey’s End [Japanese]") == StreamTools.normalized("Frieren Beyond Journeys End"), "title normalization")
         let largeID = try StreamJSON(data: Data(#"{"id":1234567890123456789}"#.utf8))
         try expect(largeID["id"].string == "1234567890123456789", "IDs must not lose integer precision")

@@ -1,6 +1,6 @@
 {
-  "build": 342,
-  "version": "1.0.342",
-  "notes": "Downloads use the first source that has the title again",
+  "build": 343,
+  "version": "1.0.343",
+  "notes": "Add VidSrc native playback and download fallback",
   "ipa": "com.spotify.client.ipa"
 }

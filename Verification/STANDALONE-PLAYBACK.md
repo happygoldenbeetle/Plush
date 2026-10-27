@@ -9,6 +9,8 @@ Every category tries NetMirror first. Most categories, including anime, then use
 and MovieBox. Korean titles use NetMirror, VixSrc, KissKH, then MovieBox. Supported South
 Asian languages use NetMirror, MovieBox, then VixSrc. The player's gear menu can switch to
 any of the title's sources while it plays.
+VidSrc is the final fallback in every category. Its HTTP lookup, native stream decoder and
+HLS verification are documented in [VIDSRC.md](VIDSRC.md); it does not open a web player.
 NetMirror's native HTTP session flow, endpoints,
 source display integration, quality handling and verification are documented in [NETMIRROR.md](NETMIRROR.md).
 For Korean titles, usable native English subtitles are preferred: if NetMirror and VixSrc only
