@@ -193,9 +193,18 @@ import Observation
         view.load(home)
         let deadline = Date.now.addingTimeInterval(180)
         var hash = ""
+        var lastReport = Date.distantPast
         while Date.now < deadline {
             try check(ticket)
             let document = (try? await view.evaluateJavaScript("({origin: location.origin, ready: document.readyState, title: document.title})")) as? [String: String]
+            // Every ten seconds of waiting: where the page is and which cookies it has (names only).
+            if Date.now.timeIntervalSince(lastReport) >= 10 {
+                lastReport = .now
+                let names = await view.configuration.websiteDataStore.httpCookieStore.allCookies()
+                    .filter { ["net52.cc", "net77.cc"].contains($0.domain.trimmingCharacters(in: CharacterSet(charactersIn: "."))) }
+                    .map { "\($0.domain.trimmingCharacters(in: CharacterSet(charactersIn: ".")))/\($0.name)" }.sorted()
+                RemoteLog.info("netmirror", "Verification waiting at \(view.url.map { "\($0.host ?? "?")\($0.path)" } ?? "no page") (\(document?["ready"] ?? "?")); cookies: \(names.isEmpty ? "none" : names.joined(separator: ", "))")
+            }
             // A usable document can precede completion of slow advertising subresources.
             let documentReady = ["interactive", "complete"].contains(document?["ready"] ?? "")
             // The provider redirects iPhones to net77.cc. Its web session is issued by the
@@ -217,6 +226,22 @@ import Observation
                 }
                 try await Task.sleep(for: .seconds(1))
                 continue
+            }
+            // Once signed in, NetMirror often skips its check and opens the site straight away with
+            // a session already issued. Without this the screen just showed the site until the
+            // three-minute limit and saved nothing.
+            if documentReady, document?["origin"] == NetMirrorBrowserSite.mobile.origin.absoluteString,
+               !(document?["title"] ?? "").localizedCaseInsensitiveContains("just a moment"),
+               let html = try? await view.evaluateJavaScript("document.documentElement.outerHTML") as? String,
+               StreamTools.capture(#"data-addhash\s*=\s*["']([^"']+)"#, in: html) == nil {
+                let cookies = await view.configuration.websiteDataStore.httpCookieStore.allCookies()
+                if cookies.contains(where: { $0.name == "t_hash_t" && !$0.value.isEmpty &&
+                    $0.domain.trimmingCharacters(in: CharacterSet(charactersIn: ".")) == NetMirrorBrowserSite.mobile.origin.host &&
+                    ($0.expiresDate == nil || $0.expiresDate! > .now) }) {
+                    RemoteLog.info("netmirror", "NetMirror opened without a check; validating the session it already issued")
+                    try await accept(view, site: .mobile, ticket: ticket)
+                    return
+                }
             }
             if documentReady, document?["origin"] == NetMirrorBrowserSite.mobile.origin.absoluteString,
                let html = try? await view.evaluateJavaScript("document.documentElement.outerHTML") as? String,
