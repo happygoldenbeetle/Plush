@@ -67,7 +67,8 @@ import Observation
                 self.message = (error as? BrowserProblem)?.message ?? (error is CancellationError ? "Verification canceled." :
                     "NetMirror did not confirm a playable session. You can retry. Other playback sources remain available."
                 )
-                RemoteLog.info("netmirror", "Device browser verification ended during \(self.stage); no session accepted")
+                RemoteLog.info("netmirror", "Device browser verification ended during \(self.stage); no session accepted",
+                               details: error is CancellationError ? nil : String(describing: error))
             }
         }
     }
@@ -402,15 +403,21 @@ import Observation
         }
         let headers = ["Accept": "*/*", "X-Requested-With": request.value(forHTTPHeaderField: "X-Requested-With") ?? "",
             "Content-Type": request.value(forHTTPHeaderField: "Content-Type") ?? "application/x-www-form-urlencoded"]
-        let result: Any
-        do {
-            result = try await view.callAsyncJavaScript(Self.fetchScript, arguments: ["url": url.absoluteString,
-                "method": request.httpMethod ?? "GET", "body": request.httpBody.flatMap { String(data: $0, encoding: .utf8) } ?? "",
-                "headers": headers, "referrer": site.home.absoluteString, "limit": min(limit, 512 * 1024)], in: nil, contentWorld: .page) as Any
-        } catch {
-            try Task.checkCancellation()
-            throw StreamFailure("The video source could not be reached.")
+        let arguments: [String: Any] = ["url": url.absoluteString,
+            "method": request.httpMethod ?? "GET", "body": request.httpBody.flatMap { String(data: $0, encoding: .utf8) } ?? "",
+            "headers": headers, "referrer": site.home.absoluteString, "limit": min(limit, 512 * 1024)]
+        var result: Any?
+        // A request that times out or drops is tried once more. If it still fails it's reported as
+        // "didn't answer", not "couldn't be reached": the provider reads that as NetMirror turning
+        // the session away, and one slow search was throwing out good sessions.
+        for attempt in 1...2 where result == nil {
+            do { result = try await view.callAsyncJavaScript(Self.fetchScript, arguments: arguments, in: nil, contentWorld: .page) as Any }
+            catch {
+                try Task.checkCancellation()
+                RemoteLog.info("netmirror", "Request to \(url.path) didn't answer (try \(attempt) of 2)")
+            }
         }
+        guard let result else { throw StreamFailure("NetMirror didn't answer in time.") }
         try Task.checkCancellation()
         guard let object = result as? [String: Any], let status = object["status"] as? Int,
               (200..<300).contains(status), let text = object["text"] as? String,
