@@ -372,9 +372,9 @@ final class AccountSync {
     }
 }
 
-/// The account's refresh token, kept in the Keychain (encrypted, and left out of backups) rather
-/// than in plain settings. The password itself is never stored.
-private enum Keychain {
+/// Secrets kept in the Keychain (encrypted, and left out of backups) rather than in plain settings:
+/// the account's refresh token and the assistant's OpenRouter key. The password itself is never stored.
+enum Keychain {
     private static func query(_ key: String) -> [String: Any] {
         [kSecClass as String: kSecClassGenericPassword, kSecAttrService as String: "Plush", kSecAttrAccount as String: key]
     }

@@ -114,7 +114,7 @@ final class AppDelegate: NSObject, UIApplicationDelegate {
 }
 
 struct RootView: View {
-    enum TabID: Hashable { case home, myList, downloads, search }
+    enum TabID: Hashable { case home, assistant, myList, downloads, search }
 
     @Environment(UpdateService.self) private var updates
     @AppStorage(TabBarColor.storageKey) private var tabBarColor = ""
@@ -154,6 +154,7 @@ struct RootView: View {
     var body: some View {
         TabView(selection: tabSelection) {
             Tab(value: .home) { HomeView(showSettings: $showSettings, reselected: homeReselected, cardPlayback: $cardPlayback) } label: { tabLabel("Home", image: Image(uiImage: TabIcon.home)) }
+            Tab(value: .assistant) { AssistantView() } label: { tabLabel("Assistant", image: Image(uiImage: TabIcon.assistant)) }
             Tab(value: .myList) { MyListView() } label: { tabLabel("My List", image: Image(uiImage: TabIcon.myList)) }
             Tab(value: .downloads) { DownloadsView() } label: { tabLabel("Downloads", image: Image(uiImage: TabIcon.downloads)) }
                 // How many are still on their way.
@@ -223,6 +224,9 @@ enum TabIcon {
     /// Phosphor's filled house (MIT licence), which the user preferred over SF's `house.fill`.
     static let home = make(#"<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 256 256"><path fill="black" d="M224,120v96a8,8,0,0,1-8,8H160a8,8,0,0,1-8-8V164a4,4,0,0,0-4-4H108a4,4,0,0,0-4,4v52a8,8,0,0,1-8,8H40a8,8,0,0,1-8-8V120a16,16,0,0,1,4.69-11.31l80-80a16,16,0,0,1,22.62,0l80,80A16,16,0,0,1,224,120Z"/></svg>"#)
 
+
+    /// Phosphor's filled sparkle (MIT licence), for the list assistant.
+    static let assistant = make(#"<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 256 256"><path fill="black" d="M208,144a15.78,15.78,0,0,1-10.42,14.94L146,178l-19,51.62a15.92,15.92,0,0,1-29.88,0L78,178l-51.62-19a15.92,15.92,0,0,1,0-29.88L78,110l19-51.62a15.92,15.92,0,0,1,29.88,0L146,110l51.62,19A15.78,15.78,0,0,1,208,144ZM152,48h16V64a8,8,0,0,0,16,0V48h16a8,8,0,0,0,0-16H184V16a8,8,0,0,0-16,0V32H152a8,8,0,0,0,0,16Zm88,32h-8V72a8,8,0,0,0-16,0v8h-8a8,8,0,0,0,0,16h8v8a8,8,0,0,0,16,0V96h8a8,8,0,0,0,0-16Z"/></svg>"#)
 
     /// Phosphor's bold arrow-down (MIT licence), the same stroke width as the search glass.
     static let downloads = make(#"<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 256 256"><path fill="black" d="M208.49,152.49l-72,72a12,12,0,0,1-17,0l-72-72a12,12,0,0,1,17-17L116,187V40a12,12,0,0,1,24,0V187l51.51-51.52a12,12,0,0,1,17,17Z"/></svg>"#)

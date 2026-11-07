@@ -18,6 +18,10 @@ IPA="$BUNDLE_ID.ipa"
 IP=$(powershell.exe -NoProfile -Command \
   '(Get-NetIPConfiguration | Where-Object IPv4DefaultGateway | Select-Object -First 1).IPv4Address.IPAddress' \
   | tr -d '\r\n')
+# Some networks report no default gateway; fall back to the Wi-Fi adapter's address.
+[ -n "$IP" ] || IP=$(powershell.exe -NoProfile -Command \
+  "(Get-NetIPAddress -AddressFamily IPv4 -InterfaceAlias 'Wi-Fi' -ErrorAction SilentlyContinue | Select-Object -First 1).IPAddress" \
+  | tr -d '\r\n')
 [ -n "$IP" ] || { echo "Could not detect the laptop's IP" >&2; exit 1; }
 
 BUILD=$(python3 - "$IP" "$PORT" <<'EOF'

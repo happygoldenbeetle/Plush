@@ -29,6 +29,8 @@ struct SettingsView: View {
             List {
                 AccountSection()
 
+                AssistantSettingsSection(tint: pickedColor.wrappedValue)
+
                 Section("Player") {
                     Toggle("Show Video Source", isOn: $showVideoSource)
                         .tint(pickedColor.wrappedValue)
@@ -196,4 +198,45 @@ struct SettingsView: View {
         }
     }
 
+}
+
+/// The assistant's OpenRouter key (kept in the Keychain) and model.
+private struct AssistantSettingsSection: View {
+    let tint: Color
+    @AppStorage(Assistant.modelKey) private var model = ""
+    @State private var hasKey = Assistant.apiKey != nil
+    @State private var keyDraft = ""
+
+    var body: some View {
+        Section {
+            if hasKey {
+                LabeledContent("OpenRouter Key", value: "Saved")
+                Button("Remove Key", role: .destructive) {
+                    Assistant.setAPIKey(nil)
+                    hasKey = false
+                }
+            } else {
+                HStack {
+                    SecureField("OpenRouter key (sk-or-…)", text: $keyDraft)
+                        .textInputAutocapitalization(.never)
+                        .autocorrectionDisabled()
+                    Button("Save") {
+                        Assistant.setAPIKey(keyDraft)
+                        keyDraft = ""
+                        hasKey = Assistant.apiKey != nil
+                    }
+                    .bold()
+                    .disabled(keyDraft.trimmingCharacters(in: .whitespaces).isEmpty)
+                }
+            }
+            TextField(Assistant.defaultModel, text: $model)
+                .textInputAutocapitalization(.never)
+                .autocorrectionDisabled()
+                .tint(tint)
+        } header: {
+            Text("Assistant")
+        } footer: {
+            Text("Get a key at openrouter.ai/keys. The model is an OpenRouter model id; \(Assistant.defaultModel) uses whichever free model is available. Free models have a daily limit and can be slow.")
+        }
+    }
 }

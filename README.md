@@ -8,6 +8,11 @@ through SideStore, from a small server on the PC that builds it.
 ## What it does
 
 - **Browse:** Home, New & Hot, Search and person pages, using TMDB with Netflix Top 10 rows.
+- **Assistant:** ask in plain words for titles to add ("catch me up on the MCU before Avengers:
+  Doomsday, I last watched Guardians 3, in a folder called MCU"). A model on OpenRouter (free by
+  default) reads Wikipedia and lists the titles; the app matches them on TMDB, sorts them by
+  release date and shows them for a yes before adding them. See
+  [`Verification/ASSISTANT.md`](Verification/ASSISTANT.md).
 - **Play:** finds a working stream for a film or episode and plays it through a local relay.
   You can pick the quality, speed, audio, subtitles and subtitle style. The gear menu can
   switch to another source while the video plays.
