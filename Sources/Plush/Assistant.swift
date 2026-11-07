@@ -214,12 +214,19 @@ enum Assistant {
         asked (for example a franchise's series when catching up on "movies or series").
         - When they say what they last watched, include only what came out after it, in release order, \
         and stop at the title they are catching up to. Leave that target title out unless they ask for it.
+        - For a franchise or series, list every entry: all the main films plus spin-offs that are \
+        part of it (for Fast & Furious, also Hobbs & Shaw and the latest films). Don't stop early.
         - Only titles already released or with a confirmed release date; no rumours.
         - Use each title's official English name. "year" is the year the film or show FIRST came out \
         (for a show, its first season), so it can be found on TMDB.
         - For a show where only a later season is needed, set "season" to that season's number; \
         otherwise leave "season" out.
-        - "folder" is the folder name they asked for, else null. Don't invent a folder.
+        - "folder": the name they gave for a folder. If they want a folder but didn't name it, \
+        name it yourself after the franchise or topic, short (for example "Fast & Furious"). \
+        null only when they didn't ask for a folder.
+        - "message" describes what you found. Nothing is added until they confirm, so never say \
+        you added anything (say "Here are the 11 Fast & Furious films in release order", not \
+        "I added them").
         - "order" is "release" unless they asked for another order; then "as_listed", in that order.
         - When the request doesn't actually ask for titles, return an empty "titles" list and answer \
         them in "message".

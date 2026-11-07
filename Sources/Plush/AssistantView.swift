@@ -384,10 +384,17 @@ private struct ProposalView: View {
             Button {
                 confirm(chosen, folder)
             } label: {
-                Text(addLabel).bold().frame(maxWidth: .infinity)
+                Text(addLabel)
+                    .bold()
+                    .lineLimit(1)
+                    .minimumScaleFactor(0.8)
+                    .frame(maxWidth: .infinity, minHeight: 50)
+                    .foregroundStyle(.black)
+                    .background(.white, in: .capsule)
+                    .contentShape(.capsule)
             }
-            .buttonStyle(.glassProminent)
-            .controlSize(.large)
+            .buttonStyle(.plain)
+            .opacity(chosen.isEmpty ? 0.4 : 1)
             .disabled(chosen.isEmpty)
         }
     }
