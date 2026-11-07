@@ -8,7 +8,7 @@ through SideStore, from a small server on the PC that builds it.
 ## What it does
 
 - **Browse:** Home, New & Hot, Search and person pages, using TMDB with Netflix Top 10 rows.
-- **Assistant:** ask in plain words for titles to add ("catch me up on the MCU before Avengers:
+- **Plushie:** the assistant tab. Chat, or ask in plain words for titles to add ("catch me up on the MCU before Avengers:
   Doomsday, I last watched Guardians 3, in a folder called MCU"). A model on OpenRouter (free by
   default) reads Wikipedia and lists the titles; the app matches them on TMDB, sorts them by
   release date and shows them for a yes before adding them. See

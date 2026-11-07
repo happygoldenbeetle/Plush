@@ -1,6 +1,6 @@
 {
-  "build": 349,
-  "version": "1.0.349",
-  "notes": "Assistant: chats as well as adding titles (say hi), writes its own one-line progress, no emoji. White send button that greys out when empty, white message bubbles.",
+  "build": 350,
+  "version": "1.0.350",
+  "notes": "The assistant is now Plushie. Simpler welcome screen, white tick marks, input box the same height as the send button.",
   "ipa": "com.spotify.client.ipa"
 }

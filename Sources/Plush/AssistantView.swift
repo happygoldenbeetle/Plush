@@ -128,10 +128,11 @@ struct AssistantView: View {
     @State private var keyDraft = ""
     @FocusState private var fieldFocused: Bool
 
-    private let examples = [
-        "Catch me up on the MCU before Avengers: Doomsday. The last one I watched was Guardians of the Galaxy Vol. 3. Movies and series, in a folder called MCU.",
-        "Add every Mission: Impossible film in order, in a folder called Mission Impossible.",
-        "Add Severance and The Bear to my list.",
+    /// Short chips; tapping one puts its fuller request in the field to finish or send.
+    private let examples: [(label: String, request: String)] = [
+        ("Catch me up on the MCU", "Catch me up on the MCU before Avengers: Doomsday, in a folder called MCU. The last one I watched was "),
+        ("Mission: Impossible in order", "Add every Mission: Impossible film in release order, in a folder called Mission Impossible."),
+        ("Add Severance", "Add Severance to my list."),
     ]
 
     var body: some View {
@@ -160,7 +161,7 @@ struct AssistantView: View {
             }
             .background(Color.plushBackground)
             .scrollEdgeEffectStyle(.soft, for: .all)
-            .pageTitle("Assistant")
+            .pageTitle("Plushie")
             .toolbar {
                 if !session.turns.isEmpty {
                     ToolbarItem(placement: .topBarTrailing) {
@@ -177,45 +178,68 @@ struct AssistantView: View {
         }
     }
 
+    /// Icon, a title, one line, and whatever goes under them, centred on the empty page.
+    private func emptyPage<Content: View>(_ title: String, _ line: String, @ViewBuilder content: () -> Content) -> some View {
+        VStack(spacing: 16) {
+            Image(uiImage: TabIcon.assistant)
+                .resizable()
+                .frame(width: 44, height: 44)
+                .foregroundStyle(.white)
+            VStack(spacing: 6) {
+                Text(title).font(.title2.bold())
+                Text(line).foregroundStyle(.secondary)
+            }
+            .multilineTextAlignment(.center)
+            content()
+                .padding(.top, 8)
+        }
+        .frame(maxWidth: .infinity)
+        .containerRelativeFrame(.vertical) { height, _ in height * 0.8 }
+    }
+
     private var welcome: some View {
-        VStack(alignment: .leading, spacing: 12) {
-            Text("Ask for titles in your own words, or just chat about films and shows. The assistant looks titles up, puts them in release order and shows you the list before anything's added.")
-                .foregroundStyle(.secondary)
-            ForEach(examples, id: \.self) { example in
-                Button {
-                    draft = example
-                    fieldFocused = true
-                } label: {
-                    Text(example)
-                        .font(.subheadline)
-                        .multilineTextAlignment(.leading)
-                        .frame(maxWidth: .infinity, alignment: .leading)
-                        .padding(12)
-                        .background(Color.plushCard, in: .rect(cornerRadius: 14))
+        emptyPage("Hi, I'm Plushie", "Tell me what to add to your list.") {
+            VStack(spacing: 10) {
+                ForEach(examples, id: \.label) { example in
+                    Button(example.label) {
+                        draft = example.request
+                        fieldFocused = true
+                    }
+                    .font(.subheadline.weight(.medium))
+                    .foregroundStyle(.white)
+                    .padding(.horizontal, 16)
+                    .padding(.vertical, 10)
+                    .glassEffect(.regular.interactive(), in: .capsule)
                 }
-                .buttonStyle(.plain)
             }
         }
     }
 
     private var keySetup: some View {
-        VStack(alignment: .leading, spacing: 14) {
-            Label("Connect OpenRouter", systemImage: "key.fill")
-                .font(.title3.bold())
-            Text("The assistant runs on a model from OpenRouter. Free models cost nothing. Make a key at openrouter.ai/keys and paste it here. It's kept in this phone's Keychain.")
-                .foregroundStyle(.secondary)
-            SecureField("sk-or-…", text: $keyDraft)
-                .textInputAutocapitalization(.never)
-                .autocorrectionDisabled()
-                .padding(12)
-                .background(Color.plushCard, in: .rect(cornerRadius: 12))
-            Button("Save Key") {
-                Assistant.setAPIKey(keyDraft)
-                keyDraft = ""
-                hasKey = Assistant.apiKey != nil
+        emptyPage("Set up Plushie", "Paste a free OpenRouter key.") {
+            VStack(spacing: 12) {
+                SecureField("sk-or-…", text: $keyDraft)
+                    .textInputAutocapitalization(.never)
+                    .autocorrectionDisabled()
+                    .padding(.horizontal, 16)
+                    .frame(height: Self.composerHeight)
+                    .glassEffect(.regular, in: .capsule)
+                Button {
+                    Assistant.setAPIKey(keyDraft)
+                    keyDraft = ""
+                    hasKey = Assistant.apiKey != nil
+                } label: {
+                    Text("Save").bold().frame(maxWidth: .infinity, minHeight: Self.composerHeight)
+                }
+                .foregroundStyle(.black)
+                .background(.white, in: .capsule)
+                .opacity(keyDraft.trimmingCharacters(in: .whitespaces).isEmpty ? 0.4 : 1)
+                .disabled(keyDraft.trimmingCharacters(in: .whitespaces).isEmpty)
+                Link("Get a key at openrouter.ai", destination: URL(string: "https://openrouter.ai/keys")!)
+                    .font(.footnote)
+                    .foregroundStyle(.secondary)
             }
-            .buttonStyle(.glassProminent)
-            .disabled(keyDraft.trimmingCharacters(in: .whitespaces).isEmpty)
+            .frame(maxWidth: 320)
         }
     }
 
@@ -229,7 +253,9 @@ struct AssistantView: View {
                 .lineLimit(1...5)
                 .focused($fieldFocused)
                 .padding(.horizontal, 16)
-                .padding(.vertical, 10)
+                // Little padding of its own, so one line sits in the 44 pt minimum (centred)
+                // instead of padding past it; longer text grows from there.
+                .padding(.vertical, 6)
                 .frame(minHeight: Self.composerHeight)
                 .glassEffect(.regular, in: .rect(cornerRadius: Self.composerHeight / 2))
             if session.isWorking {
@@ -398,7 +424,7 @@ private struct ProposalView: View {
             }
             .labelStyle(.iconOnly)
             .font(.title2)
-            .foregroundStyle(isChosen ? Color.plushRed : .secondary)
+            .foregroundStyle(isChosen ? Color.white : Color.secondary)
             .sensoryFeedback(.selection, trigger: isChosen)
         }
         .padding(.horizontal, 12)

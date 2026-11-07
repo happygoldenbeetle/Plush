@@ -1,6 +1,6 @@
 # List assistant
 
-The Assistant tab (between Home and My List) adds titles to My List from a plain request, in a
+The Plushie tab (between Home and My List) is the app's assistant, Plushie. It chats, and adds titles to My List from a plain request, in a
 folder when one is named. Code: `Sources/Plush/Assistant.swift` (requests, Wikipedia, TMDB
 matching, ordering) and `Sources/Plush/AssistantView.swift` (the tab and saving).
 
@@ -30,7 +30,7 @@ retries once, except for a bad key, no credit or a rate limit.
 
 ## Settings
 
-Settings › Assistant holds the OpenRouter key (in the Keychain, never synced or logged) and the
+Settings › Plushie holds the OpenRouter key (in the Keychain, never synced or logged) and the
 model id. The default `openrouter/free` routes to whichever free model is available. Free models
 have daily limits and can take a minute or two.
 

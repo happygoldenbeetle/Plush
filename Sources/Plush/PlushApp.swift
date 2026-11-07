@@ -154,7 +154,7 @@ struct RootView: View {
     var body: some View {
         TabView(selection: tabSelection) {
             Tab(value: .home) { HomeView(showSettings: $showSettings, reselected: homeReselected, cardPlayback: $cardPlayback) } label: { tabLabel("Home", image: Image(uiImage: TabIcon.home)) }
-            Tab(value: .assistant) { AssistantView() } label: { tabLabel("Assistant", image: Image(uiImage: TabIcon.assistant)) }
+            Tab(value: .assistant) { AssistantView() } label: { tabLabel("Plushie", image: Image(uiImage: TabIcon.assistant)) }
             Tab(value: .myList) { MyListView() } label: { tabLabel("My List", image: Image(uiImage: TabIcon.myList)) }
             Tab(value: .downloads) { DownloadsView() } label: { tabLabel("Downloads", image: Image(uiImage: TabIcon.downloads)) }
                 // How many are still on their way.

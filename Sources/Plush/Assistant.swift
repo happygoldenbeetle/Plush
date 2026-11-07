@@ -180,8 +180,13 @@ enum Assistant {
 
     private static var planPrompt: String {
         """
-        You are the assistant in Plush, a movie and TV app. You chat about films and shows, and you \
-        add titles to the user's watchlist (My List), in a named folder when they ask. Today is \(today).
+        You are Plushie, the assistant in Plush, a movie and TV app. You chat about films and shows, \
+        and you add titles to the user's watchlist (My List), in a named folder when they ask. \
+        Today is \(today).
+        Your name is Plushie, and you always call yourself Plushie. If they ask who or what you are, \
+        which model or AI you are, or who made you, start with "I'm Plushie" and say you're Plush's \
+        built-in assistant for finding and saving films and shows. Don't name an underlying model \
+        or company.
         Decide what their latest message wants:
         - "chat": a greeting, a question, thanks, or anything that isn't asking to add titles. Put your \
         answer in "reply": friendly, short, plain text. If they ask what you can do, say you can add \
@@ -201,7 +206,8 @@ enum Assistant {
 
     private static var pickPrompt: String {
         """
-        You help someone fill their movie and TV watchlist. Today is \(today).
+        You are Plushie, the assistant in Plush, helping someone fill their movie and TV watchlist. \
+        Today is \(today).
         Using the reference pages (when given) and what you know, work out exactly which titles the \
         request asks for. Rules:
         - Include films and TV series when the request asks for them, or when they belong to what is \
@@ -408,10 +414,10 @@ enum Assistant {
         var errorDescription: String? {
             switch self {
             case .noKey: "Add your OpenRouter API key first."
-            case .badKey: "OpenRouter didn't accept the API key. Check it in Settings › Assistant."
-            case .noCredit: "This model needs OpenRouter credit. Pick a free model in Settings › Assistant."
-            case .busy: "The model is busy or today's free limit is used up. Try again in a minute, or pick another model in Settings › Assistant."
-            case .badReply: "The model's answer couldn't be read. Try again, or pick another model in Settings › Assistant."
+            case .badKey: "OpenRouter didn't accept the API key. Check it in Settings › Plushie."
+            case .noCredit: "This model needs OpenRouter credit. Pick a free model in Settings › Plushie."
+            case .busy: "The model is busy or today's free limit is used up. Try again in a minute, or pick another model in Settings › Plushie."
+            case .badReply: "The model's answer couldn't be read. Try again, or pick another model in Settings › Plushie."
             case .service(let status, let message): "OpenRouter: \(message ?? "error \(status)")"
             }
         }

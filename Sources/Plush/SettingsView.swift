@@ -234,9 +234,9 @@ private struct AssistantSettingsSection: View {
                 .autocorrectionDisabled()
                 .tint(tint)
         } header: {
-            Text("Assistant")
+            Text("Plushie")
         } footer: {
-            Text("Get a key at openrouter.ai/keys. The model is an OpenRouter model id; \(Assistant.defaultModel) uses whichever free model is available. Free models have a daily limit and can be slow.")
+            Text("Free key at openrouter.ai/keys. Leave the model blank to use free models.")
         }
     }
 }
