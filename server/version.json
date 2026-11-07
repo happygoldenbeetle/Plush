@@ -1,6 +1,6 @@
 {
-  "build": 348,
-  "version": "1.0.348",
-  "notes": "New Assistant tab: ask for titles in plain words and it adds them to My List, in release order and in a folder if you name one. Add your OpenRouter key in the tab or in Settings.",
+  "build": 349,
+  "version": "1.0.349",
+  "notes": "Assistant: chats as well as adding titles (say hi), writes its own one-line progress, no emoji. White send button that greys out when empty, white message bubbles.",
   "ipa": "com.spotify.client.ipa"
 }

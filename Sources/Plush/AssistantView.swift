@@ -5,6 +5,8 @@ struct AssistantTurn: Identifiable {
     enum State {
         case working(String)
         case failed(String)
+        /// A chat answer.
+        case replied(String)
         case proposed(Proposal)
         /// Saved: how many, and where.
         case added(Proposal, count: Int, place: String)
@@ -59,13 +61,46 @@ final class AssistantSession {
         update(id, .added(proposal, count: items.count, place: place))
     }
 
+    /// The turns before this one, as the model should see them.
+    private func history(before id: UUID) -> [Assistant.Message] {
+        var messages: [Assistant.Message] = []
+        for turn in turns {
+            if turn.id == id { break }
+            let answer: String? = switch turn.state {
+            case .replied(let text): text
+            case .proposed(let proposal): Self.summary(proposal, saved: nil)
+            case .added(let proposal, let count, let place): Self.summary(proposal, saved: "Added \(count) to \(place).")
+            case .working, .failed: nil
+            }
+            // A request with no answer (failed or stopped) is left out with it.
+            guard let answer else { continue }
+            messages.append(.init(role: .user, text: turn.request))
+            messages.append(.init(role: .assistant, text: answer))
+        }
+        return messages
+    }
+
+    private static func summary(_ proposal: Proposal, saved: String?) -> String {
+        let titles = proposal.entries.map { entry in
+            entry.season.map { "\(entry.item.title) (season \($0))" } ?? entry.item.title
+        }
+        return [proposal.message,
+                "Proposed \(titles.count) titles\(proposal.folder.map { " for folder \($0)" } ?? ""): \(titles.joined(separator: ", ")).",
+                saved ?? "Not added yet."]
+            .filter { !$0.isEmpty }.joined(separator: " ")
+    }
+
     private func run(_ id: UUID, _ request: String) {
+        let history = history(before: id)
         running = Task {
             do {
-                let proposal = try await Assistant.run(request) { [weak self] step in
-                    self?.update(id, .working(Self.describe(step)))
+                let outcome = try await Assistant.run(request, history: history) { [weak self] line in
+                    self?.update(id, .working(line))
                 }
-                update(id, .proposed(proposal))
+                switch outcome {
+                case .reply(let text): update(id, .replied(text))
+                case .proposal(let proposal): update(id, .proposed(proposal))
+                }
             } catch is CancellationError {
                 update(id, .failed("Stopped."))
             } catch let error as URLError where error.code == .cancelled {
@@ -81,15 +116,6 @@ final class AssistantSession {
     private func update(_ id: UUID, _ state: AssistantTurn.State) {
         guard let index = turns.firstIndex(where: { $0.id == id }) else { return }
         turns[index].state = state
-    }
-
-    private static func describe(_ step: Assistant.Step) -> String {
-        switch step {
-        case .planning: "Working out what to look up…"
-        case .reading(let pages): "Reading Wikipedia: \(pages.joined(separator: ", "))…"
-        case .choosing: "Picking the titles… free models can take a minute or two."
-        case .matching: "Finding them on TMDB…"
-        }
     }
 }
 
@@ -153,7 +179,7 @@ struct AssistantView: View {
 
     private var welcome: some View {
         VStack(alignment: .leading, spacing: 12) {
-            Text("Ask for titles in your own words. The assistant looks them up, puts them in release order and shows you the list before anything's added.")
+            Text("Ask for titles in your own words, or just chat about films and shows. The assistant looks titles up, puts them in release order and shows you the list before anything's added.")
                 .foregroundStyle(.secondary)
             ForEach(examples, id: \.self) { example in
                 Button {
@@ -193,20 +219,26 @@ struct AssistantView: View {
         }
     }
 
+    /// Same height as the send button while it's one line, so the two sit as a pair.
+    private static let composerHeight: CGFloat = 44
+
     private var composer: some View {
-        HStack(alignment: .bottom, spacing: 10) {
-            TextField("Ask for titles…", text: $draft, axis: .vertical)
+        let isEmpty = draft.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
+        return HStack(alignment: .bottom, spacing: 10) {
+            TextField("Ask for titles, or just chat…", text: $draft, axis: .vertical)
                 .lineLimit(1...5)
                 .focused($fieldFocused)
                 .padding(.horizontal, 16)
-                .padding(.vertical, 11)
-                .glassEffect(.regular, in: .rect(cornerRadius: 22))
+                .padding(.vertical, 10)
+                .frame(minHeight: Self.composerHeight)
+                .glassEffect(.regular, in: .rect(cornerRadius: Self.composerHeight / 2))
             if session.isWorking {
                 Button("Stop", systemImage: "stop.fill") { session.stop() }
                     .labelStyle(.iconOnly)
-                    .font(.title3)
-                    .frame(width: 44, height: 44)
-                    .glassEffect(.regular.interactive(), in: .circle)
+                    .font(.body.bold())
+                    .foregroundStyle(.black)
+                    .frame(width: Self.composerHeight, height: Self.composerHeight)
+                    .background(.white, in: .circle)
             } else {
                 Button("Send", systemImage: "arrow.up") {
                     session.send(draft)
@@ -215,10 +247,12 @@ struct AssistantView: View {
                 }
                 .labelStyle(.iconOnly)
                 .font(.title3.bold())
-                .foregroundStyle(.white)
-                .frame(width: 44, height: 44)
-                .background(Color.plushRed, in: .circle)
-                .disabled(draft.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty)
+                // White when there's something to send; grey until then.
+                .foregroundStyle(isEmpty ? Color(white: 0.55) : .black)
+                .frame(width: Self.composerHeight, height: Self.composerHeight)
+                .background(isEmpty ? Color(white: 0.25) : .white, in: .circle)
+                .disabled(isEmpty)
+                .animation(.easeOut(duration: 0.15), value: isEmpty)
             }
         }
         .padding(.horizontal)
@@ -235,24 +269,35 @@ private struct TurnView: View {
             Text(turn.request)
                 .padding(.horizontal, 14)
                 .padding(.vertical, 10)
-                .background(Color.plushRed.opacity(0.85), in: .rect(cornerRadius: 18))
+                .foregroundStyle(.black)
+                .background(.white, in: .rect(cornerRadius: 18))
                 .frame(maxWidth: .infinity, alignment: .trailing)
                 .padding(.leading, 40)
 
             switch turn.state {
             case .working(let status):
                 HStack(spacing: 10) {
-                    ProgressView()
-                    Text(status).foregroundStyle(.secondary)
+                    ProgressView().tint(.white)
+                    Text(status)
+                        .foregroundStyle(.secondary)
+                        .lineLimit(1)
+                        .truncationMode(.tail)
                 }
+                .animation(.easeOut(duration: 0.2), value: status)
             case .failed(let message):
                 VStack(alignment: .leading, spacing: 10) {
                     Label(message, systemImage: "exclamationmark.triangle.fill")
                         .foregroundStyle(.secondary)
                     Button("Try Again", systemImage: "arrow.clockwise") { session.retry(turn.id) }
                         .buttonStyle(.glass)
+                        .foregroundStyle(.white)
+                        .tint(.white)
                         .disabled(session.isWorking)
                 }
+            case .replied(let text):
+                Text(LocalizedStringKey(text))
+                    .frame(maxWidth: .infinity, alignment: .leading)
+                    .textSelection(.enabled)
             case .proposed(let proposal):
                 ProposalView(proposal: proposal) { chosen, folder in
                     session.confirm(turn.id, chosen: chosen, folder: folder, into: MyList.shared)

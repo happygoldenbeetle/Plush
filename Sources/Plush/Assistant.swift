@@ -33,49 +33,88 @@ enum Assistant {
 
     // MARK: Running a request
 
-    enum Step: Sendable { case planning, reading([String]), choosing, matching }
+    /// An earlier message in the conversation, so follow-ups ("and the X-Men ones too") make sense.
+    struct Message: Sendable {
+        enum Role: String, Sendable { case user, assistant }
+        let role: Role
+        let text: String
+    }
 
-    /// The whole request: Wikipedia pages, the titles, then each title on TMDB, in order.
-    static func run(_ request: String, step: @MainActor @Sendable (Step) -> Void) async throws -> Proposal {
+    enum Outcome: Sendable {
+        /// Just talk: a greeting, a question, anything that isn't adding titles.
+        case reply(String)
+        case proposal(Proposal)
+    }
+
+    /// The whole request: whether it's chat or titles, then Wikipedia pages, the titles, and each
+    /// title on TMDB, in order. `status` gets one short line for each stage, written by the model
+    /// for this request where it can.
+    static func run(_ request: String, history: [Message] = [],
+                    status: @MainActor @Sendable (String) -> Void) async throws -> Outcome {
         guard let key = apiKey else { throw Failure.noKey }
         let model = model
         let started = Date()
-        await step(.planning)
+        let emojiAllowed = request.localizedCaseInsensitiveContains("emoji")
+        let history = Array(history.suffix(8))
 
-        // Pages to read. A reply that can't be read just means none: the model still knows a lot.
-        var pages: [String] = []
+        // Chat, or titles (and what to read). An unreadable reply is treated as a titles request
+        // with nothing to read: the model still knows a lot.
+        var plan = Plan.fallback
         do {
-            let plan: Plan = try await ask(planPrompt, request, key: key, model: model)
-            pages = Array(plan.wikipedia.prefix(3))
+            plan = try await ask(planPrompt, request, history: history, key: key, model: model)
         } catch let failure as Failure where failure.stopsTheRequest {
             throw failure
         } catch {
             await RemoteLog.warning("Assistant", "Plan skipped", details: "\(error)")
         }
+        if plan.isChat {
+            await RemoteLog.info("Assistant", "Chat reply", details: "model \(model), \(Int(Date().timeIntervalSince(started)))s")
+            return .reply(clean(plan.reply ?? "Hi! Tell me what you'd like to add to My List.", emojiAllowed: emojiAllowed))
+        }
 
         var references: [Wikipedia.Page] = []
+        let pages = Array(plan.wikipedia.prefix(3))
         if !pages.isEmpty {
-            await step(.reading(pages))
+            await status(plan.reading.map { clean($0, emojiAllowed: false) } ?? "Reading up on it…")
             references = await Wikipedia.pages(for: pages)
         }
 
-        await step(.choosing)
+        await status(plan.picking.map { clean($0, emojiAllowed: false) } ?? "Picking the titles…")
         var prompt = request
         if !references.isEmpty {
             prompt += "\n\nReference pages from Wikipedia:\n"
                 + references.map { "=== \($0.title) ===\n\($0.text)" }.joined(separator: "\n\n")
         }
-        let pick: Pick = try await ask(pickPrompt, prompt, key: key, model: model)
-        guard !pick.titles.isEmpty else { throw Failure.nothingFound(pick.message) }
+        let pick: Pick = try await ask(pickPrompt, prompt, history: history, key: key, model: model)
+        // Nothing to add: whatever the model said is the answer.
+        guard !pick.titles.isEmpty else {
+            return .reply(clean(pick.message ?? "I couldn't find any titles for that.", emojiAllowed: emojiAllowed))
+        }
 
-        await step(.matching)
-        let proposal = await match(pick)
+        await status("Finding them on TMDB…")
+        var proposal = await match(pick)
+        proposal.message = clean(proposal.message, emojiAllowed: emojiAllowed)
         await RemoteLog.info(
             "Assistant", "Proposal ready",
             details: "model \(model), \(Int(Date().timeIntervalSince(started)))s, pages \(references.map(\.title)), "
                 + "\(pick.titles.count) asked, \(proposal.entries.count) matched, missing \(proposal.missing)"
         )
-        return proposal
+        return .proposal(proposal)
+    }
+
+    /// Trimmed, and without emoji unless they were asked for (small models add them regardless).
+    static func clean(_ text: String, emojiAllowed: Bool) -> String {
+        var text = text
+        if !emojiAllowed {
+            text = String(String.UnicodeScalarView(text.unicodeScalars.filter { scalar in
+                let p = scalar.properties
+                // Pictographs, and the joiners and selectors that build them; digits and # stay.
+                if p.isEmojiPresentation || (p.isEmoji && scalar.value > 0x2100) { return false }
+                return scalar.value != 0x200D && scalar.value != 0xFE0F && !(0x1F3FB...0x1F3FF).contains(scalar.value)
+            }))
+            text = text.replacingOccurrences(of: #"[ \t]{2,}"#, with: " ", options: .regularExpression)
+        }
+        return text.trimmingCharacters(in: .whitespacesAndNewlines)
     }
 
     /// Each title on TMDB (in parallel), with the date that orders it: a show's season counts from
@@ -141,11 +180,22 @@ enum Assistant {
 
     private static var planPrompt: String {
         """
-        You help someone fill their movie and TV watchlist. Today is \(today).
-        Read their request and decide which English Wikipedia pages would list the titles they need, so \
-        the list is accurate and up to date (recent and upcoming releases especially). Reply with JSON only:
-        {"wikipedia": ["page title or search words", ...]}
-        Use at most 3 entries, or an empty list when the request names specific titles and no lookup is needed.
+        You are the assistant in Plush, a movie and TV app. You chat about films and shows, and you \
+        add titles to the user's watchlist (My List), in a named folder when they ask. Today is \(today).
+        Decide what their latest message wants:
+        - "chat": a greeting, a question, thanks, or anything that isn't asking to add titles. Put your \
+        answer in "reply": friendly, short, plain text. If they ask what you can do, say you can add \
+        single titles or whole franchises in release order, into a folder if they like.
+        - "titles": they want titles added to My List (or the earlier list changed). Then:
+          "wikipedia": up to 3 English Wikipedia pages to read so the list is accurate and up to date \
+        (recent and upcoming releases especially), or [] when they name specific well-known titles.
+          "reading" and "picking": two status lines shown while you work, first while reading those \
+        pages, then while choosing the titles. Each under 45 characters, plain words about this \
+        request (for example "Checking the latest MCU films and shows" and "Lining up everything after \
+        Guardians 3"). No "Wikipedia", no quotes, no trailing period.
+        Never use emoji unless the user asks for them.
+        Reply with JSON only:
+        {"intent": "chat" or "titles", "reply": "...", "wikipedia": ["..."], "reading": "...", "picking": "..."}
         """
     }
 
@@ -165,6 +215,9 @@ enum Assistant {
         otherwise leave "season" out.
         - "folder" is the folder name they asked for, else null. Don't invent a folder.
         - "order" is "release" unless they asked for another order; then "as_listed", in that order.
+        - When the request doesn't actually ask for titles, return an empty "titles" list and answer \
+        them in "message".
+        - Never use emoji unless the user asks for them.
         Reply with JSON only:
         {"folder": "MCU" or null, "order": "release", "titles": [{"title": "...", "year": 2021, "type": "movie" or "tv", "season": 2}], \
         "message": "one short sentence to the user about what you found"}
@@ -173,12 +226,13 @@ enum Assistant {
 
     // MARK: OpenRouter
 
-    private static func ask<T: Decodable>(_ system: String, _ user: String, key: String, model: String) async throws -> T {
+    private static func ask<T: Decodable>(_ system: String, _ user: String, history: [Message],
+                                          key: String, model: String) async throws -> T {
         var lastError: Error = Failure.badReply
         // One retry: the free router often lands on another model the second time.
         for attempt in 0..<2 {
             do {
-                let content = try await chat(system, user, key: key, model: model)
+                let content = try await chat(system, user, history: history, key: key, model: model)
                 return try decodeJSON(T.self, from: content)
             } catch let failure as Failure where failure.stopsTheRequest {
                 throw failure
@@ -191,7 +245,8 @@ enum Assistant {
         throw lastError
     }
 
-    private static func chat(_ system: String, _ user: String, key: String, model: String) async throws -> String {
+    private static func chat(_ system: String, _ user: String, history: [Message],
+                             key: String, model: String) async throws -> String {
         var request = URLRequest(url: URL(string: "https://openrouter.ai/api/v1/chat/completions")!)
         request.httpMethod = "POST"
         // Free models can take minutes on a long prompt.
@@ -203,10 +258,9 @@ enum Assistant {
             "model": model,
             "temperature": 0.2,
             "response_format": ["type": "json_object"],
-            "messages": [
-                ["role": "system", "content": system],
-                ["role": "user", "content": user],
-            ],
+            "messages": [["role": "system", "content": system]]
+                + history.map { ["role": $0.role.rawValue, "content": $0.text] }
+                + [["role": "user", "content": user]],
         ]
         request.httpBody = try JSONSerialization.data(withJSONObject: body)
 
@@ -249,14 +303,37 @@ enum Assistant {
     // MARK: Replies
 
     struct Plan: Decodable {
-        let wikipedia: [String]
+        var isChat = false
+        var reply: String?
+        var wikipedia: [String] = []
+        var reading: String?
+        var picking: String?
+
+        /// A titles request with nothing to read, for when the plan can't be read.
+        static let fallback = Plan()
+        private init() {}
 
         init(from decoder: Decoder) throws {
             let container = try decoder.container(keyedBy: CodingKeys.self)
+            func text(_ key: CodingKeys) -> String? {
+                (try? container.decode(String.self, forKey: key))
+                    .map { $0.trimmingCharacters(in: .whitespacesAndNewlines) }
+                    .flatMap { $0.isEmpty ? nil : $0 }
+            }
+            isChat = text(.intent)?.lowercased() == "chat"
+            reply = text(.reply)
             wikipedia = ((try? container.decode([String].self, forKey: .wikipedia)) ?? [])
                 .map { $0.trimmingCharacters(in: .whitespaces) }.filter { !$0.isEmpty }
+            // One short line each; a model that rambles is cut, not wrapped.
+            reading = text(.reading).map(Self.statusLine)
+            picking = text(.picking).map(Self.statusLine)
         }
-        enum CodingKeys: CodingKey { case wikipedia }
+
+        private static func statusLine(_ line: String) -> String {
+            let line = line.trimmingCharacters(in: CharacterSet(charactersIn: "\"'. …"))
+            return (line.count > 60 ? String(line.prefix(57)) : line) + "…"
+        }
+        enum CodingKeys: CodingKey { case intent, reply, wikipedia, reading, picking }
     }
 
     struct Pick: Decodable {
@@ -319,7 +396,6 @@ enum Assistant {
     enum Failure: LocalizedError {
         case noKey, badKey, noCredit, busy, badReply
         case service(Int, String?)
-        case nothingFound(String?)
 
         /// Problems a retry or a skipped step won't fix.
         var stopsTheRequest: Bool {
@@ -337,7 +413,6 @@ enum Assistant {
             case .busy: "The model is busy or today's free limit is used up. Try again in a minute, or pick another model in Settings › Assistant."
             case .badReply: "The model's answer couldn't be read. Try again, or pick another model in Settings › Assistant."
             case .service(let status, let message): "OpenRouter: \(message ?? "error \(status)")"
-            case .nothingFound(let message): message.flatMap { $0.isEmpty ? nil : $0 } ?? "No titles came back for that."
             }
         }
     }
@@ -384,7 +459,10 @@ enum TitleMatch {
             if let year = wanted.year { searches.append(("/search/movie", ["primary_release_year": "\(year)"], .movie)) }
             searches.append(("/search/movie", [:], .movie))
         case .tv?:
-            if let year = wanted.year { searches.append(("/search/tv", ["first_air_date_year": "\(year)"], .tv)) }
+            // For a later season, models often give that season's year rather than the show's.
+            if let year = wanted.year, wanted.season ?? 1 <= 1 {
+                searches.append(("/search/tv", ["first_air_date_year": "\(year)"], .tv))
+            }
             searches.append(("/search/tv", [:], .tv))
         case nil:
             break
@@ -405,8 +483,11 @@ enum TitleMatch {
     private static func best(_ results: [MediaItem], for wanted: Assistant.Wanted) -> MediaItem? {
         let name = normalized(wanted.title)
         let sameName = results.filter { normalized($0.title) == name }
-        if let year = wanted.year, let exact = sameName.first(where: { $0.year == "\(year)" }) { return exact }
-        return sameName.first
+        // A later season's year isn't the show's, so it can't pick between shows of one name.
+        if let year = wanted.year, wanted.season ?? 1 <= 1,
+           let exact = sameName.first(where: { $0.year == "\(year)" }) { return exact }
+        // Same name, different shows ("What If...?" and "What If"): the well-known one.
+        return sameName.max { $0.voteCount < $1.voteCount }
     }
 
     static func normalized(_ title: String) -> String {

@@ -34,19 +34,33 @@ import FoundationNetworking
         let plan = try Assistant.decodeJSON(Assistant.Plan.self, from: #"{"wikipedia": ["List of MCU films", "  ", "Loki"]}"#)
         require(plan.wikipedia == ["List of MCU films", "Loki"], "blank page names dropped")
         let noPlan = try Assistant.decodeJSON(Assistant.Plan.self, from: #"{"pages": 3}"#)
-        require(noPlan.wikipedia.isEmpty, "a plan without pages reads as none")
+        require(noPlan.wikipedia.isEmpty && !noPlan.isChat, "a plan without pages reads as none")
+        let chatPlan = try Assistant.decodeJSON(Assistant.Plan.self, from: #"{"intent": "Chat", "reply": " Hi there! "}"#)
+        require(chatPlan.isChat && chatPlan.reply == "Hi there!", "chat intent and reply")
+        let busyPlan = try Assistant.decodeJSON(Assistant.Plan.self, from: #"{"intent": "titles", "wikipedia": ["X"], "reading": "\"Checking the latest MCU films and shows.\"", "picking": "Lining up every single title that came out after Guardians of the Galaxy Vol. 3 in order"}"#)
+        require(busyPlan.reading == "Checking the latest MCU films and shows…", "status line tidied: \(busyPlan.reading ?? "nil")")
+        require((busyPlan.picking ?? "").count <= 58, "long status line cut to one line")
+
+        require(Assistant.clean("Hi! 👋 Ready to watch? 🍿🎬", emojiAllowed: false) == "Hi! Ready to watch?", "emoji removed")
+        require(Assistant.clean("Top 10 #1 pick 👨‍👩‍👧", emojiAllowed: false) == "Top 10 #1 pick", "digits and # kept, joined emoji removed")
+        require(Assistant.clean("Sure 🍿", emojiAllowed: true) == "Sure 🍿", "emoji kept when asked for")
 
         require(TitleMatch.normalized("Thunderbolts*") == TitleMatch.normalized("thunderbolts"), "punctuation ignored")
         require(TitleMatch.normalized("Deadpool & Wolverine") == TitleMatch.normalized("Deadpool and Wolverine"), "& and 'and'")
         require(TitleMatch.normalized("Amélie") == TitleMatch.normalized("Amelie"), "accents ignored")
         print("Offline checks passed")
 
+        if CommandLine.arguments.contains("--match") { await MatchCases.run() }
         guard CommandLine.arguments.contains("--live") else { return }
         let request = CommandLine.arguments.last.flatMap { $0.hasPrefix("--") ? nil : $0 }
             ?? "Add all the Marvel movies and series I need to watch to catch up to Avengers: Doomsday. The last one I watched was Guardians of the Galaxy Vol. 3. Put them in a folder called MCU."
         print("Request: \(request)\nModel: \(Assistant.model)")
         let started = Date()
-        let proposal = try await Assistant.run(request) { step in print("  step: \(step)") }
+        let outcome = try await Assistant.run(request) { line in print("  status: \(line)") }
+        guard case .proposal(let proposal) = outcome else {
+            if case .reply(let text) = outcome { print("Reply: \(text)") }
+            return
+        }
         print("\(Int(Date().timeIntervalSince(started)))s — folder: \(proposal.folder ?? "none")")
         print(proposal.message)
         for entry in proposal.entries {
@@ -57,5 +71,22 @@ import FoundationNetworking
         let dates = proposal.entries.compactMap(\.date)
         require(dates == dates.sorted(), "entries in release order")
         require(!proposal.entries.isEmpty, "something was found")
+    }
+}
+
+/// Live TMDB matching cases (run with --match).
+enum MatchCases {
+    static func run() async {
+        let cases: [(Assistant.Wanted, Int)] = [
+            (.init(title: "What If", year: 2024, type: .tv, season: 3), 91363),
+            (.init(title: "What If...?", year: 2021, type: .tv, season: 2), 91363),
+            (.init(title: "Loki", year: 2023, type: .tv, season: 2), 84958),
+            (.init(title: "Thunderbolts", year: 2025, type: .movie, season: nil), 986056),
+        ]
+        for (wanted, expected) in cases {
+            let found = await TitleMatch.find(wanted)
+            AssistantChecks.require(found?.tmdbID == expected, "\(wanted.label) S\(wanted.season ?? 0) -> \(found.map { "\($0.title) \($0.tmdbID)" } ?? "nil")")
+        }
+        print("Match checks passed")
     }
 }

@@ -27,6 +27,7 @@ struct MediaItem: Hashable, Sendable {
     let mediaType: MediaType
     let title: String
     let releaseDate: String?
+    var voteCount = 0
     var id: String { "\(mediaType.rawValue)-\(tmdbID)" }
     var year: String? { releaseDate.flatMap { $0.count >= 4 ? String($0.prefix(4)) : nil } }
 }
@@ -50,7 +51,8 @@ enum TMDB {
             let kind = (raw["media_type"] as? String).flatMap(MediaType.init(rawValue:)) ?? (raw["media_type"] == nil ? type : nil)
             guard let kind, let id = raw["id"] as? Int, let title = (raw["title"] ?? raw["name"]) as? String else { return nil }
             let date = (raw["release_date"] ?? raw["first_air_date"]) as? String
-            return MediaItem(tmdbID: id, mediaType: kind, title: title, releaseDate: date?.isEmpty == false ? date : nil)
+            return MediaItem(tmdbID: id, mediaType: kind, title: title, releaseDate: date?.isEmpty == false ? date : nil,
+                             voteCount: raw["vote_count"] as? Int ?? 0)
         }
     }
 
