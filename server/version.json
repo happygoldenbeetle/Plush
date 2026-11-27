@@ -1,6 +1,6 @@
 {
-  "build": 356,
-  "version": "1.0.356",
-  "notes": "Outlined bookmark on the List choice",
+  "build": 357,
+  "version": "1.0.357",
+  "notes": "Downloads show no rough size while the real one is measured",
   "ipa": "com.spotify.client.ipa"
 }

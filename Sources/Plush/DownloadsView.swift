@@ -776,11 +776,13 @@ extension DownloadRecord {
 
     /// "45% · 540 MB of 1.2 GB": the total as the download worked it out, "of about 1.2 GB" when
     /// it only had the stream's bitrate to go on.
-    private var amount: String {
+    @MainActor private var amount: String {
         let percent = "\(Int(progress * 100))%"
         guard bytesReceived > 0 else { return percent }
         let received = bytesReceived.formatted(.byteCount(style: .file))
-        guard let expected = bytesExpected, expected > 0 else { return "\(percent) · \(received)" }
+        // While the real sizes are still being looked up (usually seconds), no rough total is shown.
+        guard let expected = bytesExpected, expected > 0,
+              !(bytesExpectedIsEstimate && DownloadManager.shared.measuringSize.contains(id)) else { return "\(percent) · \(received)" }
         let total = bytesExpectedIsEstimate ? "about " + SizeEstimate.text(expected) : expected.formatted(.byteCount(style: .file))
         return "\(percent) · \(received) of \(total)"
     }

@@ -88,6 +88,8 @@ struct DownloadRecord: Identifiable, Codable, Sendable {
     @ObservationIgnored private var sizingTokens: [UUID: UUID] = [:]
     /// Downloads whose servers stopped giving lengths, so sizing isn't restarted on every batch.
     @ObservationIgnored private var sizingStalled: Set<UUID> = []
+    /// Downloads whose files are still being measured; their rough total isn't shown meanwhile.
+    private(set) var measuringSize: Set<UUID> = []
     @ObservationIgnored private var preparing: Task<Void, Never>?
     @ObservationIgnored private var preparingID: UUID?
     @ObservationIgnored private var preparingAttempt: UUID?
@@ -803,7 +805,10 @@ struct DownloadRecord: Identifiable, Codable, Sendable {
         let token = UUID(); sizingTokens[id] = token
         sizingTasks[id] = Task { [weak self] in
             guard let self else { return }
-            defer { if self.sizingTokens[id] == token { self.sizingTasks[id] = nil; self.sizingTokens[id] = nil } }
+            self.measuringSize.insert(id)
+            defer {
+                if self.sizingTokens[id] == token { self.sizingTasks[id] = nil; self.sizingTokens[id] = nil; self.measuringSize.remove(id) }
+            }
             // A quick first look gives a total at once; later rounds keep asking for the remaining
             // files' lengths until every one is known and the total is exact.
             var size = await DownloadSizer.measure(plan, allowsCellular: cellular, known: plan.size?.lengths ?? [:])
@@ -822,6 +827,10 @@ struct DownloadRecord: Identifiable, Codable, Sendable {
                 if complete { return }
                 // Finished files count as known, so they aren't asked about again.
                 let known = size.lengths.merging(self.finished[id] ?? [:]) { found, _ in found }
+                if plan.resources.allSatisfy({ known[$0.name] != nil }) {
+                    // Finished files cover the rest: the total is exact.
+                    size = DownloadSize(method: .head, lengths: known); continue
+                }
                 let next = await DownloadSizer.measure(plan, allowsCellular: cellular, budget: 20, known: known)
                 round += 1
                 if next.lengths.count <= known.count {
