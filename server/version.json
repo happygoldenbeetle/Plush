@@ -1,6 +1,6 @@
 {
-  "build": 366,
-  "version": "1.0.366",
-  "notes": "Logs what a partly downloaded video waits for",
+  "build": 367,
+  "version": "1.0.367",
+  "notes": "Play a download that is still arriving as a finished video of its saved part, starting at 0:00 and scrubbable, and reopen with more at its end",
   "ipa": "com.spotify.client.ipa"
 }
