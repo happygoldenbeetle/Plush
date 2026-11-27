@@ -1,6 +1,6 @@
 {
-  "build": 357,
-  "version": "1.0.357",
-  "notes": "Downloads show no rough size while the real one is measured",
+  "build": 358,
+  "version": "1.0.358",
+  "notes": "Download sizes are measured three times faster",
   "ipa": "com.spotify.client.ipa"
 }

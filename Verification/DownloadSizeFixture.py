@@ -75,10 +75,10 @@ with tempfile.TemporaryDirectory(prefix='plush-size-', dir=ROOT / '.build') as t
         subprocess.run([str(executable), str(server.server_port)], check=True, timeout=20)
         assert not bad_headers, bad_headers
         assert counts['range'] == 0, counts
-        assert counts['head'] == 24 and 1 < peaks['head'] <= 8, (counts, peaks)
-        assert counts['unsupported'] <= 10, counts  # Eight initial tasks, then two in a new plan.
-        assert counts['rangeonly'] <= 8 and gets['rangeonly'] == 24, (counts, gets)  # HEAD dropped after the first refusal.
-        assert counts['slow'] <= 16, counts  # Deadline run and cancellation run.
-        print('PASS: HEAD request headers, concurrency <= 8, unsupported host short circuit, and range fast path')
+        assert counts['head'] == 24 and 8 < peaks['head'] <= 24, (counts, peaks)
+        assert counts['unsupported'] <= 26, counts  # 24 initial tasks, then two in a new plan.
+        assert counts['rangeonly'] <= 24 and gets['rangeonly'] == 24, (counts, gets)  # HEAD dropped after the first refusal.
+        assert counts['slow'] <= 48, counts  # Deadline run and cancellation run, 24 each at most.
+        print('PASS: HEAD request headers, concurrency <= 24, unsupported host short circuit, and range fast path')
     finally:
         server.shutdown()

@@ -102,15 +102,17 @@ struct DownloadSize: Codable, Sendable {
 }
 
 enum DownloadSizer {
+    static let parallel = 24
     /// Whether every file's length is known, so the total is exact.
     static func complete(_ size: DownloadSize, plan: DownloadPlan) -> Bool {
         plan.resources.allSatisfy { size.lengths[$0.name] != nil }
     }
-    /// No more than eight lookups in flight, with one deadline for the entire operation. `known`
+    /// Up to `parallel` lookups in flight (each is headers only, so waiting on answers, not
+    /// bandwidth, sets the pace), with one deadline for the entire operation. `known`
     /// carries lengths already found (earlier rounds, finished files), which aren't asked again.
     /// Missing lengths are soft failures; completed GET sizes refine the fallback later.
     static func measure(_ plan: DownloadPlan, allowsCellular: Bool, budget: TimeInterval = 3,
-                        known initial: [String: Int64] = [:]) async -> DownloadSize {
+                        known initial: [String: Int64] = [:], parallel: Int = DownloadSizer.parallel) async -> DownloadSize {
         var known = initial
         for resource in plan.resources {
             if let range = resource.byteRange { known[resource.name] = range.length }
@@ -136,7 +138,7 @@ enum DownloadSizer {
                     return Result(name: resource.name, host: resource.url.host, length: result.0, headRejected: result.1)
                 }
             }
-            for _ in 0..<min(8, pending.count) { addNext() }
+            for _ in 0..<min(parallel, pending.count) { addNext() }
             group.addTask {
                 try? await Task.sleep(for: .seconds(max(0.01, budget)))
                 return Result()
@@ -166,7 +168,7 @@ private final class DownloadHeadProbe: NSObject, URLSessionDataDelegate, @unchec
         super.init()
         let config = URLSessionConfiguration.ephemeral
         config.urlCache = nil; config.httpCookieStorage = nil
-        config.httpMaximumConnectionsPerHost = 8
+        config.httpMaximumConnectionsPerHost = DownloadSizer.parallel
         // The task group owns the precise overall deadline. Some Foundation transports round
         // fractional URLSession timeouts down to zero, causing an immediate retry storm.
         config.timeoutIntervalForRequest = max(1, timeout); config.timeoutIntervalForResource = max(1, timeout)
