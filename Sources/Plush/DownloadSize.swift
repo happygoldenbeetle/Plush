@@ -102,10 +102,16 @@ struct DownloadSize: Codable, Sendable {
 }
 
 enum DownloadSizer {
-    /// No more than eight HEADs in flight, with one deadline for the entire operation.
+    /// Whether every file's length is known, so the total is exact.
+    static func complete(_ size: DownloadSize, plan: DownloadPlan) -> Bool {
+        plan.resources.allSatisfy { size.lengths[$0.name] != nil }
+    }
+    /// No more than eight lookups in flight, with one deadline for the entire operation. `known`
+    /// carries lengths already found (earlier rounds, finished files), which aren't asked again.
     /// Missing lengths are soft failures; completed GET sizes refine the fallback later.
-    static func measure(_ plan: DownloadPlan, allowsCellular: Bool, budget: TimeInterval = 3) async -> DownloadSize {
-        var known: [String: Int64] = [:]
+    static func measure(_ plan: DownloadPlan, allowsCellular: Bool, budget: TimeInterval = 3,
+                        known initial: [String: Int64] = [:]) async -> DownloadSize {
+        var known = initial
         for resource in plan.resources {
             if let range = resource.byteRange { known[resource.name] = range.length }
             else if resource.kind == .key { known[resource.name] = 16 }
@@ -115,17 +121,19 @@ enum DownloadSizer {
         let client = DownloadHeadProbe(timeout: budget)
         defer { client.close() }
         let deadline = ContinuousClock.now.advanced(by: .seconds(max(0.01, budget)))
-        struct Result: Sendable { var name: String?; var host: String?; var length: Int64?; var unsupported = false }
+        struct Result: Sendable { var name: String?; var host: String?; var length: Int64?; var headRejected = false }
         await withTaskGroup(of: Result.self) { group in
-            var cursor = 0, remaining = 0, unsupported = Set<String>()
+            // Hosts that refuse HEAD are asked with a one-byte ranged GET, whose Content-Range
+            // still gives the whole file's length.
+            var cursor = 0, remaining = 0, headless = Set<String>()
             func addNext() {
                 guard !Task.isCancelled, ContinuousClock.now < deadline else { return }
-                while cursor < pending.count && unsupported.contains(pending[cursor].url.host ?? "") { cursor += 1 }
                 guard cursor < pending.count else { return }
                 let resource = pending[cursor]; cursor += 1; remaining += 1
+                let head = !headless.contains(resource.url.host ?? "")
                 group.addTask {
-                    let result = await client.length(resource, allowsCellular: allowsCellular)
-                    return Result(name: resource.name, host: resource.url.host, length: result.0, unsupported: result.1)
+                    let result = await client.length(resource, allowsCellular: allowsCellular, head: head)
+                    return Result(name: resource.name, host: resource.url.host, length: result.0, headRejected: result.1)
                 }
             }
             for _ in 0..<min(8, pending.count) { addNext() }
@@ -137,7 +145,7 @@ enum DownloadSizer {
                 guard let name = result.name else { break }
                 remaining -= 1
                 if let bytes = result.length { known[name] = bytes }
-                if result.unsupported, let host = result.host { unsupported.insert(host) }
+                if result.headRejected, let host = result.host { headless.insert(host) }
                 addNext()
             }
             group.cancelAll(); client.close()
@@ -164,9 +172,19 @@ private final class DownloadHeadProbe: NSObject, URLSessionDataDelegate, @unchec
         config.timeoutIntervalForRequest = max(1, timeout); config.timeoutIntervalForResource = max(1, timeout)
         session = URLSession(configuration: config, delegate: self, delegateQueue: nil)
     }
-    func length(_ resource: DownloadPlan.Resource, allowsCellular: Bool) async -> (Int64?, Bool) {
+    /// The file's length, and whether its host turned down HEAD. A failed HEAD is retried as a
+    /// one-byte ranged GET, which most media hosts answer with the full length in Content-Range.
+    func length(_ resource: DownloadPlan.Resource, allowsCellular: Bool, head: Bool = true) async -> (Int64?, Bool) {
+        if head {
+            let viaHead = await probe(resource, allowsCellular: allowsCellular, head: true)
+            if viaHead.0 != nil { return viaHead }
+            return (await probe(resource, allowsCellular: allowsCellular, head: false).0, true)
+        }
+        return (await probe(resource, allowsCellular: allowsCellular, head: false).0, false)
+    }
+    private func probe(_ resource: DownloadPlan.Resource, allowsCellular: Bool, head: Bool) async -> (Int64?, Bool) {
         var request = resource.request(allowsCellular: allowsCellular)
-        request.httpMethod = "HEAD"
+        if head { request.httpMethod = "HEAD" } else { request.setValue("bytes=0-0", forHTTPHeaderField: "Range") }
         return await withTaskCancellationHandler {
             await withCheckedContinuation { continuation in
                 lock.lock()
@@ -192,7 +210,14 @@ private final class DownloadHeadProbe: NSObject, URLSessionDataDelegate, @unchec
     }
     func urlSession(_ session: URLSession, dataTask: URLSessionDataTask, didReceive response: URLResponse, completionHandler: @escaping @Sendable (URLSession.ResponseDisposition) -> Void) {
         let http = response as? HTTPURLResponse
-        let length = http?.statusCode == 200 ? http?.value(forHTTPHeaderField: "Content-Length").flatMap(Int64.init).flatMap { $0 > 0 ? $0 : nil } : nil
+        var length: Int64?
+        if http?.statusCode == 206 {
+            // "bytes 0-0/123456"
+            length = http?.value(forHTTPHeaderField: "Content-Range")?.split(separator: "/").last.flatMap { Int64($0) }
+        } else if http?.statusCode == 200 {
+            length = http?.value(forHTTPHeaderField: "Content-Length").flatMap(Int64.init)
+        }
+        if let value = length, value <= 0 { length = nil }
         finish(dataTask.taskIdentifier, value: (length, http.map { [405, 501].contains($0.statusCode) } ?? false))
         completionHandler(.cancel)
     }

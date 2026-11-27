@@ -1,6 +1,6 @@
 {
-  "build": 354,
-  "version": "1.0.354",
-  "notes": "The List choice in Add to uses the My List bookmark",
+  "build": 355,
+  "version": "1.0.355",
+  "notes": "Downloads keep checking file sizes until the total is exact",
   "ipa": "com.spotify.client.ipa"
 }

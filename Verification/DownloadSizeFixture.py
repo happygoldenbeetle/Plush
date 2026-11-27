@@ -11,6 +11,7 @@ ROOT = pathlib.Path(__file__).resolve().parents[1]
 counts = collections.Counter()
 active = collections.Counter()
 peaks = collections.Counter()
+gets = collections.Counter()
 bad_headers = []
 lock = threading.Lock()
 
@@ -20,7 +21,23 @@ class Handler(http.server.BaseHTTPRequestHandler):
         pass
 
     def do_GET(self):
-        raise AssertionError('Sizing must not request segment bodies')
+        # Only the one-byte length probe for hosts that refuse HEAD; never a segment body.
+        assert self.headers.get('Range') == 'bytes=0-0', 'Sizing must not request segment bodies'
+        scenario, index = self.path.strip('/').split('/')
+        with lock:
+            gets[scenario] += 1
+        try:
+            if scenario == 'rangeonly':
+                self.send_response(206)
+                self.send_header('Content-Range', 'bytes 0-0/1000')
+                self.send_header('Content-Length', '1')
+                self.end_headers()
+                self.wfile.write(b'G')
+            else:
+                self.send_response(405)
+                self.end_headers()
+        except (BrokenPipeError, ConnectionResetError):
+            pass
 
     def do_HEAD(self):
         scenario, index = self.path.strip('/').split('/')
@@ -35,7 +52,7 @@ class Handler(http.server.BaseHTTPRequestHandler):
                 bad_headers.append(dict(self.headers))
         try:
             time.sleep(1 if scenario == 'slow' else 0.03)
-            self.send_response(405 if scenario == 'unsupported' else 503 if scenario == 'mixed' and index == '1' else 200)
+            self.send_response(405 if scenario in ('unsupported', 'rangeonly') else 503 if scenario == 'mixed' and index == '1' else 200)
             if scenario != 'missing':
                 self.send_header('Content-Length', '1000')
             self.end_headers()
@@ -60,6 +77,7 @@ with tempfile.TemporaryDirectory(prefix='plush-size-', dir=ROOT / '.build') as t
         assert counts['range'] == 0, counts
         assert counts['head'] == 24 and 1 < peaks['head'] <= 8, (counts, peaks)
         assert counts['unsupported'] <= 10, counts  # Eight initial tasks, then two in a new plan.
+        assert counts['rangeonly'] <= 8 and gets['rangeonly'] == 24, (counts, gets)  # HEAD dropped after the first refusal.
         assert counts['slow'] <= 16, counts  # Deadline run and cancellation run.
         print('PASS: HEAD request headers, concurrency <= 8, unsupported host short circuit, and range fast path')
     finally:

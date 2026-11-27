@@ -86,6 +86,8 @@ struct DownloadRecord: Identifiable, Codable, Sendable {
     @ObservationIgnored private var recoveries: [UUID: DownloadRecovery] = [:]
     @ObservationIgnored private var sizingTasks: [UUID: Task<Void, Never>] = [:]
     @ObservationIgnored private var sizingTokens: [UUID: UUID] = [:]
+    /// Downloads whose servers stopped giving lengths, so sizing isn't restarted on every batch.
+    @ObservationIgnored private var sizingStalled: Set<UUID> = []
     @ObservationIgnored private var preparing: Task<Void, Never>?
     @ObservationIgnored private var preparingID: UUID?
     @ObservationIgnored private var preparingAttempt: UUID?
@@ -795,27 +797,48 @@ struct DownloadRecord: Identifiable, Codable, Sendable {
         } catch { RemoteLog.warning("download", "\(title): partial playback update could not finish", details: DownloadDiagnostics.error(error)) }
     }
     private func ensureSize(_ id: UUID) {
-        guard sizingTasks[id] == nil, let plan = plans[id], plan.hls, plan.size == nil, let i = index(id) else { return }
+        guard sizingTasks[id] == nil, !sizingStalled.contains(id), let plan = plans[id], plan.hls,
+              plan.size.map({ !DownloadSizer.complete($0, plan: plan) }) ?? true, let i = index(id) else { return }
         let attempt = records[i].attempt, directory = directory(records[i]), cellular = records[i].options.allowsCellular
         let token = UUID(); sizingTokens[id] = token
         sizingTasks[id] = Task { [weak self] in
             guard let self else { return }
             defer { if self.sizingTokens[id] == token { self.sizingTasks[id] = nil; self.sizingTokens[id] = nil } }
-            let size = await DownloadSizer.measure(plan, allowsCellular: cellular)
-            guard !Task.isCancelled, let i = self.index(id), self.records[i].attempt == attempt,
-                  self.plans[id] != nil, ![.completed, .failed, .cancelled].contains(self.records[i].state) else { return }
-            var updated = plan; updated.size = size; self.plans[id] = updated
-            self.updateProgress(id, force: true); self.logSize(id); self.checkpoint()
-            let saved = updated
-            try? await Task.detached(priority: .utility) {
-                try JSONEncoder().encode(saved).write(to: directory.appendingPathComponent("plan.json"), options: .atomic)
-            }.value
+            // A quick first look gives a total at once; later rounds keep asking for the remaining
+            // files' lengths until every one is known and the total is exact.
+            var size = await DownloadSizer.measure(plan, allowsCellular: cellular, known: plan.size?.lengths ?? [:])
+            var round = 0
+            while true {
+                guard !Task.isCancelled, let i = self.index(id), self.records[i].attempt == attempt,
+                      self.plans[id] != nil, ![.completed, .failed, .cancelled].contains(self.records[i].state) else { return }
+                var updated = self.plans[id] ?? plan; updated.size = size; self.plans[id] = updated
+                self.updateProgress(id, force: true); self.checkpoint()
+                let saved = updated
+                try? await Task.detached(priority: .utility) {
+                    try JSONEncoder().encode(saved).write(to: directory.appendingPathComponent("plan.json"), options: .atomic)
+                }.value
+                let complete = DownloadSizer.complete(size, plan: plan)
+                if round == 0 || complete { self.logSize(id, found: size.lengths.count, of: plan.resources.count) }
+                if complete { return }
+                // Finished files count as known, so they aren't asked about again.
+                let known = size.lengths.merging(self.finished[id] ?? [:]) { found, _ in found }
+                let next = await DownloadSizer.measure(plan, allowsCellular: cellular, budget: 20, known: known)
+                round += 1
+                if next.lengths.count <= known.count {
+                    // The server stopped answering; the bitrate estimate stands, refined as files finish.
+                    self.sizingStalled.insert(id)
+                    self.logSize(id, found: known.count, of: plan.resources.count)
+                    return
+                }
+                size = next
+            }
         }
     }
-    private func logSize(_ id: UUID) {
+    private func logSize(_ id: UUID, found: Int? = nil, of total: Int? = nil) {
         guard let i = index(id), let size = plans[id]?.size else { return }
         let bytes = records[i].bytesExpected.map { $0.formatted(.byteCount(style: .file)) } ?? "unknown until response headers arrive"
-        RemoteLog.info("download", "\(records[i].title): size \(bytes) via \(size.method.rawValue)\(records[i].bytesExpectedIsEstimate ? " (estimate)" : "")")
+        let counted = found.flatMap { found in total.map { "; lengths known for \(found) of \($0) files" } } ?? ""
+        RemoteLog.info("download", "\(records[i].title): size \(bytes) via \(size.method.rawValue)\(records[i].bytesExpectedIsEstimate ? " (estimate)" : "")\(counted)")
     }
     private func saveRecovery(_ id: UUID) {
         guard let i = index(id), let recovery = recoveries[id] else { return }

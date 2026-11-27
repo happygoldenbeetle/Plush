@@ -41,6 +41,15 @@ import FoundationNetworking
         let finished = fallback.total(plan: unsupported, observed: real)
         try require(finished.bytes == 28_800 && !finished.estimate, "all real sizes clear the estimate flag")
 
+        let rangeOnly = plan("rangeonly")
+        let probed = await DownloadSizer.measure(rangeOnly, allowsCellular: false)
+        let probedTotal = probed.total(plan: rangeOnly, observed: [:])
+        try require(DownloadSizer.complete(probed, plan: rangeOnly) && probedTotal.bytes == 24_000 && !probedTotal.estimate,
+                    "a host refusing HEAD is sized exactly from one-byte ranged GETs")
+        let carried = await DownloadSizer.measure(rangeOnly, allowsCellular: false,
+                                                  known: Dictionary(uniqueKeysWithValues: rangeOnly.resources.map { ($0.name, Int64(1000)) }))
+        try require(DownloadSizer.complete(carried, plan: rangeOnly), "known lengths are kept and not asked again")
+
         var audio = plan("audio", count: 2)
         audio.resources[1].track = .audio
         audio.audioBandwidth = 2000
