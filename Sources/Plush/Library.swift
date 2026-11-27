@@ -482,7 +482,7 @@ final class BrowseFeed {
                     guard specs.indices.contains(index), let items = snapshot.rows[index] else { return nil }
                     return Self.row(index, specs[index], items)
                 }
-                if heroPool.isEmpty { heroPool = snapshot.heroPool }
+                if heroPool.isEmpty { heroPool = snapshot.heroPool.filter { $0.isReleased } }
                 if !rows.isEmpty {
                     if snapshot.age > FeedStore.refreshAge { await load() } else { await loadHero() }
                     return
@@ -589,7 +589,8 @@ final class BrowseFeed {
                 if !heroPool.isEmpty { save() }
             }
             let shown = Set(heroes.map(\.id))
-            guard let pick = heroPool.filter({ !shown.contains($0.id) }).randomElement() else {
+            // Only titles already out; a saved pool from before this rule may still hold upcoming ones.
+            guard let pick = heroPool.filter({ !shown.contains($0.id) && $0.isReleased }).randomElement() else {
                 if heroPool.isEmpty { try? await Task.sleep(for: .seconds(pause)); pause = min(pause * 2, 15); continue }
                 return // fewer candidates than pages
             }
@@ -615,7 +616,8 @@ final class BrowseFeed {
     }
 
     private static func heroPool(from candidates: [MediaItem]?) -> [MediaItem] {
-        Array((candidates ?? []).filter { $0.backdropPath != nil }.prefix(10))
+        // Upcoming titles (trending ahead of release) aren't featured: there's nothing to play yet.
+        Array((candidates ?? []).filter { $0.backdropPath != nil && $0.isReleased }.prefix(10))
     }
 
     /// The pick's artwork and logo, or nil if anything that should exist failed to download.

@@ -25,6 +25,11 @@ struct MediaItem: Codable, Hashable, Identifiable, Sendable {
     /// Movies and shows can share TMDB ids, so the type is part of identity.
     var id: String { "\(mediaType.rawValue)-\(tmdbID)" }
     var year: String? { releaseDate.flatMap { $0.count >= 4 ? String($0.prefix(4)) : nil } }
+    /// Out by today (a film's release, a show's first episode). No date counts as not out yet.
+    var isReleased: Bool {
+        guard let releaseDate, let date = try? Date(String(releaseDate.prefix(10)), strategy: .iso8601.year().month().day()) else { return false }
+        return date <= .now
+    }
     var rating: String? { voteCount > 0 ? String(format: "%.1f", voteAverage) : nil }
     var posterURL: URL? { TMDB.image(posterPath, size: "w342") }
     var backdropURL: URL? { TMDB.image(backdropPath, size: "w1280") }
