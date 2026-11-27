@@ -1,6 +1,6 @@
 {
-  "build": 353,
-  "version": "1.0.353",
-  "notes": "Add to My List asks for the List or a folder when folders exist",
+  "build": 354,
+  "version": "1.0.354",
+  "notes": "The List choice in Add to uses the My List bookmark",
   "ipa": "com.spotify.client.ipa"
 }

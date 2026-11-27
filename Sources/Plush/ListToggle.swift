@@ -17,7 +17,8 @@ extension MyList {
                 changed()
             }
         }
-        let list = UIAction(title: folders.isEmpty ? "Add to My List" : "List", image: UIImage(systemName: "plus")) { [weak self] _ in
+        let list = UIAction(title: folders.isEmpty ? "Add to My List" : "List",
+                            image: folders.isEmpty ? UIImage(systemName: "plus") : TabIcon.myListMenu) { [weak self] _ in
             withAnimation { self?.add(item) }
             changed()
         }
@@ -45,7 +46,10 @@ struct ListToggle<Label: View>: View {
         if !myList.contains(item) && !myList.folders.isEmpty {
             Menu {
                 Section("Add to") {
-                    Button("List", systemImage: "plus") { withAnimation { myList.add(item) }; changed() }
+                    // The bookmark of the My List tab.
+                    Button { withAnimation { myList.add(item) }; changed() } label: {
+                        SwiftUI.Label { Text("List") } icon: { Image(uiImage: TabIcon.myListMenu).renderingMode(.template) }
+                    }
                     ForEach(myList.folders) { folder in
                         Button(folder.name, systemImage: "folder") { withAnimation { myList.add(item, to: folder.id) }; changed() }
                     }

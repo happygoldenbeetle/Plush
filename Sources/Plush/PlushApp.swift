@@ -235,11 +235,14 @@ enum TabIcon {
     static let search = make(#"<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 256 256"><path fill="black" d="M232.49,215.51,185,168a92.12,92.12,0,1,0-17,17l47.53,47.54a12,12,0,0,0,17-17ZM44,112a68,68,0,1,1,68,68A68.07,68.07,0,0,1,44,112Z"/></svg>"#)
 
     /// Phosphor's filled bookmark-simple (MIT licence).
-    static let myList = make(#"<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 256 256"><path fill="black" d="M184,32H72A16,16,0,0,0,56,48V224a8,8,0,0,0,12.24,6.78L128,193.43l59.77,37.35A8,8,0,0,0,200,224V48A16,16,0,0,0,184,32Z"/></svg>"#)
+    static let myList = make(bookmark)
+    /// The same bookmark at the size of a menu item's symbol.
+    static let myListMenu = make(bookmark, size: 24)
+    private static let bookmark = #"<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 256 256"><path fill="black" d="M184,32H72A16,16,0,0,0,56,48V224a8,8,0,0,0,12.24,6.78L128,193.43l59.77,37.35A8,8,0,0,0,200,224V48A16,16,0,0,0,184,32Z"/></svg>"#
 
     /// 32 pt canvas; the glyph fills about 24 pt of it, matching the SF Symbols beside it.
-    private static func make(_ svg: String) -> UIImage {
-        guard let image = SVG(data: Data(svg.utf8))?.rasterize(size: CGSize(width: 32, height: 32)) else {
+    private static func make(_ svg: String, size: CGFloat = 32) -> UIImage {
+        guard let image = SVG(data: Data(svg.utf8))?.rasterize(size: CGSize(width: size, height: size)) else {
             return UIImage()
         }
         return image.withRenderingMode(.alwaysTemplate)
