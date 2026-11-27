@@ -1,6 +1,6 @@
 {
-  "build": 365,
-  "version": "1.0.365",
-  "notes": "Fixes a download in progress buffering forever",
+  "build": 366,
+  "version": "1.0.366",
+  "notes": "Logs what a partly downloaded video waits for",
   "ipa": "com.spotify.client.ipa"
 }

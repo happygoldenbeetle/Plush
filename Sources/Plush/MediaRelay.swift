@@ -32,6 +32,13 @@ final class MediaRelay: @unchecked Sendable {
     /// Where the video's own clock starts, read from its first segment when subtitles are first asked for.
     private var videoStart: Task<Int64, Never>?
     private var offlineStart: Int64?
+    /// The first requests a partly downloaded video's player makes, logged to see where it waits.
+    private var noted = 0
+    private func note(_ line: String) {
+        guard noted < 40 else { return }
+        noted += 1
+        Task { @MainActor in RemoteLog.info("relay", "partial download request: " + line) }
+    }
 
     init(source: StreamSource) throws {
         self.source = source
@@ -226,10 +233,12 @@ final class MediaRelay: @unchecked Sendable {
             guard !stopped, path.hasPrefix(prefix) else { client.reply(404); return }
             let name = String(path.dropFirst(prefix.count))
             if let data = download.document(name) {
+                note("playlist \(name) (\(data.count) bytes, \(String(decoding: data, as: UTF8.self).components(separatedBy: "#EXTINF").count - 1) pieces\(String(decoding: data, as: UTF8.self).contains("#EXT-X-ENDLIST") ? ", ended" : ""))")
                 client.reply(200, type: "application/vnd.apple.mpegurl", data: data, head: method == "HEAD")
             } else if let file = download.file(name) {
+                note("file \(name)\(range.map { " range \($0)" } ?? "")")
                 client.streamFile(file.url, method: method, range: range, growing: download.hls ? nil : download)
-            } else { client.reply(404) }
+            } else { note("missing \(name)"); client.reply(404) }
             return
         }
         if let offlineDirectory {
