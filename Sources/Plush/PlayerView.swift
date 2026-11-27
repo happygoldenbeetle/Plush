@@ -105,6 +105,11 @@ struct QualityOption: Hashable {
     @ObservationIgnored private let diagnosticTitle: String
     @ObservationIgnored private let handedToPlayer = Date.now
     @ObservationIgnored private var reportedPlaybackStart = false
+    /// Where a partly downloaded video's saved part ends; 0 for anything whole.
+    let savedUntil: Double
+    /// Told the spot wanted and whether playback ran to the end; answers whether it reopens there.
+    @ObservationIgnored var reachedSavedEnd: ((Double, Bool) -> Bool)?
+    @ObservationIgnored private var endObserver: NSObjectProtocol?
     /// How long the player may sit buffering before it's treated as a lost connection.
     private static let stallLimit: Duration = .seconds(30)
 
@@ -118,9 +123,10 @@ struct QualityOption: Hashable {
 
     /// `knownLength` is the video's length when it's known ahead (resuming), so the time and the
     /// bar show from the first moment instead of "--:--".
-    /// `seeksToStart` goes to `startAt` even when it's 0: a growing download's playlist otherwise
-    /// opens near its newest part, like a live stream.
-    init(url: URL, qualityURLs: [Int: URL] = [:], preferredAudioLanguage: String = "en", startAt: Double = 0, knownLength: Double = 0, seeksToStart: Bool = false, choices: Choices? = nil, diagnosticTitle: String = "Video", failed: @escaping @MainActor (String) -> Void) {
+    /// `savedUntil` is where a download still in progress stops being saved (0 when it's all
+    /// there): the bar keeps the whole length, and playing or seeking past that point calls
+    /// `reachedSavedEnd` with the spot wanted, so the stream can be reopened with more of it.
+    init(url: URL, qualityURLs: [Int: URL] = [:], preferredAudioLanguage: String = "en", startAt: Double = 0, knownLength: Double = 0, savedUntil: Double = 0, choices: Choices? = nil, diagnosticTitle: String = "Video", failed: @escaping @MainActor (String) -> Void) {
         let asset = AVURLAsset(url: url)
         let item = AVPlayerItem(asset: asset)
         originalAsset = asset
@@ -130,12 +136,10 @@ struct QualityOption: Hashable {
         player.allowsExternalPlayback = false
         self.failed = failed
         self.diagnosticTitle = diagnosticTitle
-        if seeksToStart {
-            // A growing playlist hangs on a seek made before it has loaded; itemReady seeks
-            // instead, once it's ready, if it opened anywhere else.
-            self.startAt = startAt
-            current = startAt
-        } else if startAt > 0 {
+        self.savedUntil = savedUntil
+        // Not past the saved part: a few seconds before its end at most.
+        let startAt = savedUntil > 0 ? min(startAt, max(0, savedUntil - 3)) : startAt
+        if startAt > 0 {
             self.startAt = startAt
             current = startAt
             Self.preseek(item, to: startAt)
@@ -206,6 +210,18 @@ struct QualityOption: Hashable {
             let error = note.userInfo?[AVPlayerItemFailedToPlayToEndTimeErrorKey] as? Error
             let message = error?.localizedDescription ?? "The stream stopped partway through."
             MainActor.assumeIsolated { self?.streamBroke(message) }
+        }
+        if let endObserver { NotificationCenter.default.removeObserver(endObserver) }
+        endObserver = nil
+        if savedUntil > 0 {
+            endObserver = NotificationCenter.default.addObserver(
+                forName: AVPlayerItem.didPlayToEndTimeNotification, object: item, queue: .main
+            ) { [weak self] _ in
+                MainActor.assumeIsolated {
+                    guard let self else { return }
+                    _ = self.reachedSavedEnd?(max(self.current, self.savedUntil), true)
+                }
+            }
         }
         itemObservation = item.observe(\.status, options: [.initial, .new]) { [weak self] item, _ in
             let status = item.status
@@ -278,7 +294,13 @@ struct QualityOption: Hashable {
 
     private func seek(to seconds: Double, retriesLeft: Int) {
         guard seconds.isFinite else { return }
-        let target = min(max(seconds, 0), duration > 0 ? duration : seconds)
+        var wanted = min(max(seconds, 0), duration > 0 ? duration : seconds)
+        if savedUntil > 0, wanted > savedUntil - 1 {
+            // Nothing more saved yet: as far as it goes.
+            if reachedSavedEnd?(wanted, false) == true { return }
+            wanted = max(0, savedUntil - 2)
+        }
+        let target = wanted
         current = target
         resumeAt = nil
         seekID += 1
@@ -434,6 +456,9 @@ struct QualityOption: Hashable {
         stallTask = nil
         if let brokeObserver { NotificationCenter.default.removeObserver(brokeObserver) }
         brokeObserver = nil
+        if let endObserver { NotificationCenter.default.removeObserver(endObserver) }
+        endObserver = nil
+        reachedSavedEnd = nil
         player.replaceCurrentItem(with: nil)
     }
 
@@ -442,7 +467,8 @@ struct QualityOption: Hashable {
         // still reports the old spot until it gets there.
         if !isScrubbing, resumeAt == nil, startAt == nil, seekTarget == nil, time.seconds.isFinite { current = time.seconds }
         guard let item = player.currentItem else { return }
-        if item.duration.seconds.isFinite, item.duration.seconds > 0 { duration = item.duration.seconds }
+        // The saved part of a download is shorter than the video; the bar keeps the whole length.
+        if item.duration.seconds.isFinite, item.duration.seconds > 0 { duration = savedUntil > 0 ? max(duration, item.duration.seconds) : item.duration.seconds }
         let size = item.presentationSize.height
         let height = size.isFinite ? Int(size.rounded()) : 0
         if height != playingHeight {

@@ -51,6 +51,8 @@ struct PlaybackScreen: View {
     @State private var resumeFrom: Double = 0
     /// The video's length when already known (resuming, Try Again), shown before the stream loads.
     @State private var knownLength: Double = 0
+    /// Where to reopen a partly downloaded video that was played or scrubbed past its saved part.
+    @State private var continueFrom: Double?
     /// Set while closing so the rotation back to portrait isn't remembered as the user's choice.
     @State private var closing = false
     @State private var rotating = false
@@ -222,6 +224,24 @@ struct PlaybackScreen: View {
         switchingSource = nil
     }
 
+    /// Playing or seeking past the saved part of a download still arriving reopens it with
+    /// whatever has been saved since, at `position` (or as close as is saved).
+    private func continueSaved(from position: Double, savedUntil: Double, ended: Bool) -> Bool {
+        guard !closing, failure == nil else { return true }
+        let saved = DownloadManager.shared.savedSeconds(for: request) ?? 0
+        guard saved > savedUntil + 5 else {
+            guard ended else { return false }
+            model?.player.pause()
+            failure = "Only the first \(Int(savedUntil / 60)) min of this download is saved so far. Try again once more of it has downloaded."
+            RemoteLog.info("playback", "\(request.title): reached the end of the saved part at \(String(format: "%.1f", savedUntil)) seconds; nothing more saved yet")
+            return true
+        }
+        RemoteLog.info("playback", "\(request.title): past the saved part (\(String(format: "%.1f", savedUntil)) seconds); reopening at \(String(format: "%.1f", position)) with \(saved.isFinite ? String(format: "%.1f", saved) + " seconds" : "all of it") saved")
+        continueFrom = position
+        attempt += 1
+        return true
+    }
+
     private func load() async {
         switchingSource = nil
         // Opening a film or episode that was left part way through starts where it stopped.
@@ -231,10 +251,11 @@ struct PlaybackScreen: View {
         }
         // Try Again picks up where playback stopped rather than from the start.
         if let model {
-            resumeFrom = model.current
+            resumeFrom = continueFrom ?? model.current
             knownLength = model.duration
             choices = model.choices
         }
+        continueFrom = nil
         model?.stop()
         model = nil
         playback?.stop()
@@ -256,12 +277,16 @@ struct PlaybackScreen: View {
             playback = resolved
             try AVAudioSession.sharedInstance().setCategory(.playback, mode: .moviePlayback)
             try AVAudioSession.sharedInstance().setActive(true)
-            // A download still arriving reports no length of its own, so the bar uses the whole video's.
+            // A download still arriving plays its saved part, so the bar uses the whole video's length.
             let next = PlayerModel(url: resolved.url, qualityURLs: resolved.qualityURLs, preferredAudioLanguage: resolved.preferredAudioLanguage, startAt: resumeFrom,
-                                   knownLength: knownLength > 0 ? knownLength : resolved.length, seeksToStart: resolved.growing,
+                                   knownLength: knownLength > 0 ? knownLength : resolved.length, savedUntil: resolved.savedUntil,
                                    choices: choices, diagnosticTitle: request.title) { [request] message in
                 failure = message
                 RemoteLog.error("playback", "\(request.title): stopped while playing", details: message)
+            }
+            if resolved.savedUntil > 0 {
+                let savedUntil = resolved.savedUntil
+                next.reachedSavedEnd = { position, ended in continueSaved(from: position, savedUntil: savedUntil, ended: ended) }
             }
             model = next
             next.player.play()

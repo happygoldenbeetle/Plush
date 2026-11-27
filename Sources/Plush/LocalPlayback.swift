@@ -9,9 +9,10 @@ struct LocalPlayback: Sendable {
     /// The title as the sources see it; its `providers` are what the player's Source menu offers.
     /// Nil for a download.
     var media: StreamMedia? = nil
-    /// A download still in progress: its playlist grows as pieces arrive, which the player treats
-    /// like a live stream (no length, opening near the newest part). `length` is the full video's.
-    var growing = false
+    /// A download still in progress plays the part saved so far, which ends at `savedUntil`
+    /// seconds (0 for anything complete); the player reloads there to carry on. `length` is the
+    /// whole video's.
+    var savedUntil: Double = 0
     var length: Double = 0
     func stop() { relay?.stop() }
 

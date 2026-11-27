@@ -68,7 +68,7 @@ struct DownloadEvent: Sendable {
             if !header.contains(where: { $0.hasPrefix("#EXT-X-TARGETDURATION:") }) {
                 header.append("#EXT-X-TARGETDURATION:\(max(1, Int(ceil(segments.map(\.duration).max() ?? 1))))")
             }
-            header += ["#EXT-X-PLAYLIST-TYPE:EVENT", "#EXT-X-START:TIME-OFFSET=0,PRECISE=YES"]
+            header.append("#EXT-X-PLAYLIST-TYPE:VOD")
             lists.append(.init(name: name, header: header.joined(separator: "\n") + "\n", track: roles[name] ?? .video, segments: segments))
         }
         media = lists; self.masters = masters; counts = Array(repeating: 0, count: lists.count); seconds = Array(repeating: 0, count: lists.count)

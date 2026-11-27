@@ -243,6 +243,14 @@ struct DownloadRecord: Identifiable, Codable, Sendable {
         return url
     }
 
+    /// How much of a title's download can be played now: infinity once it's complete, nil if
+    /// there's no download.
+    func savedSeconds(for request: PlaybackRequest) -> Double? {
+        let matching = records.filter { $0.matches(request) }
+        if matching.contains(where: { $0.state == .completed }) { return .infinity }
+        return matching.first(where: { [.downloading, .paused].contains($0.state) })?.playableSeconds
+    }
+
     func offlinePlayback(for request: PlaybackRequest) async throws -> LocalPlayback? {
         await restoration?.value
         await recoverPublishedDownloads(request: request)
@@ -278,13 +286,14 @@ struct DownloadRecord: Identifiable, Codable, Sendable {
             let event = plan.hls ? events[record.id] ?? DownloadEvent(plan: plan) : nil
             let count = events[record.id] == nil ? event?.totalSegments : event?.readySegments
             let readySeconds = records[current].playableSeconds
+            let savedUntil = lease.seal()
             let relay = try MediaRelay(download: lease)
             do {
                 let started = try await relay.start(); try Task.checkCancellation()
                 let detail = plan.hls ? "\(count ?? 0) of \(event?.totalSegments ?? 0) segments, \(String(format: "%.1f", readySeconds / 60)) min ready" : "progressive MP4, \(lease.file(plan.entry)?.available ?? 0) bytes ready"
                 RemoteLog.info("download", "\(record.title): playing partial download (\(detail))")
                 return LocalPlayback(url: started.url, provider: "Downloaded", qualityURLs: [:], preferredAudioLanguage: record.audioLanguage, relay: relay,
-                                     growing: plan.hls, length: records[current].duration > 0 ? records[current].duration : plan.duration ?? 0)
+                                     savedUntil: savedUntil, length:records[current].duration > 0 ? records[current].duration : plan.duration ?? 0)
             } catch { relay.stop(); throw error }
         }
         guard let url = localURL(for: record.id) else {

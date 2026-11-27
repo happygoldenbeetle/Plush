@@ -15,6 +15,8 @@ final class DownloadPlayback: @unchecked Sendable {
     private var ended = false
     private var closed = false
     private var frozen = false
+    /// How far the player's copy goes, fixed by seal() before the player sees it.
+    private var sealedSeconds: Double?
     private var available: Int64 = 0, total: Int64 = 0
     private static let cleanupPreviousLaunch: Void = {
         let temporary = FileManager.default.temporaryDirectory
@@ -32,7 +34,6 @@ final class DownloadPlayback: @unchecked Sendable {
         try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true)
         do {
             for (name, text) in event.masters { documents[name] = Data(text.utf8) }
-            for media in event.media { documents[media.name] = Data(media.header.utf8) }
             _ = try update(plan: plan, finished: finished, source: source)
         } catch { try? FileManager.default.removeItem(at: directory); throw error }
     }
@@ -64,11 +65,7 @@ final class DownloadPlayback: @unchecked Sendable {
                 do { try FileManager.default.linkItem(at: from, to: to) } catch { try FileManager.default.copyItem(at: from, to: to) }
                 linked.insert(name)
             }
-            let old = event.counts
             event.advance(finished: linked)
-            for i in event.media.indices where old[i] < event.counts[i] {
-                for segment in event.media[i].segments[old[i]..<event.counts[i]] { documents[event.media[i].name]?.append(Data(segment.lines.utf8)) }
-            }
             return true
         }
     }
@@ -77,7 +74,25 @@ final class DownloadPlayback: @unchecked Sendable {
         lock.withLock {
             guard !closed, !ended, !frozen else { return }
             ended = true
-            if hls { for media in event.media { documents[media.name]?.append(Data("#EXT-X-ENDLIST\n".utf8)) } }
+        }
+    }
+    /// Gives the player the part saved so far as a finished video, so it opens at the start and
+    /// can be scrubbed. A growing playlist is treated as live: the player jumps to its newest piece
+    /// and, with audio and video saved to different points, waits there forever. Returns where the
+    /// copy ends, or 0 when it's the whole video.
+    func seal() -> Double {
+        lock.withLock {
+            if let sealedSeconds { return sealedSeconds }
+            guard hls else { sealedSeconds = 0; return 0 }
+            let whole = ended || event.media.indices.allSatisfy { event.counts[$0] == event.media[$0].segments.count }
+            let cutoff = whole ? .infinity : event.playableSeconds
+            for (i, media) in event.media.enumerated() {
+                let pieces = media.segments.prefix(event.counts[i]).filter { $0.start < cutoff }
+                documents[media.name] = Data((media.header + pieces.map(\.lines).joined() + "#EXT-X-ENDLIST\n").utf8)
+            }
+            let end = whole ? 0 : cutoff
+            sealedSeconds = end
+            return end
         }
     }
     func freeze() { lock.withLock { frozen = true } }
