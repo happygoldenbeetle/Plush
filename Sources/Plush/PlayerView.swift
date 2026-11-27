@@ -130,7 +130,12 @@ struct QualityOption: Hashable {
         player.allowsExternalPlayback = false
         self.failed = failed
         self.diagnosticTitle = diagnosticTitle
-        if startAt > 0 || seeksToStart {
+        if seeksToStart {
+            // A growing playlist hangs on a seek made before it has loaded; itemReady seeks
+            // instead, once it's ready, if it opened anywhere else.
+            self.startAt = startAt
+            current = startAt
+        } else if startAt > 0 {
             self.startAt = startAt
             current = startAt
             Self.preseek(item, to: startAt)
