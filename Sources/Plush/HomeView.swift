@@ -568,10 +568,7 @@ struct HeroActions: View {
             .glassEffect(.regular.tint(.white).interactive(), in: .circle)
             .accessibilityLabel("Play \(item.title)")
 
-            Button {
-                myList.toggle(item)
-                listTaps += 1
-            } label: {
+            ListToggle(item: item, changed: { listTaps += 1 }) {
                 Image(systemName: myList.contains(item) ? "checkmark" : "plus")
                     .font(.title3.bold())
                     .contentTransition(.symbolEffect(.replace))

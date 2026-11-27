@@ -1,6 +1,6 @@
 {
-  "build": 352,
-  "version": "1.0.352",
-  "notes": "Line up NetMirror subtitles with the video instead of showing them early",
+  "build": 353,
+  "version": "1.0.353",
+  "notes": "Add to My List asks for the List or a folder when folders exist",
   "ipa": "com.spotify.client.ipa"
 }

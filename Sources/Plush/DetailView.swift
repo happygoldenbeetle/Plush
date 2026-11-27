@@ -252,10 +252,7 @@ struct DetailView: View {
             .glassEffect(.regular.tint(.white).interactive(), in: .circle)
             .accessibilityLabel("Play \(shown.title)")
 
-            Button {
-                myList.toggle(shown)
-                listTaps += 1
-            } label: {
+            ListToggle(item: shown, changed: { listTaps += 1 }) {
                 Image(systemName: myList.contains(shown) ? "checkmark" : "plus")
                     .font(.title3.bold())
                     .contentTransition(.symbolEffect(.replace))

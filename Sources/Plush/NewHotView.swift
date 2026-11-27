@@ -108,10 +108,7 @@ private struct ReleaseCard: View {
                     .loadsIMDbRating(for: item)
                     .lineLimit(1)
                 Spacer()
-                Button {
-                    myList.toggle(item)
-                    listTaps += 1
-                } label: {
+                ListToggle(item: item, changed: { listTaps += 1 }) {
                     Image(systemName: myList.contains(item) ? "checkmark" : "plus")
                         .font(.subheadline.weight(.bold))
                         .foregroundStyle(.white)

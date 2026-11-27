@@ -156,13 +156,7 @@ struct HoldMenuCard<Card: View>: UIViewRepresentable {
 
         private func menu() -> UIMenu {
             let inList = parent.myList.contains(item)
-            let toggle = UIAction(
-                title: inList ? "Remove from My List" : "Add to My List",
-                image: UIImage(systemName: inList ? "minus.circle" : "plus")
-            ) { [weak self] _ in
-                guard let self else { return }
-                withAnimation { self.parent.myList.toggle(self.item) }
-            }
+            let toggle = parent.myList.menuElement(for: item)
             let seen = parent.myList.isWatched(item)
             let watched = UIAction(
                 title: seen ? "Mark as Unwatched" : "Mark as Watched",
