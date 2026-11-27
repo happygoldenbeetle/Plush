@@ -1,6 +1,6 @@
 {
-  "build": 360,
-  "version": "1.0.360",
-  "notes": "Logs download speed to find what slows downloads",
+  "build": 361,
+  "version": "1.0.361",
+  "notes": "One download speed summary every 30 seconds",
   "ipa": "com.spotify.client.ipa"
 }
