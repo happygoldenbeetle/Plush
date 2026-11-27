@@ -1,6 +1,6 @@
 {
-  "build": 355,
-  "version": "1.0.355",
-  "notes": "Downloads keep checking file sizes until the total is exact",
+  "build": 356,
+  "version": "1.0.356",
+  "notes": "Outlined bookmark on the List choice",
   "ipa": "com.spotify.client.ipa"
 }
