@@ -41,37 +41,34 @@ struct DownloadsView: View {
                 } else {
                     let movies = groups.filter { $0.item.mediaType != .tv }
                     let shows = groups.filter { $0.item.mediaType == .tv }
-                    List {
-                        if !shows.isEmpty {
-                            Section {
-                                ForEach(shows) { group in
-                                    ShowDownloadLink(group: group) { path.append(group.item) }
-                                }
-                                .downloadRowStyle()
-                            } header: {
-                                DownloadSectionHeader(title: "Shows", top: 0)
-                            }
-                        }
-                        if !movies.isEmpty {
-                            Section {
-                                ForEach(movies) { group in
-                                    if let record = group.records.first {
-                                        DownloadRecordRow(record: record, title: record.item.title)
+                    // Posters three across, as on My List, under Shows and Movies headings.
+                    ScrollView {
+                        VStack(alignment: .leading, spacing: 8) {
+                            if !shows.isEmpty {
+                                DownloadGridHeading(title: "Shows")
+                                LazyVGrid(columns: downloadColumns, spacing: 12) {
+                                    ForEach(shows) { group in
+                                        ShowDownloadLink(group: group) { path.append(group.item) }
                                     }
                                 }
-                                .downloadRowStyle()
-                            } header: {
-                                DownloadSectionHeader(title: "Movies", top: shows.isEmpty ? 0 : 14)
+                            }
+                            if !movies.isEmpty {
+                                DownloadGridHeading(title: "Movies")
+                                    .padding(.top, shows.isEmpty ? 0 : 14)
+                                LazyVGrid(columns: downloadColumns, spacing: 12) {
+                                    ForEach(movies) { group in
+                                        if let record = group.records.first {
+                                            DownloadRecordRow(record: record, title: record.item.title, tile: true)
+                                        }
+                                    }
+                                }
                             }
                         }
+                        .padding(.horizontal)
+                        .padding(.bottom, 24)
                     }
-                    .listStyle(.plain)
-                    .scrollContentBackground(.hidden)
                     // Soft blur under the title, as on the other pages.
                     .scrollEdgeEffectStyle(.soft, for: .all)
-                    // The first heading sits just under the page title, as My List's content does.
-                    .environment(\.defaultMinListHeaderHeight, 0)
-                    .contentMargins(.top, 0, for: .scrollContent)
                 }
             }
             .background(Color.plushBackground)
@@ -87,6 +84,49 @@ struct DownloadsView: View {
         // On the stack itself, so a show's episode list (a pushed screen) can play too.
         .environment(\.playTitle) { playback = $0 }
         .fullScreenCover(item: $playback) { PlaybackScreen(request: $0) }
+    }
+}
+
+/// Three posters a row, tops lined up, as on My List.
+private let downloadColumns = Array(repeating: GridItem(.flexible(), spacing: 8, alignment: .top), count: 3)
+
+private struct DownloadGridHeading: View {
+    let title: String
+    var body: some View {
+        Text(title)
+            .font(.title3.bold())
+            .foregroundStyle(.white)
+            .padding(.bottom, 4)
+    }
+}
+
+/// A Downloads poster, with one short line under it and a thin bar while it's on its way.
+private struct DownloadTile: View {
+    let item: MediaItem
+    let caption: String
+    var failed = false
+    /// 0...1 while downloading or paused; nil hides the bar.
+    var progress: Double?
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 5) {
+            GridPoster(item: item)
+                .overlay(alignment: .bottom) {
+                    if let progress {
+                        ProgressView(value: progress)
+                            .tint(.white)
+                            .padding(.horizontal, 8)
+                            .padding(.vertical, 8)
+                            .background(LinearGradient(colors: [.clear, .black.opacity(0.6)], startPoint: .top, endPoint: .bottom))
+                            .clipShape(UnevenRoundedRectangle(bottomLeadingRadius: 8, bottomTrailingRadius: 8))
+                    }
+                }
+            Text(caption)
+                .font(.caption2)
+                .foregroundStyle(failed ? Color.plushRed : .secondary)
+                .lineLimit(1)
+        }
+        .contentShape(.rect)
     }
 }
 
@@ -136,7 +176,7 @@ struct DownloadGroup: Identifiable {
     }
 }
 
-/// A show on the Downloads page, opening its episodes; swiping deletes them all, after asking.
+/// A show on the Downloads page, opening its episodes; holding offers to delete them all, after asking.
 private struct ShowDownloadLink: View {
     let group: DownloadGroup
     let open: @MainActor () -> Void
@@ -145,7 +185,7 @@ private struct ShowDownloadLink: View {
     var body: some View {
         // Tap, or hold for the title's preview (as on Home) and tap that, to see the episodes.
         DownloadHoldCard(title: group.item.title, open: open, menu: menu) {
-            ShowDownloadRow(group: group)
+            DownloadTile(item: group.item, caption: caption)
         } preview: {
             MediaPreview(item: group.item)
         }
@@ -154,14 +194,8 @@ private struct ShowDownloadLink: View {
                     withAnimation { group.records.forEach { DownloadManager.shared.remove($0.id) } }
                 }
             }
-            // White menus and question; the swipe, outside it, keeps its red.
+            // White menus and question.
             .tint(.white)
-            // Red by tint rather than a destructive role, which would slide the row away before
-            // the question is answered.
-            .swipeActions {
-                Button("Delete", systemImage: "trash") { confirming = true }
-                    .tint(.red)
-            }
     }
 
     private func menu() -> [UIMenuElement] {
@@ -171,47 +205,18 @@ private struct ShowDownloadLink: View {
         }]
     }
 
+    /// "3 episodes", or "2 downloading" while some are on their way.
+    private var caption: String {
+        let active = group.records.filter(\.isActive).count
+        if active > 0 { return "\(active) downloading" }
+        return group.records.count == 1 ? "1 episode" : "\(group.records.count) episodes"
+    }
+
     private var question: String {
         let count = group.records.count
         return count == 1
             ? "Delete the downloaded episode of \(group.item.title)?"
             : "Delete all \(count) downloaded episodes of \(group.item.title)?"
-    }
-}
-
-/// A show on the Downloads page: how many episodes are saved and how much space they take.
-private struct ShowDownloadRow: View {
-    let group: DownloadGroup
-
-    var body: some View {
-        HStack(spacing: 12) {
-            DownloadCover(item: group.item)
-            VStack(alignment: .leading, spacing: 4) {
-                Text(group.item.title)
-                    .font(.subheadline.weight(.semibold))
-                    .foregroundStyle(.white)
-                    .lineLimit(2)
-                Text(summary)
-                    .font(.caption)
-                    .foregroundStyle(.secondary)
-                    .lineLimit(1)
-            }
-            Spacer(minLength: 0)
-            Image(systemName: "chevron.right")
-                .font(.footnote.weight(.semibold))
-                .foregroundStyle(.tertiary)
-        }
-        .contentShape(.rect)
-    }
-
-    private var summary: String {
-        let count = group.records.count
-        var parts = [count == 1 ? "1 episode" : "\(count) episodes"]
-        let bytes = group.records.reduce(Int64(0)) { $0 + $1.bytesReceived }
-        if bytes > 0 { parts.append(bytes.formatted(.byteCount(style: .file))) }
-        let active = group.records.filter(\.isActive).count
-        if active > 0 { parts.append("\(active) downloading") }
-        return parts.joined(separator: " · ")
     }
 }
 
@@ -268,10 +273,28 @@ private struct DownloadRecordRow: View {
     /// An episode's name, synopsis and still ("name", "overview", "still"), as in the details
     /// page's episode list.
     var episode: [String: String]?
+    /// A poster in the Downloads grid rather than a row.
+    var tile = false
     @Environment(\.playTitle) private var playTitle
     @State private var confirming = false
 
     var body: some View {
+        if tile {
+            // Hold for Pause, Resume, Try Again and Delete; tap to play once there's something saved.
+            DownloadHoldCard(title: title, open: play, menu: movieMenu) {
+                DownloadTile(item: record.item, caption: record.tileCaption, failed: record.state == .failed,
+                             progress: record.isActive || record.state == .paused ? record.progress : nil)
+            } preview: {
+                MediaPreview(item: record.item)
+            }
+            .confirmingRemoval(of: record, name: title, isPresented: $confirming)
+            .tint(.white)
+        } else {
+            row
+        }
+    }
+
+    private var row: some View {
         HStack(spacing: 12) {
             if record.season != nil {
                 // Like the details page's episodes: tap to play, hold for a bigger look (tapping
@@ -785,6 +808,19 @@ extension DownloadRecord {
               !(bytesExpectedIsEstimate && DownloadManager.shared.measuringSize.contains(id)) else { return "\(percent) · \(received)" }
         let total = bytesExpectedIsEstimate ? "about " + SizeEstimate.text(expected) : expected.formatted(.byteCount(style: .file))
         return "\(percent) · \(received) of \(total)"
+    }
+
+    /// The short line under a Downloads poster: its size once saved, else how far it's got.
+    @MainActor var tileCaption: String {
+        switch state {
+        case .completed: return bytesReceived > 0 ? bytesReceived.formatted(.byteCount(style: .file)) : "Downloaded"
+        case .downloading: return "\(Int(progress * 100))%"
+        case .paused: return "Paused · \(Int(progress * 100))%"
+        case .preparing: return "Getting ready…"
+        case .queued: return "Waiting"
+        case .failed: return "Failed"
+        case .cancelled: return "Cancelled"
+        }
     }
 
     /// "1h 52m · 1.2 GB · 720p" once saved, "45% · 540 MB of 1.2 GB" while downloading.

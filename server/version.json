@@ -1,6 +1,6 @@
 {
-  "build": 358,
-  "version": "1.0.358",
-  "notes": "Download sizes are measured three times faster",
+  "build": 359,
+  "version": "1.0.359",
+  "notes": "Downloads page shows posters three across, like My List",
   "ipa": "com.spotify.client.ipa"
 }
