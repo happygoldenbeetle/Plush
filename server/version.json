@@ -1,6 +1,6 @@
 {
-  "build": 359,
-  "version": "1.0.359",
-  "notes": "Downloads page shows posters three across, like My List",
+  "build": 360,
+  "version": "1.0.360",
+  "notes": "Logs download speed to find what slows downloads",
   "ipa": "com.spotify.client.ipa"
 }

@@ -1002,6 +1002,38 @@ private final class DownloadDelegate: NSObject, URLSessionDownloadDelegate, @unc
     func urlSessionDidFinishEvents(forBackgroundURLSession session: URLSession) {
         deliver { await $0.finishedBackgroundEvents() }
     }
+    /// Per-file timings, summed and logged every 30 seconds, to tell a slow server from a slow connection.
+    private var speed = DownloadSpeedLog()
+    func urlSession(_ session: URLSession, task: URLSessionTask, didFinishCollecting metrics: URLSessionTaskMetrics) {
+        guard let t = metrics.transactionMetrics.last, let start = t.fetchStartDate, let first = t.responseStartDate,
+              let end = t.responseEndDate, t.countOfResponseBodyBytesReceived > 0 else { return }
+        if let line = speed.add(bytes: t.countOfResponseBodyBytesReceived, start: start, firstByte: first, end: end,
+                                protocolName: t.networkProtocolName, reused: t.isReusedConnection) {
+            Task { @MainActor in RemoteLog.info("download", line) }
+        }
+    }
+}
+
+/// Download speed over a window of finished files: the overall rate, and per file how long the
+/// server took to start answering and how fast the body then came.
+struct DownloadSpeedLog {
+    private var files = 0, bytes: Int64 = 0, waiting = 0.0, receiving = 0.0, reused = 0
+    private var first: Date?, last: Date?, protocols: Set<String> = []
+
+    mutating func add(bytes size: Int64, start: Date, firstByte: Date, end: Date, protocolName: String?, reused wasReused: Bool) -> String? {
+        first = min(first ?? start, start); last = max(last ?? end, end)
+        files += 1; bytes += size
+        waiting += max(0, firstByte.timeIntervalSince(start)); receiving += max(0, end.timeIntervalSince(firstByte))
+        if wasReused { reused += 1 }
+        if let protocolName { protocols.insert(protocolName) }
+        guard let first, let last, last.timeIntervalSince(first) >= 30 else { return nil }
+        let wall = last.timeIntervalSince(first), mb = Double(bytes) / 1_000_000
+        let line = String(format: "speed: %d files, %.1f MB in %.0f s = %.2f MB/s overall; per file %.2f s waiting for the server, then %.2f s receiving at %.2f MB/s; %@; %d%% on reused connections",
+                          files, mb, wall, mb / wall, waiting / Double(files), receiving / Double(files),
+                          receiving > 0 ? mb / receiving : 0, protocols.sorted().joined(separator: "+"), reused * 100 / files)
+        self = DownloadSpeedLog()
+        return line
+    }
 }
 
 /// File callbacks enqueue off the main actor, ahead of potentially slow validation/commits.
