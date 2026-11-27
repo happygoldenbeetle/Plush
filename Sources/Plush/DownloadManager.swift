@@ -582,7 +582,19 @@ struct DownloadRecord: Identifiable, Codable, Sendable {
         guard active[token] != nil, let (id, _, name) = identify(token), let i = index(id), let resource = plans[id]?.resources.first(where: { $0.name == name }),
               [.queued, .paused, .downloading].contains(records[i].state) else { discard(file); return }
         guard status == 200 || status == 206 else {
-            discard(file); handleFailure(token: token, failure: DownloadFailure(status: status, retryAfter: retryAfter)); return
+            discard(file)
+            if status == 416, let saved = partialBytes[id]?[name], saved > 0 {
+                // The server won't continue an interrupted piece from where it stopped (the saved part
+                // no longer lines up with its copy): fetch that one piece again from the start rather
+                // than failing the whole download. Interruptions, and so this, mostly happen in the background.
+                RemoteLog.warning("download", "\(records[i].title): \(name) couldn't resume from byte \(saved) (HTTP 416); downloading that piece again from the start")
+                partialBytes[id]?[name] = nil
+                try? DownloadTransfer.removePartial(resource, directory: directory(records[i]))
+                active[token] = nil; metrics[token] = nil
+                if records[i].state == .downloading { schedule(id) }
+                return
+            }
+            handleFailure(token: token, failure: DownloadFailure(status: status, retryAfter: retryAfter)); return
         }
         let attempt = records[i].attempt, target = directory(records[i])
         do {
