@@ -256,7 +256,10 @@ struct PlaybackScreen: View {
             playback = resolved
             try AVAudioSession.sharedInstance().setCategory(.playback, mode: .moviePlayback)
             try AVAudioSession.sharedInstance().setActive(true)
-            let next = PlayerModel(url: resolved.url, qualityURLs: resolved.qualityURLs, preferredAudioLanguage: resolved.preferredAudioLanguage, startAt: resumeFrom, knownLength: knownLength, choices: choices, diagnosticTitle: request.title) { [request] message in
+            // A download still arriving reports no length of its own, so the bar uses the whole video's.
+            let next = PlayerModel(url: resolved.url, qualityURLs: resolved.qualityURLs, preferredAudioLanguage: resolved.preferredAudioLanguage, startAt: resumeFrom,
+                                   knownLength: knownLength > 0 ? knownLength : resolved.length, seeksToStart: resolved.growing,
+                                   choices: choices, diagnosticTitle: request.title) { [request] message in
                 failure = message
                 RemoteLog.error("playback", "\(request.title): stopped while playing", details: message)
             }

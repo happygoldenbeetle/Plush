@@ -118,7 +118,9 @@ struct QualityOption: Hashable {
 
     /// `knownLength` is the video's length when it's known ahead (resuming), so the time and the
     /// bar show from the first moment instead of "--:--".
-    init(url: URL, qualityURLs: [Int: URL] = [:], preferredAudioLanguage: String = "en", startAt: Double = 0, knownLength: Double = 0, choices: Choices? = nil, diagnosticTitle: String = "Video", failed: @escaping @MainActor (String) -> Void) {
+    /// `seeksToStart` goes to `startAt` even when it's 0: a growing download's playlist otherwise
+    /// opens near its newest part, like a live stream.
+    init(url: URL, qualityURLs: [Int: URL] = [:], preferredAudioLanguage: String = "en", startAt: Double = 0, knownLength: Double = 0, seeksToStart: Bool = false, choices: Choices? = nil, diagnosticTitle: String = "Video", failed: @escaping @MainActor (String) -> Void) {
         let asset = AVURLAsset(url: url)
         let item = AVPlayerItem(asset: asset)
         originalAsset = asset
@@ -128,7 +130,7 @@ struct QualityOption: Hashable {
         player.allowsExternalPlayback = false
         self.failed = failed
         self.diagnosticTitle = diagnosticTitle
-        if startAt > 0 {
+        if startAt > 0 || seeksToStart {
             self.startAt = startAt
             current = startAt
             Self.preseek(item, to: startAt)

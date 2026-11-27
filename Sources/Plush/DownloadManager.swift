@@ -283,7 +283,8 @@ struct DownloadRecord: Identifiable, Codable, Sendable {
                 let started = try await relay.start(); try Task.checkCancellation()
                 let detail = plan.hls ? "\(count ?? 0) of \(event?.totalSegments ?? 0) segments, \(String(format: "%.1f", readySeconds / 60)) min ready" : "progressive MP4, \(lease.file(plan.entry)?.available ?? 0) bytes ready"
                 RemoteLog.info("download", "\(record.title): playing partial download (\(detail))")
-                return LocalPlayback(url: started.url, provider: "Downloaded", qualityURLs: [:], preferredAudioLanguage: record.audioLanguage, relay: relay)
+                return LocalPlayback(url: started.url, provider: "Downloaded", qualityURLs: [:], preferredAudioLanguage: record.audioLanguage, relay: relay,
+                                     growing: plan.hls, length: records[current].duration > 0 ? records[current].duration : plan.duration ?? 0)
             } catch { relay.stop(); throw error }
         }
         guard let url = localURL(for: record.id) else {

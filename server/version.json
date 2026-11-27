@@ -1,6 +1,6 @@
 {
-  "build": 363,
-  "version": "1.0.363",
-  "notes": "A refused resume restarts that piece instead of failing the download",
+  "build": 364,
+  "version": "1.0.364",
+  "notes": "Playing a download in progress starts at the beginning and can be scrubbed",
   "ipa": "com.spotify.client.ipa"
 }
