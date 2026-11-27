@@ -71,6 +71,9 @@ struct StreamSource: Sendable {
     /// Provider generated child playlists, shared by verification, playback and downloads.
     /// Their addresses are identifiers only; never fetch them from the upstream server.
     var playlists: [URL: String] = [:]
+    /// The first video segment of the quality checked, for lining sidecar subtitles up with the
+    /// video's own clock. Unset when the segments are encrypted.
+    var firstSegment: URL? = nil
 
     /// MP4 sidecars are not discovered by the native player, and forced-only tracks
     /// do not provide dialogue subtitles for a complete Korean episode.
@@ -193,10 +196,36 @@ enum StreamTools {
         let (data, _) = try await StreamHTTP.load(request)
         guard let text = String(data: data, encoding: .utf8) else { throw StreamFailure() }; return text
     }
-    static func sample(_ url: URL, headers: [String: String]) async throws -> Data {
+    static func sample(_ url: URL, headers: [String: String], bytes: Int = 1024) async throws -> Data {
         var request = URLRequest(url: url); request.allHTTPHeaderFields = headers
-        request.setValue("bytes=0-1023", forHTTPHeaderField: "Range")
-        return try await StreamHTTP.load(request, limit: 1024, sample: true).0
+        request.setValue("bytes=0-\(bytes - 1)", forHTTPHeaderField: "Range")
+        return try await StreamHTTP.load(request, limit: bytes, sample: true).0
+    }
+    /// The first presentation timestamp (90 kHz) in the opening bytes of an MPEG-TS segment:
+    /// the video's if one is found, else the audio's. Some hosts put a fake image header first.
+    static func firstPTS(_ data: Data) -> Int64? {
+        let bytes = [UInt8](data)
+        guard let start = (0..<min(bytes.count, 4096)).first(where: { o in
+            o + 376 < bytes.count && bytes[o] == 0x47 && bytes[o + 188] == 0x47 && bytes[o + 376] == 0x47
+        }) else { return nil }
+        var audio: Int64?
+        var o = start
+        while o + 188 <= bytes.count {
+            defer { o += 188 }
+            // A packet that starts a PES and carries a payload.
+            guard bytes[o] == 0x47, bytes[o + 1] & 0x40 != 0 else { continue }
+            let control = (bytes[o + 3] >> 4) & 0x3
+            guard control & 0x1 != 0 else { continue }
+            let p = o + 4 + (control == 3 ? 1 + Int(bytes[o + 4]) : 0)
+            guard p + 14 <= o + 188, bytes[p] == 0, bytes[p + 1] == 0, bytes[p + 2] == 1 else { continue }
+            let stream = bytes[p + 3]
+            guard (0xC0...0xEF).contains(stream), bytes[p + 7] & 0x80 != 0 else { continue }
+            let pts = (Int64(bytes[p + 9] & 0x0E) << 29) | (Int64(bytes[p + 10]) << 22) | (Int64(bytes[p + 11] & 0xFE) << 14)
+                | (Int64(bytes[p + 12]) << 7) | (Int64(bytes[p + 13]) >> 1)
+            if stream >= 0xE0 { return pts }
+            if audio == nil { audio = pts }
+        }
+        return audio
     }
     /// `sampleMedia: false` stops at the quality's playlist, for a source whose session was
     /// already proven with a video sample; the player then loads the video itself.
@@ -227,6 +256,8 @@ enum StreamTools {
         let lines = playlist.replacingOccurrences(of: "\r\n", with: "\n").components(separatedBy: "\n")
         source.duration = lines.filter { $0.hasPrefix("#EXTINF:") }.reduce(0) { $0 + (Double($1.dropFirst(8).split(separator: ",").first ?? "") ?? 0) }
         guard let segment = lines.first(where: { !$0.isEmpty && !$0.hasPrefix("#") }) else { throw StreamFailure() }
+        let encrypted = lines.contains { $0.hasPrefix("#EXT-X-KEY:") && !$0.contains("METHOD=NONE") }
+        source.firstSegment = encrypted ? nil : try? mediaURL(segment.trimmingCharacters(in: .whitespaces), relativeTo: base)
         guard sampleMedia else { return source }
         let bytes = try await sample(mediaURL(segment, relativeTo: base), headers: source.headers)
         guard !bytes.isEmpty, !String(decoding: bytes.prefix(64), as: UTF8.self).lowercased().contains("<html") else { throw StreamFailure() }

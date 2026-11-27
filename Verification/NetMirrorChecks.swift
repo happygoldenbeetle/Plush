@@ -170,7 +170,30 @@ import FoundationNetworking
         return try JSONSerialization.data(withJSONObject: saved)
     }
 
+    /// One MPEG-TS packet opening a PES with the given stream id and 90 kHz PTS.
+    static func tsPacket(stream: UInt8, pts: Int64, adaptation: Bool = false) -> [UInt8] {
+        var packet: [UInt8] = [0x47, 0x41, 0x00, adaptation ? 0x30 : 0x10]
+        if adaptation { packet += [7, 0x50, 0, 0, 0, 0, 0, 0] }
+        packet += [0, 0, 1, stream, 0, 0, 0x80, 0x80, 5,
+                   UInt8(0x21 | ((pts >> 29) & 0x0E)), UInt8((pts >> 22) & 0xFF), UInt8(0x01 | ((pts >> 14) & 0xFE)),
+                   UInt8((pts >> 7) & 0xFF), UInt8(0x01 | ((pts << 1) & 0xFE))]
+        return packet + [UInt8](repeating: 0xFF, count: 188 - packet.count)
+    }
+
     static func main() async throws {
+        // Subtitle alignment reads the video's first timestamp, past a fake image header and an audio packet.
+        let fake = [UInt8](repeating: 0x89, count: 40)
+        let segment = Data(fake + tsPacket(stream: 0xC0, pts: 120_000) + tsPacket(stream: 0xE0, pts: 126_000, adaptation: true)
+                           + tsPacket(stream: 0xE0, pts: 129_600))
+        try expect(StreamTools.firstPTS(segment) == 126_000, "video PTS read from segment start")
+        try expect(StreamTools.firstPTS(Data(tsPacket(stream: 0xC0, pts: 900_000) + tsPacket(stream: 0xBD, pts: 1) + tsPacket(stream: 0xBD, pts: 1))) == 900_000, "audio PTS used without video")
+        try expect(StreamTools.firstPTS(Data("#EXTM3U not media".utf8)) == nil, "non-TS yields no PTS")
+        try expect(StreamTools.firstPTS(Data(tsPacket(stream: 0xE0, pts: 8_589_934_591) + tsPacket(stream: 0xE0, pts: 0) + tsPacket(stream: 0xE0, pts: 0))) == 8_589_934_591, "33-bit PTS")
+        let cues = (1...12).map { "\($0)\n00:00:\(String(format: "%02d", $0)),000 --> 00:00:\(String(format: "%02d", $0)),900\nLine \($0)" }.joined(separator: "\n\n")
+        let vtt = try StreamPlaylist.webVTT(cues, start: 126_000)
+        try expect(vtt.hasPrefix("WEBVTT\nX-TIMESTAMP-MAP=LOCAL:00:00:00.000,MPEGTS:126000\n\n00:00:01.000 --> 00:00:01.900"), "sidecar mapped to the video's start")
+        try expect(StreamPlaylist.remap(try StreamPlaylist.webVTT(cues), start: 900_000).contains("MPEGTS:900000\n\n00:00:01.000"), "saved subtitles remapped")
+        print("PASS: subtitle clock alignment reads segment start timestamps")
         for (title, query, year) in [("(500) Days of Summer", "500 Days of Summer", 2009), ("Spider-Man", "Spider Man", 2002)] {
             let target = StreamMedia(type: "movie", id: 1, title: title, aliases: [title], year: year,
                                      language: "en", countries: [], anime: false, season: 1, episode: 1)

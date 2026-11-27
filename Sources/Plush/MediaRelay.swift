@@ -12,6 +12,8 @@ final class MediaRelay: @unchecked Sendable {
         var cached: Data? = nil
         var generated: String? = nil
         var qualityRoot = false
+        /// A provider's separate subtitle file, timed from the start of playback.
+        var sidecar = false
     }
     fileprivate let queue = DispatchQueue(label: "Plush.MediaRelay", qos: .userInitiated)
     private let listener: NWListener
@@ -27,6 +29,9 @@ final class MediaRelay: @unchecked Sendable {
     private var stopped = false
     private var root = ""
     private var startupTimeout: DispatchWorkItem?
+    /// Where the video's own clock starts, read from its first segment when subtitles are first asked for.
+    private var videoStart: Task<Int64, Never>?
+    private var offlineStart: Int64?
 
     init(source: StreamSource) throws {
         self.source = source
@@ -129,6 +134,7 @@ final class MediaRelay: @unchecked Sendable {
             var tracks: [String] = []
             for (i, sub) in source.subtitles.prefix(3).enumerated() {
                 let path = try register(sub.url, kind: .subtitle, headers: sub.headers)
+                resources[path]?.sidecar = true
                 let virtual = URL(string: "https://plush.invalid/\(prefix)sub-\(i).m3u8")!
                 let playlist = try register(virtual, kind: .playlist)
                 let duration = source.duration
@@ -146,6 +152,55 @@ final class MediaRelay: @unchecked Sendable {
         }
         return mediaPath
     }
+    /// Reads the first video segment once and shares the answer with every subtitle track.
+    private func videoStartTask() -> Task<Int64, Never> {
+        if let videoStart { return videoStart }
+        let segment = source.firstSegment, headers = source.headers, provider = source.provider
+        let task = Task<Int64, Never> {
+            guard let segment else {
+                await RemoteLog.info("subtitles", "\(provider): video start unknown (no plain segment); subtitles keep their file's times")
+                return 0
+            }
+            do {
+                let data = try await StreamTools.sample(segment, headers: headers, bytes: 64 * 1024)
+                if let pts = StreamTools.firstPTS(data) {
+                    await RemoteLog.info("subtitles", "\(provider): video clock starts at \(String(format: "%.3f", Double(pts) / 90_000)) s; subtitles aligned to it")
+                    return pts
+                }
+                await RemoteLog.info("subtitles", "\(provider): first segment isn't MPEG-TS; subtitles keep their file's times")
+            } catch {
+                await RemoteLog.warning("subtitles", "\(provider): couldn't read the first video segment; subtitles keep their file's times", details: String(describing: error))
+            }
+            return 0
+        }
+        videoStart = task
+        return task
+    }
+    /// For a download's separate subtitle file, the start of its saved video's clock.
+    private func offlineSidecarStart(_ name: String, in directory: URL) -> Int64? {
+        func read(_ name: String) -> String? {
+            (try? DownloadFiles.file(name, in: directory)).flatMap { try? String(contentsOf: $0, encoding: .utf8) }
+        }
+        func uris(_ text: String) -> [String] {
+            text.components(separatedBy: .newlines).map { $0.trimmingCharacters(in: .whitespaces) }
+                .filter { !$0.isEmpty && !$0.hasPrefix("#") }.map { $0.removingPercentEncoding ?? $0 }
+        }
+        guard let sidecar = read("sidecar.m3u8"), uris(sidecar).first == name else { return nil }
+        if let offlineStart { return offlineStart }
+        var start: Int64 = 0
+        if let entry = offlineEntry, let master = read(entry.removingPercentEncoding ?? entry) {
+            let playlist = master.contains("#EXT-X-STREAM-INF:") ? uris(master).first.flatMap(read) : master
+            if let playlist,
+               !playlist.components(separatedBy: .newlines).contains(where: { $0.hasPrefix("#EXT-X-KEY:") && !$0.contains("METHOD=NONE") }),
+               let first = uris(playlist).first, let file = try? DownloadFiles.file(first, in: directory),
+               let handle = try? FileHandle(forReadingFrom: file) {
+                defer { try? handle.close() }
+                start = (try? handle.read(upToCount: 64 * 1024)).flatMap { StreamTools.firstPTS($0) } ?? 0
+            }
+        }
+        offlineStart = start
+        return start
+    }
     private func rewrite(_ text: String, base: URL) throws -> String {
         try StreamPlaylist.rewrite(text, base: base) { try self.register($0, kind: $1) }
     }
@@ -159,6 +214,7 @@ final class MediaRelay: @unchecked Sendable {
     private func shutdown(_ error: any Error) {
         guard !stopped else { return }; stopped = true
         startupTimeout?.cancel(); startupTimeout = nil
+        videoStart?.cancel(); videoStart = nil
         let continuation = ready; ready = nil; continuation?.resume(throwing: error)
         listener.stateUpdateHandler = nil; listener.newConnectionHandler = nil; listener.cancel()
         for client in Array(connections.values) { client.close() }
@@ -179,6 +235,11 @@ final class MediaRelay: @unchecked Sendable {
         if let offlineDirectory {
             guard !stopped, path.hasPrefix(prefix), let file = try? DownloadFiles.file(String(path.dropFirst(prefix.count)), in: offlineDirectory),
                   file.lastPathComponent != "plan.json", FileManager.default.fileExists(atPath: file.path) else { client.reply(404); return }
+            if file.pathExtension.lowercased() == "vtt", let start = offlineSidecarStart(file.lastPathComponent, in: offlineDirectory),
+               let text = try? String(contentsOf: file, encoding: .utf8) {
+                client.reply(200, type: "text/vtt; charset=utf-8", data: Data(StreamPlaylist.remap(text, start: start).utf8), head: method == "HEAD")
+                return
+            }
             client.streamFile(file, method: method, range: range); return
         }
         guard !stopped, let resource = resources[path] else { client.reply(404); return }
@@ -194,9 +255,11 @@ final class MediaRelay: @unchecked Sendable {
                 } catch { client.reply(502) }
                 return
             }
+            let clock = resource.sidecar ? videoStartTask() : nil
             client.work = Task { [weak self, weak client] in
                 do {
                     let raw = try await StreamTools.text(resource.url, headers: resource.headers)
+                    let start = await clock?.value ?? 0
                     try Task.checkCancellation()
                     self?.queue.async { [weak self, weak client] in
                         guard let self, let client, !client.closed, !self.stopped else { return }
@@ -207,7 +270,7 @@ final class MediaRelay: @unchecked Sendable {
                                 guard let body = self.resources[root]?.cached else { throw StreamFailure() }
                                 text = String(decoding: body, as: UTF8.self)
                             } else {
-                                text = try resource.kind == .subtitle ? StreamPlaylist.webVTT(raw) : self.rewrite(raw, base: resource.url)
+                                text = try resource.kind == .subtitle ? StreamPlaylist.webVTT(raw, start: start) : self.rewrite(raw, base: resource.url)
                             }
                             if resource.kind == .playlist && !raw.trimmingCharacters(in: .whitespacesAndNewlines).hasPrefix("#EXTM3U") { throw StreamFailure() }
                             let data = Data(text.utf8)

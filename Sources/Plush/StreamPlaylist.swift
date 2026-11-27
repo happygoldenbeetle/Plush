@@ -39,7 +39,15 @@ enum StreamPlaylist {
         }.joined(separator: "\n")
     }
 
-    static func webVTT(_ text: String) throws -> String {
+    /// Ties cue time 0 to the video's first timestamp. A sidecar file's cues count from the start
+    /// of playback, but the segments' clock often starts later (1.4 s is common, sometimes 10 s),
+    /// and pinning cues to 0 shows every line that much early.
+    static func timestampMap(_ start: Int64) -> String { "X-TIMESTAMP-MAP=LOCAL:00:00:00.000,MPEGTS:\(max(0, start))" }
+    /// Replaces the map line of a converted file, for subtitles saved before the start was known.
+    static func remap(_ vtt: String, start: Int64) -> String {
+        vtt.replacingOccurrences(of: #"X-TIMESTAMP-MAP=[^\n]*"#, with: timestampMap(start), options: .regularExpression)
+    }
+    static func webVTT(_ text: String, start: Int64 = 0) throws -> String {
         let text = text.replacingOccurrences(of: "\u{feff}", with: "").replacingOccurrences(of: "\r", with: "")
         let blocks = text.components(separatedBy: try NSRegularExpression(pattern: #"\n\s*\n"#))
         var cues: [String] = [], seen = Set<String>()
@@ -52,7 +60,7 @@ enum StreamPlaylist {
             if !body.isEmpty, seen.insert(cue).inserted { cues.append(cue) }
         }
         guard cues.count >= 10 else { throw StreamFailure("This source has no usable subtitle dialogue.") }
-        return "WEBVTT\nX-TIMESTAMP-MAP=LOCAL:00:00:00.000,MPEGTS:0\n\n" + cues.joined(separator: "\n\n") + "\n"
+        return "WEBVTT\n" + timestampMap(start) + "\n\n" + cues.joined(separator: "\n\n") + "\n"
     }
 }
 

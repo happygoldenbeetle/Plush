@@ -1,6 +1,6 @@
 {
-  "build": 351,
-  "version": "1.0.351",
-  "notes": "Plushie names the folder itself when you ask for one without a name, lists every film in a franchise, and the Add button is white.",
+  "build": 352,
+  "version": "1.0.352",
+  "notes": "Line up NetMirror subtitles with the video instead of showing them early",
   "ipa": "com.spotify.client.ipa"
 }
