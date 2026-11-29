@@ -1,6 +1,6 @@
 {
-  "build": 385,
-  "version": "1.0.385",
-  "notes": "Details page uses the tall poster banner like Home",
+  "build": 386,
+  "version": "1.0.386",
+  "notes": "Details banner back to wide, with more of it sharp",
   "ipa": "com.spotify.client.ipa"
 }

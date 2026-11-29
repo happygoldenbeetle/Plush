@@ -28,28 +28,16 @@ struct DetailView: View {
     @State private var openedPerson: CastMember?
     @State private var showsFullCast = false
     @State private var playback: PlaybackRequest?
-    /// The banner's width over its height, for the wash behind the page.
-    @State private var bannerAspect: CGFloat = 0.64
 
     init(item: MediaItem) {
         self.item = item
         // Art already seen (on Home, in the hold preview) shows on the first frame, colour and all.
-        var seeded: LoadedArt?
-        if case let .some(logo) = LogoChoice.known(for: item), let cover = Self.coverURL(item) {
-            seeded = LoadedArt.cached(artwork: cover, logo: logo)
-        }
+        let seeded = LoadedArt.cachedCover(for: item, size: "w1280", fallback: item.posterURL)
         _art = State(initialValue: seeded)
         _accent = State(initialValue: seeded == nil ? nil : AccentColor.cached(for: Self.coverURL(item)))
     }
 
-    /// As on Home's hero: the textless portrait poster, else the backdrop (cropped to the tall
-    /// banner). Nil until it's known whether the title has such a poster.
     private static func coverURL(_ item: MediaItem) -> URL? {
-        guard case let .some(poster) = PosterChoice.known(for: item) else { return nil }
-        return poster.flatMap { TMDB.image($0, size: "w780") } ?? backdropURL(item)
-    }
-
-    private static func backdropURL(_ item: MediaItem) -> URL? {
         TMDB.image(CoverChoice.backdrop(for: item), size: "w1280") ?? item.posterURL
     }
 
@@ -93,7 +81,7 @@ struct DetailView: View {
         }
         .ignoresSafeArea(edges: .top)
         }
-        .background { CoverWash(image: backdrop, aspect: bannerAspect, fallback: accent) }
+        .background { CoverWash(image: backdrop, aspect: Self.bannerAspect, fallback: accent) }
         .animation(.easeInOut(duration: 0.5), value: accent)
         .navigationBarTitleDisplayMode(.inline)
         .toolbar {
@@ -125,12 +113,13 @@ struct DetailView: View {
     /// accent colour picked from the artwork before any of it shows.
     private func loadArt() async {
         if art != nil, accent != nil { return }
-        if LogoChoice.known(for: item) == nil || PosterChoice.known(for: item) == nil {
-            _ = try? await TMDB.heroArt(for: item)
+        let logo: LogoArt?
+        if let known = LogoChoice.known(for: item) {
+            logo = known
+        } else {
+            logo = (try? await TMDB.heroArt(for: item))?.logo ?? nil
         }
-        let logo = LogoChoice.known(for: item) ?? nil
-        // The lookup failing leaves the poster unknown: the backdrop, then.
-        let cover = Self.coverURL(item) ?? Self.backdropURL(item)
+        let cover = Self.coverURL(item)
         let loaded = await LoadedArt.load(artwork: cover, logo: logo)
         let colour = if let artwork = loaded.artwork { await AccentColor.of(artwork, for: cover) } else { Color?.none }
         art = loaded
@@ -139,17 +128,15 @@ struct DetailView: View {
 
     // MARK: Sections
 
-    /// Tall artwork from the very top edge, under the Dynamic Island, like Home's hero: the same
-    /// textless poster at the same height. A soft dark fade over its top keeps the clock and back
-    /// button readable; its bottom frosts and fades into the wash. The logo sits on the lower part
-    /// of the picture. Pulling down stretches it.
+    /// Landscape artwork from the very top edge, under the Dynamic Island, so it reads as the start
+    /// of the page rather than a picture floating on colour. A soft dark fade over its top keeps the
+    /// clock and back button readable; its bottom fades into the glow and the title's colour. The
+    /// logo sits on the lower part of the picture. Pulling down stretches it.
     private var header: some View {
+        // Taller than the 16:9 backdrop, trimming a little off its sides: the look you get when
+        // pulling the page down until the buttons near the middle of the screen.
         Color.clear
-            .frame(maxWidth: .infinity)
-            .containerRelativeFrame(.vertical) { height, _ in height * 0.72 }
-            .onGeometryChange(for: CGFloat.self) { geo in
-                geo.size.height > 0 ? (geo.size.width / geo.size.height * 100).rounded() / 100 : 0.64
-            } action: { bannerAspect = $0 }
+            .aspectRatio(Self.bannerAspect, contentMode: .fit)
             .background {
                 Group {
                     if let backdrop {
@@ -158,18 +145,18 @@ struct DetailView: View {
                             .scaledToFill()
                             .frame(maxWidth: .infinity, maxHeight: .infinity)
                             // Frosting over by degrees towards the bottom, into the wash behind.
-                            .overlay { FrostedFade(image: backdrop, from: 0.62, to: 0.94, dimming: 0.2) }
+                            .overlay { FrostedFade(image: backdrop, from: 0.76, to: 0.98, dimming: 0.2) }
                             .clipped()
                             .overlay(alignment: .top) {
                                 LinearGradient(colors: [.black.opacity(0.5), .clear], startPoint: .top, endPoint: .bottom)
                                     .frame(height: 90)
                             }
-                            .mask { HeroBackdropFade() }
+                            .mask { bannerFade }
                             .transition(.opacity)
                     } else if art == nil {
                         Color.plushFill
                             .shimmer()
-                            .mask { HeroBackdropFade() }
+                            .mask { bannerFade }
                             .transition(.opacity)
                     }
                 }
@@ -192,6 +179,21 @@ struct DetailView: View {
             .animation(.easeInOut(duration: 0.35), value: art != nil)
     }
 
+    /// Solid from the top edge, easing out at the bottom.
+    private var bannerFade: some View {
+        LinearGradient(
+            stops: [
+                .init(color: .black, location: 0),
+                .init(color: .black, location: 0.84),
+                .init(color: .black.opacity(0.6), location: 0.94),
+                .init(color: .clear, location: 1),
+            ],
+            startPoint: .top, endPoint: .bottom
+        )
+    }
+
+    /// The banner's shape: taller than a 16:9 backdrop, trimming a little off its sides.
+    private static let bannerAspect: CGFloat = 6 / 5
 
     /// Centred under the logo: years, rating, age rating and seasons, then length and genres.
     private var titleBlock: some View {
