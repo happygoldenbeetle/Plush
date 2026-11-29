@@ -448,7 +448,7 @@ private struct ProposalView: View {
 
     private func note(_ entry: Proposal.Entry) -> String? {
         if myList.isWatched(entry.item) { return "Watched" }
-        if myList.contains(entry.item) { return "Already on Library" }
+        if myList.contains(entry.item) { return "Already in Library" }
         if entry.isUpcoming { return entry.date.map { "Not out yet (\($0))" } ?? "No release date yet" }
         return nil
     }

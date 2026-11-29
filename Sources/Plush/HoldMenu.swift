@@ -185,7 +185,7 @@ struct HoldMenuCard<Card: View>: UIViewRepresentable {
             }
             if parent.removeFromListLast, inList {
                 actions += [watched, trailer, download(), share]
-                actions.append(UIAction(title: "Remove from Library", image: UIImage(systemName: "minus.circle"),
+                actions.append(UIAction(title: "Remove from Watchlist", image: UIImage(systemName: "minus.circle"),
                                         attributes: .destructive) { [weak self] _ in
                     guard let self else { return }
                     withAnimation { self.parent.myList.toggle(self.item) }

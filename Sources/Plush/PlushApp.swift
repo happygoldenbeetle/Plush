@@ -241,15 +241,17 @@ enum TabIcon {
     /// The same, outlined, for the "Add to" menu's Library item.
     static let libraryMenu = UIImage(systemName: "rectangle.stack") ?? UIImage()
 
-    /// An SF Symbol on the 32 pt canvas, at about the size of the Phosphor glyphs beside it.
-    private static func symbol(_ name: String, pointSize: CGFloat = 20) -> UIImage {
-        let configuration = UIImage.SymbolConfiguration(pointSize: pointSize, weight: .semibold)
+    /// An SF Symbol on the 32 pt canvas, scaled so its longer side spans 25 pt like the Phosphor
+    /// glyphs beside it (a symbol drawn at its own point size came out a size smaller).
+    private static func symbol(_ name: String, span: CGFloat = 25) -> UIImage {
+        let configuration = UIImage.SymbolConfiguration(pointSize: 64, weight: .semibold)
         guard let glyph = UIImage(systemName: name, withConfiguration: configuration) else { return UIImage() }
         let side: CGFloat = 32
+        let scale = span / max(glyph.size.width, glyph.size.height)
+        let width = glyph.size.width * scale, height = glyph.size.height * scale
         let image = UIGraphicsImageRenderer(size: CGSize(width: side, height: side)).image { _ in
             glyph.withTintColor(.black, renderingMode: .alwaysOriginal)
-                .draw(in: CGRect(x: (side - glyph.size.width) / 2, y: (side - glyph.size.height) / 2,
-                                 width: glyph.size.width, height: glyph.size.height))
+                .draw(in: CGRect(x: (side - width) / 2, y: (side - height) / 2, width: width, height: height))
         }
         return image.withRenderingMode(.alwaysTemplate)
     }
