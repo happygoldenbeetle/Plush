@@ -11,6 +11,8 @@ import Observation
     private(set) var message = "Complete NetMirror's check to save a session on this device."
     private(set) var readyUntil: Date?
     private(set) var pageLoading = false
+    /// When the last check saved a session; the sheet closes itself on it.
+    private(set) var savedAt: Date?
     private var root: WKWebView?
     private var challenge: WKWebView?
     /// A sign-in window opened by the page, only for a page on the laptop's extra list.
@@ -59,6 +61,7 @@ import Observation
                 self.working = false
                 self.browser = nil
                 self.message = "Session saved. Playback will reuse it until it expires or NetMirror rejects it."
+                self.savedAt = .now
                 RemoteLog.info("netmirror", "Device browser session passed signed HLS and media validation")
             } catch {
                 guard self.attempt == ticket else { return }
@@ -202,24 +205,24 @@ import Observation
             if Date.now.timeIntervalSince(lastReport) >= 10 {
                 lastReport = .now
                 let names = await view.configuration.websiteDataStore.httpCookieStore.allCookies()
-                    .filter { ["net52.cc", "net77.cc"].contains($0.domain.trimmingCharacters(in: CharacterSet(charactersIn: "."))) }
+                    .filter { [NetMirrorBrowserSite.mobile.origin.host, NetMirrorBrowserSite.web.origin.host].contains($0.domain.trimmingCharacters(in: CharacterSet(charactersIn: "."))) }
                     .map { "\($0.domain.trimmingCharacters(in: CharacterSet(charactersIn: ".")))/\($0.name)" }.sorted()
                 RemoteLog.info("netmirror", "Verification waiting at \(view.url.map { "\($0.host ?? "?")\($0.path)" } ?? "no page") (\(document?["ready"] ?? "?")); cookies: \(names.isEmpty ? "none" : names.joined(separator: ", "))")
             }
             // A usable document can precede completion of slow advertising subresources.
             let documentReady = ["interactive", "complete"].contains(document?["ready"] ?? "")
-            // The provider redirects iPhones to net77.cc. Its web session is issued by the
+            // The provider redirects iPhones to its web site. Its web session is issued by the
             // website after the visible check, and must use that origin's API and cookies.
             if documentReady, document?["origin"] == NetMirrorBrowserSite.web.origin.absoluteString {
                 if stage != "iPhone web verification" {
                     stage = "iPhone web verification"
                     message = "Complete NetMirror's iPhone browser check below."
-                    RemoteLog.info("netmirror", "Following provider iPhone redirect to net77.cc verification")
+                    RemoteLog.info("netmirror", "Following provider iPhone redirect to \(NetMirrorBrowserSite.web.origin.host ?? "web site") verification")
                 }
                 let cookies = await view.configuration.websiteDataStore.httpCookieStore.allCookies()
                 let title = document?["title"] ?? ""
                 if cookies.contains(where: { $0.name == "t_hash_t" && !$0.value.isEmpty &&
-                    $0.domain.trimmingCharacters(in: CharacterSet(charactersIn: ".")) == "net77.cc" &&
+                    $0.domain.trimmingCharacters(in: CharacterSet(charactersIn: ".")) == NetMirrorBrowserSite.web.origin.host &&
                     ($0.expiresDate == nil || $0.expiresDate! > .now) }),
                     !title.localizedCaseInsensitiveContains("just a moment") {
                     try await accept(view, site: .web, ticket: ticket)
@@ -593,6 +596,8 @@ import Observation
 struct NetMirrorVerificationView: View {
     @Environment(\.dismiss) private var dismiss
     private var session: NetMirrorVerification { .shared }
+    /// A session saved before this sheet opened doesn't close it.
+    @State private var opened = Date.now
     var body: some View {
         NavigationStack {
             VStack(spacing: 16) {
@@ -616,6 +621,12 @@ struct NetMirrorVerificationView: View {
             } }
         }
         .interactiveDismissDisabled(session.working)
+        // Saved: close by itself, after a moment to show the message.
+        .task(id: session.savedAt) {
+            guard let saved = session.savedAt, saved > opened else { return }
+            try? await Task.sleep(for: .seconds(1.2))
+            if !Task.isCancelled { dismiss() }
+        }
         .onDisappear { session.cancel() }
     }
 }

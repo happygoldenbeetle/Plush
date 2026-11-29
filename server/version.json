@@ -1,6 +1,6 @@
 {
-  "build": 367,
-  "version": "1.0.367",
-  "notes": "Play a download that is still arriving as a finished video of its saved part, starting at 0:00 and scrubbable, and reopen with more at its end",
+  "build": 368,
+  "version": "1.0.368",
+  "notes": "NetMirror check follows its move to net11.cc, closes by itself once the session is saved, and Check for Updates keeps Settings open",
   "ipa": "com.spotify.client.ipa"
 }

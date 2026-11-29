@@ -179,7 +179,9 @@ struct RootView: View {
         .alert(
             "Update available",
             isPresented: Binding(
-                get: { availableBuild != nil && availableBuild != updates.dismissedBuild },
+                // Not while Settings is open: it asks itself, and this one, shown from behind the
+                // sheet, would close Settings.
+                get: { !showSettings && availableBuild != nil && availableBuild != updates.dismissedBuild },
                 set: { if !$0 { updates.dismissedBuild = availableBuild } }
             ),
             presenting: updates.status

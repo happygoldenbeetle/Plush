@@ -1,16 +1,17 @@
 import Foundation
 
 /// The provider routes iPhone browsers to its web site, while the Android APK stays on mobile.
+/// The web site moved from net77.cc to net11.cc on 2026-11-28.
 enum NetMirrorBrowserSite: String, Sendable {
     case mobile, web
-    var origin: URL { URL(string: self == .mobile ? "https://net52.cc" : "https://net77.cc")! }
+    var origin: URL { URL(string: self == .mobile ? "https://net52.cc" : "https://net11.cc")! }
     var apiPrefix: String { self == .mobile ? "/mobile" : "" }
     var home: URL { URL(string: origin.absoluteString + apiPrefix + "/home" + (self == .mobile ? "?app=1" : ""))! }
     var playlistPath: String { apiPrefix + "/playlist.php" }
     static func matching(_ url: URL) -> Self? {
         guard url.scheme == "https", url.user == nil, url.password == nil,
               url.port == nil || url.port == 443 else { return nil }
-        switch url.host?.lowercased() { case "net52.cc": return .mobile; case "net77.cc": return .web; default: return nil }
+        switch url.host?.lowercased() { case "net52.cc": return .mobile; case "net11.cc": return .web; default: return nil }
     }
 }
 
