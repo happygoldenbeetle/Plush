@@ -41,25 +41,13 @@ struct ListToggle<Label: View>: View {
     var changed: () -> Void = {}
     @ViewBuilder let label: () -> Label
     @Environment(MyList.self) private var myList
-    /// Counts saves, playing the add animation each time.
-    @State private var added = 0
 
+    /// The folder menu and the plain toggle both stay in place, showing the same + or ✓, and only
+    /// the one in use shows. Swapping one for the other drew a + and a ✓ on top of each other for
+    /// a moment; this way both turn + into ✓ together, as the button always did.
     var body: some View {
-        toggle
-            // A little bounce as the + turns into a ✓.
-            .keyframeAnimator(initialValue: CGFloat(1), trigger: added) { content, scale in
-                content.scaleEffect(scale)
-            } keyframes: { _ in
-                SpringKeyframe(0.82, duration: 0.1)
-                SpringKeyframe(1.18, duration: 0.18)
-                SpringKeyframe(1, duration: 0.3)
-            }
-            .overlay { AddBurst(trigger: added) }
-    }
-
-    @ViewBuilder
-    private var toggle: some View {
-        if !myList.contains(item) && !myList.folders.isEmpty {
+        let asks = !myList.contains(item) && !myList.folders.isEmpty
+        ZStack {
             Menu {
                 Section("Add to") {
                     // The bookmark of the My List tab.
@@ -73,58 +61,23 @@ struct ListToggle<Label: View>: View {
             } label: { label() }
             .menuStyle(.button)
             .tint(.white)
-        } else {
-            Button {
-                let adding = !myList.contains(item)
-                myList.toggle(item)
-                if adding { added += 1 }
-                changed()
-            } label: { label() }
+            .opacity(asks ? 1 : 0)
+            .allowsHitTesting(asks)
+            .accessibilityHidden(!asks)
+
+            Button { myList.toggle(item); changed() } label: { label() }
+                .opacity(asks ? 0 : 1)
+                .allowsHitTesting(!asks)
+                .accessibilityHidden(asks)
         }
     }
 
-    /// Saving swaps this menu for a plain ✓ button. Animated, the two crossfaded (+ and ✓ on top
-    /// of each other for a moment), so the swap is instant, once the menu has shrunk back into its
-    /// button, and the add animation plays instead.
+    /// Saved once the menu has shrunk back into its button, so the + turns into a ✓ in view.
     private func afterMenuCloses(_ save: @escaping @MainActor () -> Void) {
         Task { @MainActor in
             try? await Task.sleep(for: .milliseconds(350))
-            var instant = Transaction()
-            instant.disablesAnimations = true
-            withTransaction(instant) { save() }
-            added += 1
+            withAnimation { save() }
             changed()
         }
-    }
-}
-
-/// Confetti dots bursting out from the button and fading, when a title is saved.
-private struct AddBurst: View {
-    let trigger: Int
-    private static let colours: [Color] = [.white, .plushRed, .yellow, .cyan, .pink, .green]
-    private static let count = 14
-
-    var body: some View {
-        Color.clear
-            .keyframeAnimator(initialValue: CGFloat(1), trigger: trigger) { _, progress in
-                ZStack {
-                    ForEach(0..<Self.count, id: \.self) { i in
-                        // Evenly round the button, nudged so it doesn't look like a clock face.
-                        let angle = (Double(i) + (i.isMultiple(of: 2) ? 0.15 : -0.1)) / Double(Self.count) * 2 * .pi
-                        let reach = 24 + (i.isMultiple(of: 3) ? 30 : 22) * progress
-                        Circle()
-                            .fill(Self.colours[i % Self.colours.count])
-                            .frame(width: i.isMultiple(of: 2) ? 6 : 4.5, height: i.isMultiple(of: 2) ? 6 : 4.5)
-                            .scaleEffect(1 - 0.5 * progress)
-                            .offset(x: cos(angle) * reach, y: sin(angle) * reach + 10 * progress * progress)
-                            .opacity(progress < 1 ? 1 - Double(progress) * Double(progress) : 0)
-                    }
-                }
-            } keyframes: { _ in
-                LinearKeyframe(0, duration: 0.01)
-                CubicKeyframe(1, duration: 0.7)
-            }
-            .allowsHitTesting(false)
-            .accessibilityHidden(true)
     }
 }

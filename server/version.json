@@ -1,6 +1,6 @@
 {
-  "build": 373,
-  "version": "1.0.373",
-  "notes": "Adding a title swaps + for \u2713 cleanly once the menu closes, with a bounce and a confetti burst",
+  "build": 374,
+  "version": "1.0.374",
+  "notes": "The + button is back to its original add animation, with no + and \u2713 overlap after picking a folder",
   "ipa": "com.spotify.client.ipa"
 }
