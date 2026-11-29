@@ -1,6 +1,6 @@
 {
-  "build": 375,
-  "version": "1.0.375",
-  "notes": "Search shows recent and top searches as posters three across, like My List and Downloads",
+  "build": 376,
+  "version": "1.0.376",
+  "notes": "Download button ring no longer gets cut off when pausing or resuming from its menu",
   "ipa": "com.spotify.client.ipa"
 }

@@ -575,7 +575,11 @@ struct DownloadButton: View {
                 Menu {
                     Section(record.statusText) { DownloadActions(record: record) { confirming = true } }
                 } label: {
+                    // The whole tap area: the menu briefly shows its button cut to the label's
+                    // size as it closes, which clipped the ring when the label was just the glyph.
                     DownloadGlyph(record: record)
+                        .frame(width: diameter, height: diameter)
+                        .contentShape(.rect)
                 }
                 .buttonStyle(.plain)
                 .confirmingRemoval(of: record, name: name(record), isPresented: $confirming)
@@ -635,8 +639,10 @@ private struct DownloadGlyph: View {
             case .queued, .preparing:
                 SpinningRing(size: size)
             case .downloading, .paused:
-                Circle().stroke(.white.opacity(0.25), lineWidth: 2.5)
+                // Inset by half the line, so the ring stays inside its frame.
+                Circle().strokeBorder(.white.opacity(0.25), lineWidth: 2.5)
                 Circle()
+                    .inset(by: 1.25)
                     .trim(from: 0, to: max(record?.progress ?? 0, 0.02))
                     .stroke(.white, style: StrokeStyle(lineWidth: 2.5, lineCap: .round))
                     .rotationEffect(.degrees(-90))
@@ -763,6 +769,7 @@ private struct SpinningRing: View {
 
     var body: some View {
         Circle()
+            .inset(by: 1.25)
             .trim(from: 0, to: 0.75)
             .stroke(.white.opacity(0.7), style: StrokeStyle(lineWidth: 2.5, lineCap: .round))
             .frame(width: size, height: size)
