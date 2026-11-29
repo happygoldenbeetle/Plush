@@ -61,12 +61,12 @@ import FoundationNetworking
     static func main() async throws {
         let policy = NetMirrorVerificationPolicy(handshakeHost: "userver.net52.cc")
         for raw in ["https://net52.cc/mobile/home?app=1", "https://userver.net52.cc/?secret=fixture", "about:blank", "about:srcdoc",
-                    "https://net11.cc/", "https://net11.cc/home", "https://net11.cc/verify2", "https://net11.cc/login_192-0-2-1", "https://net11.cc/login-status"] {
+                    "https://net77.cc/", "https://net11.cc/", "https://net11.cc/home", "https://net77.cc/home", "https://net77.cc/verify2", "https://net77.cc/login_192-0-2-1", "https://net77.cc/login-status"] {
             try check(policy.permits(URL(string: raw)!, mainFrame: true), "required verification navigation")
         }
         for raw in ["https://ads.invalid", "https://net52.cc.evil.test/mobile/home", "http://net52.cc/mobile/home",
                     "https://net52.cc:444/mobile/home", "https://user:pass@net52.cc/mobile/home", "tel:123", "https://net52.cc/ad.php",
-                    "https://net11.cc.evil.test/verify2", "http://net11.cc/home", "https://net11.cc/ad.php", "https://net11.cc/login_ad-redirect"] {
+                    "https://net77.cc.evil.test/verify2", "http://net77.cc/home", "https://net77.cc/ad.php", "https://net77.cc/login_ad-redirect"] {
             try check(!policy.permits(URL(string: raw)!, mainFrame: true), "block ads and external application escapes")
         }
         let challenge = URL(string: "https://challenges.cloudflare.com/cdn-cgi/challenge-platform/")!
@@ -75,8 +75,8 @@ import FoundationNetworking
         try check(!NetMirrorVerificationPolicy.validHandshakeHost("userver.net52.cc.evil.test"), "reject misleading handshake hostname")
         try check(!NetMirrorVerificationPolicy.permitsMetadata(URL(string: "https://ads.invalid/mobile/playlist.php")!), "metadata stays on provider origin")
         try check(policy.permits(URL(string: "https://net52.cc/mobile/playlist.php?id=950149")!, mainFrame: true), "quiet JSON parking page")
-        try check(NetMirrorVerificationPolicy.permitsMetadata(URL(string: "https://net11.cc/pv/playlist.php?id=fixture")!), "web catalog API")
-        try check(!NetMirrorVerificationPolicy.permitsMetadata(URL(string: "https://net11.cc/verify2")!), "verification is not a metadata endpoint")
+        try check(NetMirrorVerificationPolicy.permitsMetadata(URL(string: "https://net77.cc/pv/playlist.php?id=fixture")!), "web catalog API")
+        try check(!NetMirrorVerificationPolicy.permitsMetadata(URL(string: "https://net77.cc/verify2")!), "verification is not a metadata endpoint")
         let webCache = Cache(), webServer = Server(site: .web)
         let webData = try candidate(site: .web)
         try check(try JSONDecoder().decode(NetMirrorBrowserSession.self, from: webData).usable(), "web cookie snapshot belongs to its own origin")

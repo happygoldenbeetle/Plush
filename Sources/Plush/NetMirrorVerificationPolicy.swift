@@ -1,17 +1,24 @@
 import Foundation
 
 /// The provider routes iPhone browsers to its web site, while the Android APK stays on mobile.
-/// The web site moved from net77.cc to net11.cc on 2026-11-28.
-enum NetMirrorBrowserSite: String, Sendable {
-    case mobile, web
-    var origin: URL { URL(string: self == .mobile ? "https://net52.cc" : "https://net11.cc")! }
+/// The web site is at net77.cc or net11.cc: since 2026-11-28 the provider sends iPhones to either.
+enum NetMirrorBrowserSite: String, Sendable, CaseIterable {
+    case mobile, web, web11
+    var isWeb: Bool { self != .mobile }
+    var origin: URL {
+        switch self {
+        case .mobile: URL(string: "https://net52.cc")!
+        case .web: URL(string: "https://net77.cc")!
+        case .web11: URL(string: "https://net11.cc")!
+        }
+    }
     var apiPrefix: String { self == .mobile ? "/mobile" : "" }
     var home: URL { URL(string: origin.absoluteString + apiPrefix + "/home" + (self == .mobile ? "?app=1" : ""))! }
     var playlistPath: String { apiPrefix + "/playlist.php" }
     static func matching(_ url: URL) -> Self? {
         guard url.scheme == "https", url.user == nil, url.password == nil,
               url.port == nil || url.port == 443 else { return nil }
-        switch url.host?.lowercased() { case "net52.cc": return .mobile; case "net11.cc": return .web; default: return nil }
+        return allCases.first { $0.origin.host == url.host?.lowercased() }
     }
 }
 
@@ -49,7 +56,7 @@ struct NetMirrorVerificationPolicy: Sendable {
         if permitsExtra(url) { return true }
         if !mainFrame && host == "challenges.cloudflare.com" { return true }
         if host == handshakeHost && Self.validHandshakeHost(host) { return true }
-        if host == NetMirrorBrowserSite.web.origin.host {
+        if NetMirrorBrowserSite.allCases.contains(where: { $0.isWeb && $0.origin.host == host }) {
             if !mainFrame { return true }
             return ["", "/", "/home", "/verify2", "/playlist.php", "/login-status"].contains(url.path) ||
                 url.path.hasPrefix("/cdn-cgi/") ||

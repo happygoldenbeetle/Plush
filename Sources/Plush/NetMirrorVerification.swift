@@ -205,7 +205,7 @@ import Observation
             if Date.now.timeIntervalSince(lastReport) >= 10 {
                 lastReport = .now
                 let names = await view.configuration.websiteDataStore.httpCookieStore.allCookies()
-                    .filter { [NetMirrorBrowserSite.mobile.origin.host, NetMirrorBrowserSite.web.origin.host].contains($0.domain.trimmingCharacters(in: CharacterSet(charactersIn: "."))) }
+                    .filter { NetMirrorBrowserSite.allCases.map(\.origin.host).contains($0.domain.trimmingCharacters(in: CharacterSet(charactersIn: "."))) }
                     .map { "\($0.domain.trimmingCharacters(in: CharacterSet(charactersIn: ".")))/\($0.name)" }.sorted()
                 RemoteLog.info("netmirror", "Verification waiting at \(view.url.map { "\($0.host ?? "?")\($0.path)" } ?? "no page") (\(document?["ready"] ?? "?")); cookies: \(names.isEmpty ? "none" : names.joined(separator: ", "))")
             }
@@ -213,19 +213,20 @@ import Observation
             let documentReady = ["interactive", "complete"].contains(document?["ready"] ?? "")
             // The provider redirects iPhones to its web site. Its web session is issued by the
             // website after the visible check, and must use that origin's API and cookies.
-            if documentReady, document?["origin"] == NetMirrorBrowserSite.web.origin.absoluteString {
+            if documentReady, let origin = document?["origin"].flatMap(URL.init(string:)),
+               let site = NetMirrorBrowserSite.matching(origin), site.isWeb, origin.absoluteString == site.origin.absoluteString {
                 if stage != "iPhone web verification" {
                     stage = "iPhone web verification"
                     message = "Complete NetMirror's iPhone browser check below."
-                    RemoteLog.info("netmirror", "Following provider iPhone redirect to \(NetMirrorBrowserSite.web.origin.host ?? "web site") verification")
+                    RemoteLog.info("netmirror", "Following provider iPhone redirect to \(site.origin.host ?? "web site") verification")
                 }
                 let cookies = await view.configuration.websiteDataStore.httpCookieStore.allCookies()
                 let title = document?["title"] ?? ""
                 if cookies.contains(where: { $0.name == "t_hash_t" && !$0.value.isEmpty &&
-                    $0.domain.trimmingCharacters(in: CharacterSet(charactersIn: ".")) == NetMirrorBrowserSite.web.origin.host &&
+                    $0.domain.trimmingCharacters(in: CharacterSet(charactersIn: ".")) == site.origin.host &&
                     ($0.expiresDate == nil || $0.expiresDate! > .now) }),
                     !title.localizedCaseInsensitiveContains("just a moment") {
-                    try await accept(view, site: .web, ticket: ticket)
+                    try await accept(view, site: site, ticket: ticket)
                     return
                 }
                 try await Task.sleep(for: .seconds(1))
@@ -498,7 +499,7 @@ import Observation
 
     private func locationLabel(_ view: WKWebView) -> String {
         guard let url = view.url else { return "initial page" }
-        if let site = NetMirrorBrowserSite.matching(url) { return site == .web ? "iPhone web site" : "mobile site" }
+        if let site = NetMirrorBrowserSite.matching(url) { return site.isWeb ? "iPhone web site (\(site.origin.host ?? "?"))" : "mobile site" }
         return "verification host"
     }
 

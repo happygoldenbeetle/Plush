@@ -1,6 +1,6 @@
 {
-  "build": 368,
-  "version": "1.0.368",
-  "notes": "NetMirror check follows its move to net11.cc, closes by itself once the session is saved, and Check for Updates keeps Settings open",
+  "build": 369,
+  "version": "1.0.369",
+  "notes": "NetMirror check allows both net77.cc and net11.cc, since NetMirror switches between them",
   "ipa": "com.spotify.client.ipa"
 }
