@@ -241,9 +241,9 @@ enum TabIcon {
     /// The same, outlined, for the "Add to" menu's Library item.
     static let libraryMenu = UIImage(systemName: "rectangle.stack") ?? UIImage()
 
-    /// An SF Symbol on the 32 pt canvas, scaled so its longer side spans 25 pt like the Phosphor
-    /// glyphs beside it (a symbol drawn at its own point size came out a size smaller).
-    private static func symbol(_ name: String, span: CGFloat = 25) -> UIImage {
+    /// An SF Symbol on the 32 pt canvas. The stack's thin rectangles read smaller than the solid
+    /// Phosphor glyphs beside it at the same width, so it spans 28 pt of the canvas, not their 24–26.
+    private static func symbol(_ name: String, span: CGFloat = 28) -> UIImage {
         let configuration = UIImage.SymbolConfiguration(pointSize: 64, weight: .semibold)
         guard let glyph = UIImage(systemName: name, withConfiguration: configuration) else { return UIImage() }
         let side: CGFloat = 32

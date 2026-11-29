@@ -1,6 +1,6 @@
 {
-  "build": 378,
-  "version": "1.0.378",
-  "notes": "Add to Watchlist in the add menus, and a larger Library tab icon",
+  "build": 379,
+  "version": "1.0.379",
+  "notes": "Larger Library tab icon",
   "ipa": "com.spotify.client.ipa"
 }
