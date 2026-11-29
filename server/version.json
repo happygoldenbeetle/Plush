@@ -1,6 +1,6 @@
 {
-  "build": 382,
-  "version": "1.0.382",
-  "notes": "Home hero glow carries on the artwork colours like the details page",
+  "build": 383,
+  "version": "1.0.383",
+  "notes": "Frosted-glass fade into the colours on Home and details",
   "ipa": "com.spotify.client.ipa"
 }

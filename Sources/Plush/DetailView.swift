@@ -144,6 +144,8 @@ struct DetailView: View {
                             .resizable()
                             .scaledToFill()
                             .frame(maxWidth: .infinity, maxHeight: .infinity)
+                            // Frosting over by degrees towards the bottom, into the wash behind.
+                            .overlay { FrostedFade(image: backdrop, from: 0.45, to: 0.92, dimming: 0.2) }
                             .clipped()
                             .overlay(alignment: .top) {
                                 LinearGradient(colors: [.black.opacity(0.5), .clear], startPoint: .top, endPoint: .bottom)

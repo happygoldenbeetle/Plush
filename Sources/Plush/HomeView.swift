@@ -184,9 +184,6 @@ struct HeroCarousel<Hero: HeroContent, Page: View, Actions: View>: View {
     @State private var swiping = false
     /// Width of the soft blend where one title's artwork meets the next.
     private let seam: CGFloat = 50
-    /// Each title's artwork blurred ahead of time, which its lower part turns into on the way
-    /// down to the glow (blurring it live would redraw the blur every frame of a swipe or pull).
-    @State private var frosted: [String: UIImage] = [:]
     /// The hero's width over its height: the part of each artwork on screen, whose bottom edge
     /// the glow carries on from.
     @State private var aspect: CGFloat?
@@ -262,14 +259,6 @@ struct HeroCarousel<Hero: HeroContent, Page: View, Actions: View>: View {
             if let page, page >= pageCount { self.page = max(pageCount - 1, 0) }
         }
         .sensoryFeedback(trigger: page) { _, _ in swiping ? .selection : nil }
-        .task(id: heroes.map(\.id)) {
-            for hero in heroes where frosted[hero.id] == nil {
-                guard let artwork = hero.art.artwork else { continue }
-                let blurred = await Task.detached(priority: .userInitiated) { FrostedArt.blurred(artwork) }.value
-                guard let blurred else { continue }
-                withAnimation(.easeOut(duration: 0.25)) { frosted[hero.id] = blurred }
-            }
-        }
     }
 
     /// The titles' artwork, drawn behind the pager and slid along with it like a carousel. While
@@ -328,26 +317,10 @@ struct HeroCarousel<Hero: HeroContent, Page: View, Actions: View>: View {
                 Image(uiImage: artwork)
                     .resizable()
                     .scaledToFill()
-                    .overlay {
-                        // Sharp down most of the picture, frosting over near the bottom, so the
-                        // artwork melts into the glow instead of ending at a line.
-                        if let blurred = frosted[heroes[index].id] {
-                            Image(uiImage: blurred)
-                                .resizable()
-                                .scaledToFill()
-                                .overlay(Color.black.opacity(0.2))
-                                .mask {
-                                    LinearGradient(stops: [
-                                        // Only where the artwork is already fading
-                                        // out, so the picture itself stays sharp.
-                                        .init(color: .clear, location: 0.8),
-                                        .init(color: .black.opacity(0.5), location: 0.88),
-                                        .init(color: .black, location: 0.96),
-                                    ], startPoint: .top, endPoint: .bottom)
-                                }
-                                .transition(.opacity)
-                        }
-                    }
+                    .frame(width: width, height: height)
+                    // Sharp down most of the picture, then frosting over by degrees on the way down
+                    // to the glow, so there's no line where the blur begins.
+                    .overlay { FrostedFade(image: artwork, from: 0.4, to: 0.86, dimming: 0.2) }
             } else {
                 // A title still on its way.
                 Color.plushCard.shimmer()
@@ -420,23 +393,30 @@ struct PageDots: View {
 enum FrostedArt {
     private static let context = CIContext()
 
-    static func blurred(_ image: UIImage) -> UIImage? {
-        // Blurred small: far cheaper, and the blur hides the lost detail anyway.
+    /// Small copies of `image`, each blurred more than the last, for FrostedFade. Cached, and
+    /// blurred small: far cheaper, and the blur hides the lost detail anyway.
+    static func levels(_ image: UIImage) -> [UIImage] {
+        if let cached = frostings.object(forKey: image) as? [UIImage] { return cached }
         let width: CGFloat = 240
-        let size = CGSize(width: width, height: (image.size.height * width / max(image.size.width, 1)).rounded())
+        let size = CGSize(width: width, height: max((image.size.height * width / max(image.size.width, 1)).rounded(), 1))
         let format = UIGraphicsImageRendererFormat()
         format.scale = 1
         let small = UIGraphicsImageRenderer(size: size, format: format).image { _ in
             image.draw(in: CGRect(origin: .zero, size: size))
         }
-        guard let input = CIImage(image: small) else { return nil }
+        guard let input = CIImage(image: small) else { return [] }
         // Clamped first, so the edges blur into the picture's own colours rather than to clear.
-        let output = input.clampedToExtent().applyingGaussianBlur(sigma: 12).cropped(to: input.extent)
-        return context.createCGImage(output, from: input.extent).map { UIImage(cgImage: $0) }
+        let levels = [1.5, 3.5, 7, 13].compactMap { sigma in
+            context.createCGImage(input.clampedToExtent().applyingGaussianBlur(sigma: sigma).cropped(to: input.extent),
+                                  from: input.extent).map { UIImage(cgImage: $0) }
+        }
+        frostings.setObject(levels as NSArray, forKey: image)
+        return levels
     }
 
     /// NSCache is thread-safe.
     nonisolated(unsafe) private static let glows = NSCache<UIImage, UIImage>()
+    nonisolated(unsafe) private static let frostings = NSCache<UIImage, NSArray>()
     nonisolated(unsafe) private static let washes = NSCache<WashKey, UIImage>()
 
     /// The same artwork can be washed for the details banner and for Home's taller hero.
@@ -483,6 +463,56 @@ enum FrostedArt {
         guard let glow = context.createCGImage(output, from: input.extent).map({ UIImage(cgImage: $0) }) else { return nil }
         glows.setObject(glow, forKey: image)
         return glow
+    }
+}
+
+/// Frosted glass over the lower part of a picture, as in Apple's apps: lightly blurred at `from`
+/// (a fraction of the height), more and more blurred further down, fully frosted by `to`, so the
+/// picture turns into the glow behind it without a visible line where the blur starts. Each
+/// level is a pre-blurred copy fading in a little lower than the one before; blurring live
+/// would redraw the blur every frame of a swipe or pull. Fill the same frame as the picture.
+struct FrostedFade: View {
+    let image: UIImage
+    var from: CGFloat
+    var to: CGFloat
+    /// Darkening reached at `to`, matching the glow's.
+    var dimming: Double = 0
+    @State private var levels: [UIImage] = []
+
+    var body: some View {
+        ZStack {
+            ForEach(levels.indices, id: \.self) { index in
+                Image(uiImage: levels[index])
+                    .resizable()
+                    .scaledToFill()
+                    // Clipped to the frame first, so the ramp runs down what's on screen.
+                    .frame(maxWidth: .infinity, maxHeight: .infinity)
+                    .clipped()
+                    .mask { ramp(index, of: levels.count) }
+            }
+            if !levels.isEmpty, dimming > 0 {
+                Color.black.opacity(dimming).mask { ramp(0, of: 1) }
+            }
+        }
+        .transition(.opacity)
+        .allowsHitTesting(false)
+        .task(id: ObjectIdentifier(image)) {
+            let image = image
+            let made = await Task.detached(priority: .userInitiated) { FrostedArt.levels(image) }.value
+            withAnimation(.easeOut(duration: 0.25)) { levels = made }
+        }
+    }
+
+    /// Level `index` of `count` fades in across its own overlapping stretch of `from`…`to`.
+    private func ramp(_ index: Int, of count: Int) -> some View {
+        let step = (to - from) / CGFloat(count)
+        let start = from + step * CGFloat(index)
+        let end = min(start + step * 2, to)
+        return LinearGradient(stops: [
+            .init(color: .clear, location: start),
+            .init(color: .black.opacity(0.5), location: (start + end) / 2),
+            .init(color: .black, location: end),
+        ], startPoint: .top, endPoint: .bottom)
     }
 }
 
