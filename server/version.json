@@ -1,6 +1,6 @@
 {
-  "build": 372,
-  "version": "1.0.372",
-  "notes": "Detail page genres separated by middle dots; adding to a list folder no longer shows + and \u2713 together",
+  "build": 373,
+  "version": "1.0.373",
+  "notes": "Adding a title swaps + for \u2713 cleanly once the menu closes, with a bounce and a confetti burst",
   "ipa": "com.spotify.client.ipa"
 }
