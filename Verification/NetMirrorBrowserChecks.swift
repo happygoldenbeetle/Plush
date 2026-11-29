@@ -61,7 +61,7 @@ import FoundationNetworking
     static func main() async throws {
         let policy = NetMirrorVerificationPolicy(handshakeHost: "userver.net52.cc")
         for raw in ["https://net52.cc/mobile/home?app=1", "https://userver.net52.cc/?secret=fixture", "about:blank", "about:srcdoc",
-                    "https://net77.cc/", "https://net11.cc/", "https://net11.cc/home", "https://net77.cc/home", "https://net77.cc/verify2", "https://net77.cc/login_192-0-2-1", "https://net77.cc/login-status"] {
+                    "https://net77.cc/", "https://net11.cc/", "https://net11.cc/home", "https://net77.cc/home", "https://net77.cc/verify2", "https://net77.cc/login_192-0-2-1", "https://net11.cc/login_2001:df6:85c0:575:8ca:4591:f7bd:1773", "https://net77.cc/login-status"] {
             try check(policy.permits(URL(string: raw)!, mainFrame: true), "required verification navigation")
         }
         for raw in ["https://ads.invalid", "https://net52.cc.evil.test/mobile/home", "http://net52.cc/mobile/home",
@@ -69,6 +69,15 @@ import FoundationNetworking
                     "https://net77.cc.evil.test/verify2", "http://net77.cc/home", "https://net77.cc/ad.php", "https://net77.cc/login_ad-redirect"] {
             try check(!policy.permits(URL(string: raw)!, mainFrame: true), "block ads and external application escapes")
         }
+        try check(NetMirrorBrowserRoutes.builtIn.valid, "built-in check addresses are well formed")
+        var bad = NetMirrorBrowserRoutes.builtIn; bad.webHosts = ["net77.cc/evil"]
+        try check(!bad.valid && !NetMirrorBrowserRoutes.use(bad), "reject a served address that isn't a plain host")
+        var moved = NetMirrorBrowserRoutes.builtIn; moved.webHosts = ["net99.cc"]
+        try check(NetMirrorBrowserRoutes.use(moved), "take a served list")
+        try check(policy.permits(URL(string: "https://net99.cc/home")!, mainFrame: true) && NetMirrorBrowserSite.matching(URL(string: "https://net99.cc/")!)?.isWeb == true,
+                  "a served address is allowed without a new build")
+        try check(!policy.permits(URL(string: "https://net77.cc/home")!, mainFrame: true), "an address dropped from the list is blocked")
+        NetMirrorBrowserRoutes.use(.builtIn)
         let challenge = URL(string: "https://challenges.cloudflare.com/cdn-cgi/challenge-platform/")!
         try check(policy.permits(challenge, mainFrame: false), "allow real challenge frames")
         try check(!policy.permits(challenge, mainFrame: true), "challenge must remain embedded")

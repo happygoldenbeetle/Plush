@@ -186,6 +186,11 @@ import Observation
     }
 
     private func verify(_ ticket: UUID) async throws {
+        // The addresses NetMirror's check may visit, from the Plush worker (the saved list if it doesn't answer).
+        let fetched = await NetMirrorBrowserRoutes.refresh()
+        let routes = NetMirrorBrowserRoutes.current
+        RemoteLog.info("netmirror", "Check addresses \(fetched ? "from the worker" : "saved, worker unreachable"): \(routes.webHosts.joined(separator: ", "))")
+        try check(ticket)
         let view = try await makeRoot()
         try check(ticket)
         browser = view
@@ -205,7 +210,7 @@ import Observation
             if Date.now.timeIntervalSince(lastReport) >= 10 {
                 lastReport = .now
                 let names = await view.configuration.websiteDataStore.httpCookieStore.allCookies()
-                    .filter { NetMirrorBrowserSite.allCases.map(\.origin.host).contains($0.domain.trimmingCharacters(in: CharacterSet(charactersIn: "."))) }
+                    .filter { NetMirrorBrowserSite.all.map(\.origin.host).contains($0.domain.trimmingCharacters(in: CharacterSet(charactersIn: "."))) }
                     .map { "\($0.domain.trimmingCharacters(in: CharacterSet(charactersIn: ".")))/\($0.name)" }.sorted()
                 RemoteLog.info("netmirror", "Verification waiting at \(view.url.map { "\($0.host ?? "?")\($0.path)" } ?? "no page") (\(document?["ready"] ?? "?")); cookies: \(names.isEmpty ? "none" : names.joined(separator: ", "))")
             }

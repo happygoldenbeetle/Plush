@@ -1,6 +1,6 @@
 {
-  "build": 369,
-  "version": "1.0.369",
-  "notes": "NetMirror check allows both net77.cc and net11.cc, since NetMirror switches between them",
+  "build": 370,
+  "version": "1.0.370",
+  "notes": "NetMirror check accepts the IPv6 sign-in page and gets its allowed addresses from the Plush worker",
   "ipa": "com.spotify.client.ipa"
 }

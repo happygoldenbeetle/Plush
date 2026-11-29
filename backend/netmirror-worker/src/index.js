@@ -131,10 +131,30 @@ export async function maintain(env, options) {
   return prepare(env, options);
 }
 
+// The addresses Plush's in-app NetMirror check may open. Change them without a new app build:
+//   npx wrangler kv key put --binding SESSIONS --remote browser-routes-v1 "$(cat routes.json)"
+// The app checks the shape and keeps its last copy if this is missing or malformed.
+export const BROWSER_ROUTES_KEY = 'browser-routes-v1';
+export const DEFAULT_BROWSER_ROUTES = {
+  webHosts: ['net77.cc', 'net11.cc'],
+  webPaths: ['', '/', '/home', '/verify2', '/playlist.php', '/login-status'],
+  webPathPatterns: ['^/login_[0-9A-Fa-f:.\\-]{3,45}$'],
+  extra: ['https://accounts.google.com/', 'https://accounts.google.com.pk/accounts/',
+    'https://accounts.youtube.com/accounts/', 'https://net52.cc/move.php'],
+};
+
+export async function browserRoutes(env) {
+  const stored = await env.SESSIONS.get(BROWSER_ROUTES_KEY, 'json').catch(() => null);
+  const lists = ['webHosts', 'webPaths', 'webPathPatterns', 'extra'];
+  return stored && lists.every(name => Array.isArray(stored[name]) && stored[name].every(item => typeof item === 'string'))
+    ? Object.fromEntries(lists.map(name => [name, stored[name]])) : DEFAULT_BROWSER_ROUTES;
+}
+
 export default {
   async fetch(request, env) {
     const path = new URL(request.url).pathname;
     if (path === '/health' && request.method === 'GET') return response(200, { ok: true });
+    if (path === '/v1/browser-routes' && request.method === 'GET') return response(200, await browserRoutes(env));
     if (path === '/v1/rebuild' && request.method === 'POST') {
       const { success } = await env.REBUILD_LIMITER.limit({ key: `rebuild:${request.headers.get('CF-Connecting-IP') || 'unknown'}` });
       if (!success) return response(429, { error: 'too-many-requests' });

@@ -165,3 +165,18 @@ test('a handshake behind a Cloudflare check is reported as such', async () => {
     ? new Response('<body data-addhash="fixture"><script>var Qury="token";var Vsite2="userver";</script>')
     : new Response('<title>Just a moment...</title>', { status: 403 }) }), /handshake-unavailable/);
 });
+
+test('browser routes come from KV, falling back to the built-in list', async () => {
+  const { DEFAULT_BROWSER_ROUTES, BROWSER_ROUTES_KEY } = await import('../src/index.js');
+  const ask = env => worker.fetch(new Request('https://worker.test/v1/browser-routes'), env).then(r => r.json());
+  assert.deepEqual(await ask({ SESSIONS: { get: async () => null } }), DEFAULT_BROWSER_ROUTES);
+  assert.deepEqual(await ask({ SESSIONS: { get: async () => ({ webHosts: 3 }) } }), DEFAULT_BROWSER_ROUTES);
+  const stored = { webHosts: ['net99.cc'], webPaths: ['/'], webPathPatterns: [], extra: [], other: 'dropped' };
+  let key;
+  const result = await ask({ SESSIONS: { get: async name => { key = name; return stored; } } });
+  assert.equal(key, BROWSER_ROUTES_KEY);
+  assert.deepEqual(result, { webHosts: ['net99.cc'], webPaths: ['/'], webPathPatterns: [], extra: [] });
+  assert.ok(new RegExp(DEFAULT_BROWSER_ROUTES.webPathPatterns[0]).test('/login_2001:df6:85c0:575:8ca:4591:f7bd:1773'));
+  assert.ok(new RegExp(DEFAULT_BROWSER_ROUTES.webPathPatterns[0]).test('/login_192-0-2-1'));
+  assert.ok(!new RegExp(DEFAULT_BROWSER_ROUTES.webPathPatterns[0]).test('/login_ad-redirect'));
+});

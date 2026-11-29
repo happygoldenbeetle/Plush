@@ -1,24 +1,92 @@
 import Foundation
+#if canImport(FoundationNetworking)
+import FoundationNetworking
+#endif
+
+/// Where NetMirror's iPhone check may go. The Plush worker serves the list (`/v1/browser-routes`),
+/// so a new NetMirror address needs no new build: the app keeps the last copy it got, and falls
+/// back to the built-in one below. Only the iPhone web site and sign-in pages are listed here;
+/// the mobile site (net52.cc) and the check's handshake hosts stay fixed.
+struct NetMirrorBrowserRoutes: Codable, Sendable, Equatable {
+    /// The iPhone web site's addresses (NetMirror sends iPhones to any of them).
+    var webHosts: [String]
+    /// Pages of the web site the check may open, exactly.
+    var webPaths: [String]
+    /// Pages of the web site the check may open, as regular expressions on the path.
+    var webPathPatterns: [String]
+    /// Sign-in pages: each allows its host and every path under its own.
+    var extra: [String]
+
+    static let builtIn = NetMirrorBrowserRoutes(
+        webHosts: ["net77.cc", "net11.cc"],
+        webPaths: ["", "/", "/home", "/verify2", "/playlist.php", "/login-status"],
+        // The address NetMirror saw, as IPv4 (login_192-0-2-1) or IPv6 (login_2001:db8::1).
+        webPathPatterns: [#"^/login_[0-9A-Fa-f:.\-]{3,45}$"#],
+        extra: ["https://accounts.google.com/", "https://accounts.google.com.pk/accounts/",
+                "https://accounts.youtube.com/accounts/", "https://net52.cc/move.php"])
+
+    static let endpoint = URL(string: "https://plush-netmirror-session.plush-abdullah1215x.workers.dev/v1/browser-routes")!
+    private static let savedKey = "NetMirrorBrowserRoutes"
+    private static let lock = NSLock()
+    nonisolated(unsafe) private static var stored: NetMirrorBrowserRoutes = {
+        guard let data = UserDefaults.standard.data(forKey: savedKey),
+              let saved = try? JSONDecoder().decode(NetMirrorBrowserRoutes.self, from: data), saved.valid else { return builtIn }
+        return saved
+    }()
+    static var current: NetMirrorBrowserRoutes { lock.withLock { stored } }
+
+    /// Takes a list only if every address is a plain host and every page an HTTPS URL; keeps it for later launches.
+    @discardableResult static func use(_ routes: NetMirrorBrowserRoutes) -> Bool {
+        guard routes.valid else { return false }
+        lock.withLock { stored = routes }
+        if let data = try? JSONEncoder().encode(routes) { UserDefaults.standard.set(data, forKey: savedKey) }
+        return true
+    }
+
+    /// Gets the worker's list, giving up after `timeout` seconds (the saved one is used meanwhile).
+    static func refresh(timeout: TimeInterval = 4) async -> Bool {
+        var request = URLRequest(url: endpoint, cachePolicy: .reloadIgnoringLocalCacheData, timeoutInterval: timeout)
+        request.setValue("application/json", forHTTPHeaderField: "Accept")
+        guard let (data, response) = try? await URLSession.shared.data(for: request),
+              (response as? HTTPURLResponse)?.statusCode == 200, data.count <= 16 * 1024,
+              let routes = try? JSONDecoder().decode(NetMirrorBrowserRoutes.self, from: data) else { return false }
+        return use(routes)
+    }
+
+    var valid: Bool {
+        let hostShape = #"^[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?(?:\.[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?)+$"#
+        return !webHosts.isEmpty && webHosts.count <= 16 && webPaths.count <= 64 && webPathPatterns.count <= 16 && extra.count <= 32 &&
+            webHosts.allSatisfy { $0.range(of: hostShape, options: .regularExpression) != nil } &&
+            webPaths.allSatisfy { $0.isEmpty || ($0.hasPrefix("/") && $0.count <= 128) } &&
+            webPathPatterns.allSatisfy { $0.hasPrefix("^") && $0.hasSuffix("$") && $0.count <= 200 && (try? NSRegularExpression(pattern: $0)) != nil } &&
+            extra.allSatisfy { URL(string: $0).map { $0.scheme == "https" && $0.host != nil } ?? false }
+    }
+
+    func permitsWebPage(_ path: String) -> Bool {
+        webPaths.contains(path) || webPathPatterns.contains { path.range(of: $0, options: .regularExpression) != nil }
+    }
+}
 
 /// The provider routes iPhone browsers to its web site, while the Android APK stays on mobile.
-/// The web site is at net77.cc or net11.cc: since 2026-11-28 the provider sends iPhones to either.
-enum NetMirrorBrowserSite: String, Sendable, CaseIterable {
-    case mobile, web, web11
-    var isWeb: Bool { self != .mobile }
-    var origin: URL {
-        switch self {
-        case .mobile: URL(string: "https://net52.cc")!
-        case .web: URL(string: "https://net77.cc")!
-        case .web11: URL(string: "https://net11.cc")!
-        }
+/// The web site's addresses come from `NetMirrorBrowserRoutes`.
+struct NetMirrorBrowserSite: Sendable, Hashable {
+    let origin: URL
+    static let mobile = NetMirrorBrowserSite(origin: URL(string: "https://net52.cc")!)
+    /// The first iPhone web address, for the checks.
+    static let web = NetMirrorBrowserSite(origin: URL(string: "https://net77.cc")!)
+    /// The mobile site and every iPhone web address in the current list.
+    static var all: [NetMirrorBrowserSite] {
+        [.mobile] + NetMirrorBrowserRoutes.current.webHosts.compactMap { URL(string: "https://" + $0) }
+            .map(NetMirrorBrowserSite.init(origin:)).filter { $0 != .mobile }
     }
+    var isWeb: Bool { self != .mobile }
     var apiPrefix: String { self == .mobile ? "/mobile" : "" }
     var home: URL { URL(string: origin.absoluteString + apiPrefix + "/home" + (self == .mobile ? "?app=1" : ""))! }
     var playlistPath: String { apiPrefix + "/playlist.php" }
     static func matching(_ url: URL) -> Self? {
         guard url.scheme == "https", url.user == nil, url.password == nil,
-              url.port == nil || url.port == 443 else { return nil }
-        return allCases.first { $0.origin.host == url.host?.lowercased() }
+              url.port == nil || url.port == 443, let host = url.host?.lowercased() else { return nil }
+        return all.first { $0.origin.host == host }
     }
 }
 
@@ -26,18 +94,13 @@ enum NetMirrorBrowserSite: String, Sendable, CaseIterable {
 struct NetMirrorVerificationPolicy: Sendable {
     static let origin = URL(string: "https://net52.cc")!
     var handshakeHost: String?
-    /// NetMirror's Google sign-in, found by logging what it was blocked on: each allows its host
-    /// and every path under its own. They only add pages, never lift the rules below.
-    var extra: [URL] = [
-        "https://accounts.google.com/",
-        "https://accounts.google.com.pk/accounts/",
-        "https://accounts.youtube.com/accounts/",
-        "https://net52.cc/move.php",
-    ].compactMap(URL.init(string:))
+    /// Sign-in pages found by logging what the check was blocked on; nil uses the current list.
+    /// They only add pages, never lift the rules below.
+    var extra: [URL]? = nil
 
     func permitsExtra(_ url: URL) -> Bool {
         guard url.scheme == "https", let host = url.host?.lowercased() else { return false }
-        return extra.contains { page in
+        return (extra ?? NetMirrorBrowserRoutes.current.extra.compactMap(URL.init(string:))).contains { page in
             page.scheme == "https" && page.host?.lowercased() == host && url.path.hasPrefix(page.path)
         }
     }
@@ -56,11 +119,9 @@ struct NetMirrorVerificationPolicy: Sendable {
         if permitsExtra(url) { return true }
         if !mainFrame && host == "challenges.cloudflare.com" { return true }
         if host == handshakeHost && Self.validHandshakeHost(host) { return true }
-        if NetMirrorBrowserSite.allCases.contains(where: { $0.isWeb && $0.origin.host == host }) {
+        if let site = NetMirrorBrowserSite.matching(url), site.isWeb {
             if !mainFrame { return true }
-            return ["", "/", "/home", "/verify2", "/playlist.php", "/login-status"].contains(url.path) ||
-                url.path.hasPrefix("/cdn-cgi/") ||
-                url.path.range(of: #"^/login_[0-9]{1,3}(?:-[0-9]{1,3}){3}$"#, options: .regularExpression) != nil
+            return url.path.hasPrefix("/cdn-cgi/") || NetMirrorBrowserRoutes.current.permitsWebPage(url.path)
         }
         guard host == Self.origin.host else { return false }
         if !mainFrame { return true }
