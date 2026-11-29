@@ -1,6 +1,6 @@
 {
-  "build": 371,
-  "version": "1.0.371",
-  "notes": "Detail page: larger centred logo, centred details under it, and the cover blending into the page",
+  "build": 372,
+  "version": "1.0.372",
+  "notes": "Detail page genres separated by middle dots; adding to a list folder no longer shows + and \u2713 together",
   "ipa": "com.spotify.client.ipa"
 }

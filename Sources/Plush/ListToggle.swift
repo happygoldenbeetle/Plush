@@ -47,11 +47,11 @@ struct ListToggle<Label: View>: View {
             Menu {
                 Section("Add to") {
                     // The bookmark of the My List tab.
-                    Button { withAnimation { myList.add(item) }; changed() } label: {
+                    Button { afterMenuCloses { myList.add(item) } } label: {
                         SwiftUI.Label { Text("List") } icon: { Image(uiImage: TabIcon.myListMenu).renderingMode(.template) }
                     }
                     ForEach(myList.folders) { folder in
-                        Button(folder.name, systemImage: "folder") { withAnimation { myList.add(item, to: folder.id) }; changed() }
+                        Button(folder.name, systemImage: "folder") { afterMenuCloses { myList.add(item, to: folder.id) } }
                     }
                 }
             } label: { label() }
@@ -59,6 +59,16 @@ struct ListToggle<Label: View>: View {
             .tint(.white)
         } else {
             Button { myList.toggle(item); changed() } label: { label() }
+        }
+    }
+
+    /// Saving swaps this menu for a plain ✓ button. Done while the menu was still shrinking back
+    /// into its button, both showed for a moment (+ and ✓ on top of each other), so it waits for that.
+    private func afterMenuCloses(_ save: @escaping @MainActor () -> Void) {
+        Task { @MainActor in
+            try? await Task.sleep(for: .milliseconds(350))
+            withAnimation { save() }
+            changed()
         }
     }
 }

@@ -216,7 +216,7 @@ struct DetailView: View {
             .loadsIMDbRating(for: item)
             DotLine {
                 if let length = details?.lengthText { Text(length) }
-                if let genres = details?.genres, !genres.isEmpty { Text(genres.prefix(3).joined(separator: ", ")) }
+                ForEach(details?.genres.prefix(3) ?? [], id: \.self) { Text($0) }
             }
         }
         .font(.subheadline)
@@ -598,7 +598,7 @@ private struct EpisodeRow: View {
     }
 }
 
-/// Views in a row with a faint dot between each, centred; a row with nothing in it takes no space.
+/// Views in a row with a middle dot between each (as under Home's logo), centred; a row with nothing in it takes no space.
 private struct DotLine<Content: View>: View {
     @ViewBuilder let content: Content
     var body: some View {
@@ -606,7 +606,7 @@ private struct DotLine<Content: View>: View {
             if !parts.isEmpty {
                 HStack(spacing: 7) {
                     ForEach(Array(parts.enumerated()), id: \.element.id) { index, part in
-                        if index > 0 { Text("•").foregroundStyle(.white.opacity(0.4)) }
+                        if index > 0 { Text("·").foregroundStyle(.white.opacity(0.5)) }
                         part
                     }
                 }
