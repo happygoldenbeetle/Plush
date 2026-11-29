@@ -1,6 +1,6 @@
 {
-  "build": 386,
-  "version": "1.0.386",
-  "notes": "Details banner back to wide, with more of it sharp",
+  "build": 387,
+  "version": "1.0.387",
+  "notes": "Cast moved below the episodes",
   "ipa": "com.spotify.client.ipa"
 }

@@ -60,8 +60,8 @@ struct DetailView: View {
                 .padding(.horizontal)
 
                 if let details {
-                    if !details.cast.isEmpty || !details.creators.isEmpty { castRow(details) }
                     if item.mediaType == .tv, !details.seasons.isEmpty { seasonSection(details) }
+                    if !details.cast.isEmpty || !details.creators.isEmpty { castRow(details) }
                     if !details.similar.isEmpty { moreLikeThis(details.similar) }
                 } else if let loadError {
                     ErrorState(message: loadError) { await load() }
