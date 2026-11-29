@@ -1,6 +1,6 @@
 {
-  "build": 380,
-  "version": "1.0.380",
-  "notes": "Slightly larger Library tab icon",
+  "build": 381,
+  "version": "1.0.381",
+  "notes": "Library tab icon matches the Downloads arrow height",
   "ipa": "com.spotify.client.ipa"
 }
