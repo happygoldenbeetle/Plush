@@ -187,6 +187,9 @@ struct HeroCarousel<Hero: HeroContent, Page: View, Actions: View>: View {
     /// Each title's artwork blurred ahead of time, which its lower part turns into on the way
     /// down to the glow (blurring it live would redraw the blur every frame of a swipe or pull).
     @State private var frosted: [String: UIImage] = [:]
+    /// The hero's width over its height: the part of each artwork on screen, whose bottom edge
+    /// the glow carries on from.
+    @State private var aspect: CGFloat?
 
     /// One page per title, counting the ones still on their way.
     private var pageCount: Int {
@@ -228,6 +231,9 @@ struct HeroCarousel<Hero: HeroContent, Page: View, Actions: View>: View {
         }
         .frame(maxWidth: .infinity)
         .containerRelativeFrame(.vertical) { height, _ in height * 0.72 }
+        .onGeometryChange(for: CGFloat?.self) { geo in
+            geo.size.height > 0 ? (geo.size.width / geo.size.height * 100).rounded() / 100 : nil
+        } action: { aspect = $0 }
         .background {
             if heroes.isEmpty && loading {
                 // While the artwork and logo download: a grey shimmering backdrop, with the title's
@@ -245,7 +251,7 @@ struct HeroCarousel<Hero: HeroContent, Page: View, Actions: View>: View {
             }
         }
         .background {
-            AmbientGlow(image: current?.art.artwork ?? heroes.first?.art.artwork ?? glow, dimming: 0.2, long: true)
+            AmbientGlow(image: current?.art.artwork ?? heroes.first?.art.artwork ?? glow, dimming: 0.2, long: true, aspect: aspect)
                 .id(current?.id)
                 .transition(.opacity)
         }
@@ -431,19 +437,32 @@ enum FrostedArt {
 
     /// NSCache is thread-safe.
     nonisolated(unsafe) private static let glows = NSCache<UIImage, UIImage>()
-    nonisolated(unsafe) private static let washes = NSCache<UIImage, UIImage>()
+    nonisolated(unsafe) private static let washes = NSCache<WashKey, UIImage>()
+
+    /// The same artwork can be washed for the details banner and for Home's taller hero.
+    private final class WashKey: NSObject {
+        let image: UIImage
+        let aspect: CGFloat
+        init(_ image: UIImage, _ aspect: CGFloat) { self.image = image; self.aspect = aspect }
+        override var hash: Int { image.hash ^ aspect.hashValue }
+        override func isEqual(_ other: Any?) -> Bool {
+            guard let other = other as? WashKey else { return false }
+            return other.image === image && other.aspect == aspect
+        }
+    }
 
     /// The bottom strip of the part of `image` a banner of `aspect` (width / height) shows, fully
     /// blurred: stretched under the banner, its colours carry on down from the picture's lower edge.
     static func wash(_ image: UIImage, aspect: CGFloat) -> UIImage? {
-        if let cached = washes.object(forKey: image) { return cached }
+        let key = WashKey(image, aspect)
+        if let cached = washes.object(forKey: key) { return cached }
         guard let cg = image.cgImage else { return nil }
         let width = CGFloat(cg.width), height = CGFloat(cg.height)
         let shown = min(width, height * aspect)
         let band = max(1, (height * 0.28).rounded())
         guard let strip = cg.cropping(to: CGRect(x: ((width - shown) / 2).rounded(), y: height - band, width: shown.rounded(), height: band)),
               let wash = glow(UIImage(cgImage: strip)) else { return nil }
-        washes.setObject(wash, forKey: image)
+        washes.setObject(wash, forKey: key)
         return wash
     }
 
@@ -635,6 +654,10 @@ struct AmbientGlow: View {
     /// Home's: stronger, at full strength through the hero, and fading over the rows below it
     /// rather than inside the hero (where it had all but gone by the hero's bottom).
     var long = false
+    /// Given the shown part's shape (width over height), the glow is the details page's wash:
+    /// the bottom strip of what's on screen, blurred and stretched, so it carries on the colours
+    /// at the artwork's lower edge instead of averaging the whole picture into one colour.
+    var aspect: CGFloat? = nil
     private let overscroll: CGFloat = 800
     /// How far the glow keeps fading below the hero, behind the first row.
     private var tail: CGFloat { long ? 600 : 320 }
@@ -660,7 +683,9 @@ struct AmbientGlow: View {
 
     var body: some View {
         Group {
-            if let glow = image.flatMap(FrostedArt.glow) {
+            if let aspect, let wash = image.flatMap({ FrostedArt.wash($0, aspect: aspect) }) {
+                Image(uiImage: wash).resizable().interpolation(.high)
+            } else if let glow = image.flatMap(FrostedArt.glow) {
                 Image(uiImage: glow).resizable().interpolation(.high).scaledToFill()
             } else {
                 Color.clear

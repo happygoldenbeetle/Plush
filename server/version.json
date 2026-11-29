@@ -1,6 +1,6 @@
 {
-  "build": 381,
-  "version": "1.0.381",
-  "notes": "Library tab icon matches the Downloads arrow height",
+  "build": 382,
+  "version": "1.0.382",
+  "notes": "Home hero glow carries on the artwork colours like the details page",
   "ipa": "com.spotify.client.ipa"
 }
