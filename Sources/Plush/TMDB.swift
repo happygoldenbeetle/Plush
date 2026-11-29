@@ -243,7 +243,8 @@ enum TMDB {
         let raw: RawImages = try await get("/\(item.mediaType.rawValue)/\(item.tmdbID)/images", ["language": ""])
         let textless = (raw.posters ?? []).filter { $0.iso6391 == nil }
         let poster = textless.max { ($0.voteAverage ?? 0, $0.width ?? 0) < ($1.voteAverage ?? 0, $1.width ?? 0) }
-        return (LogoChoice.known(for: item) ?? LogoChoice.remember(bestLogo(raw), for: item), poster?.filePath)
+        return (LogoChoice.known(for: item) ?? LogoChoice.remember(bestLogo(raw), for: item),
+                PosterChoice.remember(poster?.filePath, for: item))
     }
 
     static var todayISO: String {
@@ -542,6 +543,26 @@ enum LogoChoice {
     static func remember(id: String, _ logo: LogoArt?) {
         picks.withLock { picks in
             if picks[id] == nil { picks[id] = .some(logo) }
+        }
+    }
+}
+
+/// The textless portrait poster chosen for each title's tall artwork (Home's hero and the details
+/// page), so both show the same one.
+enum PosterChoice {
+    private static let picks = OSAllocatedUnfairLock<[String: String?]>(initialState: [:])
+
+    /// The poster already chosen (`.some(nil)` means the title has none), or nil if not looked up yet.
+    static func known(for item: MediaItem) -> String?? {
+        picks.withLock { $0[item.id] }
+    }
+
+    /// Keeps the first choice made for a title and returns whichever one stands.
+    static func remember(_ path: String?, for item: MediaItem) -> String? {
+        picks.withLock { picks in
+            if let existing = picks[item.id] { return existing }
+            picks[item.id] = path
+            return path
         }
     }
 }

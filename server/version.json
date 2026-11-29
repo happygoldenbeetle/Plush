@@ -1,6 +1,6 @@
 {
-  "build": 384,
-  "version": "1.0.384",
-  "notes": "Covers show taller: the fade and frosting start lower",
+  "build": 385,
+  "version": "1.0.385",
+  "notes": "Details page uses the tall poster banner like Home",
   "ipa": "com.spotify.client.ipa"
 }
