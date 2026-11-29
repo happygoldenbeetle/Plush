@@ -1,6 +1,6 @@
 {
-  "build": 374,
-  "version": "1.0.374",
-  "notes": "The + button is back to its original add animation, with no + and \u2713 overlap after picking a folder",
+  "build": 375,
+  "version": "1.0.375",
+  "notes": "Search shows recent and top searches as posters three across, like My List and Downloads",
   "ipa": "com.spotify.client.ipa"
 }

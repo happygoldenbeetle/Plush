@@ -14,7 +14,7 @@ struct SearchView: View {
     @State private var error: String?
     @State private var recents = RecentSearches.shared
 
-    private let columns = Array(repeating: GridItem(.flexible(), spacing: 8), count: 3)
+    private let columns = Array(repeating: GridItem(.flexible(), spacing: 8, alignment: .top), count: 3)
 
     var body: some View {
         NavigationStack(path: $path) {
@@ -86,22 +86,12 @@ struct SearchView: View {
 
     private var trimmedQuery: String { query.trimmingCharacters(in: .whitespaces) }
 
-    /// Recent and top searches. A list rather than a scroll view so recents can be swiped away;
-    /// every row holds for the title's preview and menu, as cards do elsewhere.
+    /// Recent and top searches as posters three across, like My List and Downloads, each under its
+    /// heading. Every poster holds for the title's preview and menu; recents can be removed there.
     private var suggestions: some View {
-        List {
-            if !recents.items.isEmpty {
-                Section {
-                    ForEach(recents.items) { item in
-                        HoldMenuCard(item: item, remove: { recents.remove(item) }) { titleRow(item) }
-                            .swipeActions {
-                                Button("Remove", systemImage: "trash", role: .destructive) {
-                                    withAnimation(.smooth) { recents.remove(item) }
-                                }
-                            }
-                    }
-                    .searchRowStyle()
-                } header: {
+        ScrollView {
+            VStack(alignment: .leading, spacing: 8) {
+                if !recents.items.isEmpty {
                     HStack(alignment: .firstTextBaseline) {
                         SuggestionHeader(title: "Recent Searches")
                         Spacer()
@@ -112,57 +102,32 @@ struct SearchView: View {
                         .foregroundStyle(.white)
                         .buttonStyle(.plain)
                     }
-                    .listRowInsets(EdgeInsets(top: 0, leading: 16, bottom: 4, trailing: 16))
-                }
-                .environment(\.openTitle) { open($0, remember: true) }
-            }
-            Section {
-                if topSearches.isEmpty {
-                    ForEach(0..<8, id: \.self) { _ in
-                        HStack(spacing: 12) {
-                            SkeletonBlock(width: 130, height: 73)
-                            VStack(alignment: .leading, spacing: 8) {
-                                SkeletonBlock(width: 140, height: 14, radius: 7)
-                                SkeletonBlock(width: 90, height: 10, radius: 5)
-                            }
-                            Spacer()
+                    LazyVGrid(columns: columns, spacing: 8) {
+                        ForEach(recents.items) { item in
+                            HoldMenuCard(item: item, remove: { withAnimation(.smooth) { recents.remove(item) } }) { GridPoster(item: item) }
                         }
                     }
-                    .searchRowStyle()
+                    .environment(\.openTitle) { open($0, remember: true) }
                 }
-                ForEach(topSearches) { item in
-                    HoldMenuCard(item: item) { titleRow(item) }
-                }
-                .searchRowStyle()
-            } header: {
                 SuggestionHeader(title: "Top Searches")
-                    .listRowInsets(EdgeInsets(top: recents.items.isEmpty ? 0 : 20, leading: 16, bottom: 4, trailing: 16))
+                    .padding(.top, recents.items.isEmpty ? 0 : 14)
+                LazyVGrid(columns: columns, spacing: 8) {
+                    if topSearches.isEmpty {
+                        ForEach(0..<9, id: \.self) { _ in
+                            Color.clear
+                                .aspectRatio(2 / 3, contentMode: .fit)
+                                .overlay { SkeletonBlock(radius: 8) }
+                        }
+                    }
+                    ForEach(topSearches) { item in
+                        HoldMenuCard(item: item) { GridPoster(item: item) }
+                    }
+                }
+                .environment(\.openTitle) { open($0, remember: false) }
             }
-            .environment(\.openTitle) { open($0, remember: false) }
+            .padding(.horizontal)
+            .padding(.bottom, 24)
         }
-        .listStyle(.plain)
-        .scrollContentBackground(.hidden)
-        // The first heading sits just under the search field.
-        .environment(\.defaultMinListHeaderHeight, 0)
-        .contentMargins(.top, 0, for: .scrollContent)
-    }
-
-    private func titleRow(_ item: MediaItem) -> some View {
-        HStack(spacing: 12) {
-            // Cover and logo appear together, as on Downloads.
-            ReleaseCover(item: item, logoWidth: 72, logoHeight: 24, inset: 7, radius: 6, titleFallback: false)
-                .frame(width: 130, height: 73)
-            VStack(alignment: .leading, spacing: 4) {
-                Text(item.title)
-                    .font(.subheadline.weight(.semibold))
-                    .foregroundStyle(.white)
-                    .lineLimit(2)
-                MetadataLine(parts: [item.year, item.mediaType.label].compactMap { $0 })
-                    .font(.caption)
-            }
-            Spacer(minLength: 0)
-        }
-        .contentShape(.rect)
     }
 
     /// Opens a title; ones picked from search results (or the recents) go to the top of the recents.
@@ -201,7 +166,7 @@ struct SearchView: View {
 
     private func loadTopSearches() async {
         guard topSearches.isEmpty else { return }
-        topSearches = (try? await TMDB.list("/trending/all/day")) ?? []
+        topSearches = ((try? await TMDB.list("/trending/all/day")) ?? []).filter { $0.posterPath != nil }
     }
 }
 
@@ -213,15 +178,6 @@ private struct SuggestionHeader: View {
             .font(.title3.bold())
             .foregroundStyle(.white)
             .textCase(nil)
-    }
-}
-
-extension View {
-    /// Rows sit straight on the page background, without separators.
-    fileprivate func searchRowStyle() -> some View {
-        listRowBackground(Color.clear)
-            .listRowSeparator(.hidden)
-            .listRowInsets(EdgeInsets(top: 3, leading: 16, bottom: 3, trailing: 16))
     }
 }
 
