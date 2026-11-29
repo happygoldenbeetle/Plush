@@ -66,7 +66,7 @@ struct MyListView: View {
             }
             .background(Color.plushBackground)
             .scrollEdgeEffectStyle(.soft, for: .all)
-            .pageTitle("My List")
+            .pageTitle("Library")
             .toolbar {
                 if tab == .watchlist {
                     ToolbarItem(placement: .topBarTrailing) {
@@ -243,7 +243,7 @@ struct MyListView: View {
     private var empty: some View {
         switch tab {
         // The same bookmark as the My List tab in the tab bar.
-        case .watchlist: emptyState("Nothing to watch yet", Image(uiImage: TabIcon.myList).renderingMode(.template))
+        case .watchlist: emptyState("Nothing to watch yet", Image(uiImage: TabIcon.library).renderingMode(.template))
         case .watched: emptyState("Nothing watched yet", Image(systemName: "checkmark.circle"))
         }
     }
@@ -336,7 +336,7 @@ struct FolderView: View {
         .overlay {
             if items.isEmpty {
                 ContentUnavailableView("Empty Folder", systemImage: "folder",
-                                       description: Text("Hold on empty space in My List and drag titles onto this folder."))
+                                       description: Text("Hold on empty space in Library and drag titles onto this folder."))
                     .allowsHitTesting(false)
             }
         }

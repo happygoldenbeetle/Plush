@@ -155,7 +155,7 @@ struct RootView: View {
         TabView(selection: tabSelection) {
             Tab(value: .home) { HomeView(showSettings: $showSettings, reselected: homeReselected, cardPlayback: $cardPlayback) } label: { tabLabel("Home", image: Image(uiImage: TabIcon.home)) }
             Tab(value: .assistant) { AssistantView() } label: { tabLabel("Plushie", image: Image(uiImage: TabIcon.assistant)) }
-            Tab(value: .myList) { MyListView() } label: { tabLabel("My List", image: Image(uiImage: TabIcon.myList)) }
+            Tab(value: .myList) { MyListView() } label: { tabLabel("Library", image: Image(uiImage: TabIcon.library)) }
             Tab(value: .downloads) { DownloadsView() } label: { tabLabel("Downloads", image: Image(uiImage: TabIcon.downloads)) }
                 // How many are still on their way.
                 .badge(DownloadManager.shared.records.filter(\.isActive).count)
@@ -236,11 +236,23 @@ enum TabIcon {
     /// Phosphor's bold magnifying-glass (MIT licence); the filled one has a solid lens.
     static let search = make(#"<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 256 256"><path fill="black" d="M232.49,215.51,185,168a92.12,92.12,0,1,0-17,17l47.53,47.54a12,12,0,0,0,17-17ZM44,112a68,68,0,1,1,68,68A68.07,68.07,0,0,1,44,112Z"/></svg>"#)
 
-    /// Phosphor's filled bookmark-simple (MIT licence).
-    static let myList = make(bookmark)
-    /// The same bookmark, outlined (Phosphor's regular weight), at the size of a menu item's symbol.
-    static let myListMenu = make(#"<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 256 256"><path fill="black" d="M184,32H72A16,16,0,0,0,56,48V224a8,8,0,0,0,12.24,6.78L128,193.43l59.77,37.35A8,8,0,0,0,200,224V48A16,16,0,0,0,184,32Zm0,177.57-51.77-32.35a8,8,0,0,0-8.48,0L72,209.57V48H184Z"/></svg>"#, size: 24)
-    private static let bookmark = #"<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 256 256"><path fill="black" d="M184,32H72A16,16,0,0,0,56,48V224a8,8,0,0,0,12.24,6.78L128,193.43l59.77,37.35A8,8,0,0,0,200,224V48A16,16,0,0,0,184,32Z"/></svg>"#
+    /// The Library tab: SF's stacked rectangles, drawn on the same canvas as the icons beside it.
+    static let library = symbol("rectangle.stack.fill")
+    /// The same, outlined, for the "Add to" menu's Library item.
+    static let libraryMenu = UIImage(systemName: "rectangle.stack") ?? UIImage()
+
+    /// An SF Symbol on the 32 pt canvas, at about the size of the Phosphor glyphs beside it.
+    private static func symbol(_ name: String, pointSize: CGFloat = 20) -> UIImage {
+        let configuration = UIImage.SymbolConfiguration(pointSize: pointSize, weight: .semibold)
+        guard let glyph = UIImage(systemName: name, withConfiguration: configuration) else { return UIImage() }
+        let side: CGFloat = 32
+        let image = UIGraphicsImageRenderer(size: CGSize(width: side, height: side)).image { _ in
+            glyph.withTintColor(.black, renderingMode: .alwaysOriginal)
+                .draw(in: CGRect(x: (side - glyph.size.width) / 2, y: (side - glyph.size.height) / 2,
+                                 width: glyph.size.width, height: glyph.size.height))
+        }
+        return image.withRenderingMode(.alwaysTemplate)
+    }
 
     /// 32 pt canvas; the glyph fills about 24 pt of it, matching the SF Symbols beside it.
     private static func make(_ svg: String, size: CGFloat = 32) -> UIImage {

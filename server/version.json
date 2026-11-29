@@ -1,6 +1,6 @@
 {
-  "build": 376,
-  "version": "1.0.376",
-  "notes": "Download button ring no longer gets cut off when pausing or resuming from its menu",
+  "build": 377,
+  "version": "1.0.377",
+  "notes": "My List is now Library, with a stacked-rectangles tab icon",
   "ipa": "com.spotify.client.ipa"
 }

@@ -20,7 +20,7 @@ final class QuickActions {
     static func install() {
         UIApplication.shared.shortcutItems = [
             item(.search, "Search", symbol: "magnifyingglass"),
-            item(.myList, "My List", symbol: "bookmark"),
+            item(.myList, "Library", symbol: "rectangle.stack"),
             item(.downloads, "Downloads", symbol: "arrow.down.circle"),
             UIApplicationShortcutItem(type: clearCacheType, localizedTitle: "Clear Cache", localizedSubtitle: nil,
                                       icon: UIApplicationShortcutIcon(systemImageName: "trash")),

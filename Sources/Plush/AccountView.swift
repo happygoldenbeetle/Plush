@@ -14,7 +14,7 @@ struct AccountSection: View {
                     .confirmationDialog("Sign out?", isPresented: $confirmingSignOut, titleVisibility: .visible) {
                         Button("Sign Out", role: .destructive) { account.signOut() }
                     } message: {
-                        Text("My List and Continue Watching stay on this phone but stop syncing.")
+                        Text("Library and Continue Watching stay on this phone but stop syncing.")
                     }
             } else {
                 NavigationLink {

@@ -12,13 +12,13 @@ extension MyList {
     /// offering the List itself and each folder. A saved title offers Remove from My List.
     func menuElement(for item: MediaItem, changed: @escaping @MainActor () -> Void = {}) -> UIMenuElement {
         if contains(item) {
-            return UIAction(title: "Remove from My List", image: UIImage(systemName: "minus.circle")) { [weak self] _ in
+            return UIAction(title: "Remove from Library", image: UIImage(systemName: "minus.circle")) { [weak self] _ in
                 withAnimation { self?.toggle(item) }
                 changed()
             }
         }
-        let list = UIAction(title: folders.isEmpty ? "Add to My List" : "List",
-                            image: folders.isEmpty ? UIImage(systemName: "plus") : TabIcon.myListMenu) { [weak self] _ in
+        let list = UIAction(title: folders.isEmpty ? "Add to Library" : "Library",
+                            image: folders.isEmpty ? UIImage(systemName: "plus") : TabIcon.libraryMenu) { [weak self] _ in
             withAnimation { self?.add(item) }
             changed()
         }
@@ -50,9 +50,9 @@ struct ListToggle<Label: View>: View {
         ZStack {
             Menu {
                 Section("Add to") {
-                    // The bookmark of the My List tab.
+                    // The stack icon of the Library tab.
                     Button { afterMenuCloses { myList.add(item) } } label: {
-                        SwiftUI.Label { Text("List") } icon: { Image(uiImage: TabIcon.myListMenu).renderingMode(.template) }
+                        SwiftUI.Label { Text("Library") } icon: { Image(uiImage: TabIcon.libraryMenu).renderingMode(.template) }
                     }
                     ForEach(myList.folders) { folder in
                         Button(folder.name, systemImage: "folder") { afterMenuCloses { myList.add(item, to: folder.id) } }

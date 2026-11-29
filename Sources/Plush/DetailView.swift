@@ -282,7 +282,7 @@ struct DetailView: View {
             }
             .buttonStyle(.plain)
             .glassEffect(.regular.interactive(), in: .circle)
-            .accessibilityLabel(myList.contains(shown) ? "Remove from My List" : "Add to My List")
+            .accessibilityLabel(myList.contains(shown) ? "Remove from Library" : "Add to Library")
             .sensoryFeedback(.success, trigger: listTaps)
         }
         .foregroundStyle(.white)

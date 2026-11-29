@@ -56,7 +56,7 @@ final class AssistantSession {
         guard !items.isEmpty else { return }
         let name = folder.trimmingCharacters(in: .whitespacesAndNewlines)
         myList.addFromAssistant(items, folder: name)
-        let place = name.isEmpty ? "My List" : name
+        let place = name.isEmpty ? "Library" : name
         RemoteLog.info("Assistant", "Added \(items.count) titles to \(name.isEmpty ? "the Watchlist" : "folder \(name)")")
         update(id, .added(proposal, count: items.count, place: place))
     }
@@ -402,7 +402,7 @@ private struct ProposalView: View {
     private var addLabel: String {
         let count = chosen.count
         let place = folder.trimmingCharacters(in: .whitespaces)
-        return "Add \(count) \(count == 1 ? "Title" : "Titles") to \(place.isEmpty ? "My List" : place)"
+        return "Add \(count) \(count == 1 ? "Title" : "Titles") to \(place.isEmpty ? "Library" : place)"
     }
 
     private func row(_ entry: Proposal.Entry) -> some View {
@@ -448,7 +448,7 @@ private struct ProposalView: View {
 
     private func note(_ entry: Proposal.Entry) -> String? {
         if myList.isWatched(entry.item) { return "Watched" }
-        if myList.contains(entry.item) { return "Already on My List" }
+        if myList.contains(entry.item) { return "Already on Library" }
         if entry.isUpcoming { return entry.date.map { "Not out yet (\($0))" } ?? "No release date yet" }
         return nil
     }

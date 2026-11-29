@@ -69,7 +69,7 @@ enum Assistant {
         }
         if plan.isChat {
             await RemoteLog.info("Assistant", "Chat reply", details: "model \(model), \(Int(Date().timeIntervalSince(started)))s")
-            return .reply(clean(plan.reply ?? "Hi! Tell me what you'd like to add to My List.", emojiAllowed: emojiAllowed))
+            return .reply(clean(plan.reply ?? "Hi! Tell me what you'd like to add to your Library.", emojiAllowed: emojiAllowed))
         }
 
         var references: [Wikipedia.Page] = []
@@ -191,7 +191,7 @@ enum Assistant {
         - "chat": a greeting, a question, thanks, or anything that isn't asking to add titles. Put your \
         answer in "reply": friendly, short, plain text. If they ask what you can do, say you can add \
         single titles or whole franchises in release order, into a folder if they like.
-        - "titles": they want titles added to My List (or the earlier list changed). Then:
+        - "titles": they want titles added to their Library (or the earlier list changed). Then:
           "wikipedia": up to 3 English Wikipedia pages to read so the list is accurate and up to date \
         (recent and upcoming releases especially), or [] when they name specific well-known titles.
           "reading" and "picking": two status lines shown while you work, first while reading those \

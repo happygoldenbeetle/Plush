@@ -118,7 +118,7 @@ private struct ReleaseCard: View {
                 }
                 .buttonStyle(.plain)
                 .glassEffect(.regular.interactive(), in: .circle)
-                .accessibilityLabel(myList.contains(item) ? "Remove from My List" : "Add to My List")
+                .accessibilityLabel(myList.contains(item) ? "Remove from Library" : "Add to Library")
                 .sensoryFeedback(.success, trigger: listTaps)
             }
             if !item.overview.isEmpty {
