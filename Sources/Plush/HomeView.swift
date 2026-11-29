@@ -431,6 +431,21 @@ enum FrostedArt {
 
     /// NSCache is thread-safe.
     nonisolated(unsafe) private static let glows = NSCache<UIImage, UIImage>()
+    nonisolated(unsafe) private static let washes = NSCache<UIImage, UIImage>()
+
+    /// The bottom strip of the part of `image` a banner of `aspect` (width / height) shows, fully
+    /// blurred: stretched under the banner, its colours carry on down from the picture's lower edge.
+    static func wash(_ image: UIImage, aspect: CGFloat) -> UIImage? {
+        if let cached = washes.object(forKey: image) { return cached }
+        guard let cg = image.cgImage else { return nil }
+        let width = CGFloat(cg.width), height = CGFloat(cg.height)
+        let shown = min(width, height * aspect)
+        let band = max(1, (height * 0.28).rounded())
+        guard let strip = cg.cropping(to: CGRect(x: ((width - shown) / 2).rounded(), y: height - band, width: shown.rounded(), height: band)),
+              let wash = glow(UIImage(cgImage: strip)) else { return nil }
+        washes.setObject(wash, forKey: image)
+        return wash
+    }
 
     /// A tiny, fully blurred copy for AmbientGlow, stretched to fill. A live blur over the glow's
     /// full size (well past the screen) made the system's drawing process render it off screen at

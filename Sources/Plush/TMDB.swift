@@ -84,6 +84,8 @@ struct TitleDetails: Sendable {
     let seasons: [SeasonSummary]
     let certification: String?
     let status: String?
+    /// A show's last episode so far ("2015-02-18"), for its run of years.
+    let lastAirDate: String?
     let cast: [CastMember]
     /// Director(s) for a film, creator(s) for a show, with photos; shown first in the cast row.
     let creators: [CastMember]
@@ -92,6 +94,26 @@ struct TitleDetails: Sendable {
     var logo: LogoArt?
 
     var trailerURL: URL? { trailerKey.flatMap { URL(string: "https://www.youtube.com/watch?v=\($0)") } }
+
+    /// "2008 – 2015" for a show that has finished, otherwise the first year.
+    var yearsText: String? {
+        guard let first = item.year else { return nil }
+        guard item.mediaType == .tv, ["Ended", "Canceled"].contains(status ?? ""),
+              let last = lastAirDate.flatMap({ $0.count >= 4 ? String($0.prefix(4)) : nil }), last != first else { return first }
+        return "\(first) – \(last)"
+    }
+
+    /// A film's length, or a show's usual episode length: "1h 52m", "45m".
+    var lengthText: String? {
+        guard let runtimeMinutes, runtimeMinutes > 0 else { return nil }
+        let h = runtimeMinutes / 60, m = runtimeMinutes % 60
+        return h > 0 ? (m > 0 ? "\(h)h \(m)m" : "\(h)h") : "\(m)m"
+    }
+
+    var seasonsText: String? {
+        guard item.mediaType == .tv, let numberOfSeasons, numberOfSeasons > 0 else { return nil }
+        return numberOfSeasons == 1 ? "1 Season" : "\(numberOfSeasons) Seasons"
+    }
 
     var runtimeText: String? {
         if let numberOfSeasons, item.mediaType == .tv {
@@ -361,6 +383,7 @@ private struct RawDetails: Decodable, Sendable {
     let voteCount: Int?
     let releaseDate: String?
     let firstAirDate: String?
+    let lastAirDate: String?
     let genres: [Named]?
     let runtime: Int?
     let episodeRunTime: [Int]?
@@ -420,6 +443,7 @@ private struct RawDetails: Decodable, Sendable {
                 .map { SeasonSummary(seasonNumber: $0.seasonNumber, name: $0.name ?? "Season \($0.seasonNumber)", episodeCount: $0.episodeCount ?? 0) },
             certification: certification,
             status: status,
+            lastAirDate: lastAirDate.flatMap { $0.isEmpty ? nil : $0 },
             // Everyone, in billing order (a show's most-seen actors first).
             cast: aggregateCredits?.cast.map { cast in
                 cast.map { CastMember(id: $0.id, name: $0.name, character: $0.roles?.first?.character ?? "", profilePath: $0.profilePath) }

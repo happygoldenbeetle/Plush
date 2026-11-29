@@ -1,6 +1,6 @@
 {
-  "build": 370,
-  "version": "1.0.370",
-  "notes": "NetMirror check accepts the IPv6 sign-in page and gets its allowed addresses from the Plush worker",
+  "build": 371,
+  "version": "1.0.371",
+  "notes": "Detail page: larger centred logo, centred details under it, and the cover blending into the page",
   "ipa": "com.spotify.client.ipa"
 }

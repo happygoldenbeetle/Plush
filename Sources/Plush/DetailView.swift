@@ -60,7 +60,6 @@ struct DetailView: View {
                 .padding(.horizontal)
 
                 if let details {
-                    if !details.genres.isEmpty { genreChips(details.genres) }
                     if !details.cast.isEmpty || !details.creators.isEmpty { castRow(details) }
                     if item.mediaType == .tv, !details.seasons.isEmpty { seasonSection(details) }
                     if !details.similar.isEmpty { moreLikeThis(details.similar) }
@@ -82,7 +81,7 @@ struct DetailView: View {
         }
         .ignoresSafeArea(edges: .top)
         }
-        .background(accent ?? Color.plushBackground)
+        .background { CoverWash(image: backdrop, aspect: Self.bannerAspect, fallback: accent) }
         .animation(.easeInOut(duration: 0.5), value: accent)
         .navigationBarTitleDisplayMode(.inline)
         .toolbar {
@@ -137,7 +136,7 @@ struct DetailView: View {
         // Taller than the 16:9 backdrop, trimming a little off its sides: the look you get when
         // pulling the page down until the buttons near the middle of the screen.
         Color.clear
-            .aspectRatio(6 / 5, contentMode: .fit)
+            .aspectRatio(Self.bannerAspect, contentMode: .fit)
             .background {
                 Group {
                     if let backdrop {
@@ -161,23 +160,20 @@ struct DetailView: View {
                 }
                 .padding(.top, -stretch)
             }
-            .overlay(alignment: .bottomLeading) {
-                // On the lower part of the picture, above where it fades out, so it reads as part
-                // of the artwork rather than floating on the glow.
+            .overlay(alignment: .bottom) {
+                // Centred low on the picture, where it starts to fade into the page.
                 Group {
                     if let art {
-                        LogoImage(logo: art.logo, maxWidth: 230, height: 70, alignment: .bottomLeading) {
+                        LogoImage(logo: art.logo, maxWidth: 300, height: 104, alignment: .bottom) {
                             titleText
                         }
-                        .shadow(color: .black.opacity(0.45), radius: 10)
+                        .shadow(color: .black.opacity(0.45), radius: 12)
                         .transition(.opacity)
                     }
                 }
-                .padding(.horizontal, 20)
-                .padding(.bottom, 30)
+                .padding(.horizontal, 28)
+                .padding(.bottom, 14)
             }
-            // Only shows where the picture fades out at the bottom, blending it into the page colour.
-            .background { AmbientGlow(image: backdrop, dimming: 0.12) }
             .animation(.easeInOut(duration: 0.35), value: art != nil)
     }
 
@@ -194,21 +190,46 @@ struct DetailView: View {
         )
     }
 
+    /// The banner's shape: taller than a 16:9 backdrop, trimming a little off its sides.
+    private static let bannerAspect: CGFloat = 6 / 5
+
+    /// Centred under the logo: years, rating, age rating and seasons, then length and genres.
     private var titleBlock: some View {
-        VStack(alignment: .leading, spacing: 10) {
-            MetadataLine(
-                parts: [shown.year, details?.runtimeText].compactMap { $0 },
-                rating: IMDb.shared.rating(for: item),
-                trailing: details?.certification
-            )
+        VStack(spacing: 6) {
+            DotLine {
+                if let years = details?.yearsText ?? shown.year { Text(years) }
+                if let rating = IMDb.shared.rating(for: item) {
+                    HStack(spacing: 4) {
+                        Image(systemName: "star.fill").imageScale(.small).foregroundStyle(Color.ratingYellow)
+                        Text(rating)
+                    }
+                }
+                if let certification = details?.certification {
+                    Text(certification)
+                        .font(.caption.weight(.semibold))
+                        .padding(.horizontal, 6)
+                        .padding(.vertical, 2)
+                        .overlay(RoundedRectangle(cornerRadius: 4).strokeBorder(.white.opacity(0.7), lineWidth: 1))
+                }
+                if let seasons = details?.seasonsText { Text(seasons) }
+            }
             .loadsIMDbRating(for: item)
+            DotLine {
+                if let length = details?.lengthText { Text(length) }
+                if let genres = details?.genres, !genres.isEmpty { Text(genres.prefix(3).joined(separator: ", ")) }
+            }
         }
+        .font(.subheadline)
+        .foregroundStyle(.white.opacity(0.85))
+        .multilineTextAlignment(.center)
+        .frame(maxWidth: .infinity)
     }
 
     private var titleText: some View {
         Text(shown.title)
             .font(.largeTitle.bold())
             .foregroundStyle(.white)
+            .multilineTextAlignment(.center)
     }
 
     /// The Home hero's controls: Download on the left (a film, or a show's chosen season), a big
@@ -279,22 +300,6 @@ struct DetailView: View {
         }
     }
 
-
-    private func genreChips(_ genres: [String]) -> some View {
-        ScrollView(.horizontal) {
-            HStack(spacing: 8) {
-                ForEach(genres, id: \.self) { genre in
-                    Text(genre)
-                        .font(.caption.weight(.semibold))
-                        .padding(.horizontal, 12)
-                        .padding(.vertical, 6)
-                        .background(.white.opacity(0.1), in: .capsule)
-                }
-            }
-            .padding(.horizontal)
-        }
-        .scrollIndicators(.hidden)
-    }
 
     /// Placeholder for the parts that arrive with the full details: genre chips, then a poster grid.
     private var detailsSkeleton: some View {
@@ -590,5 +595,45 @@ private struct EpisodeRow: View {
         }
         .frame(width: 320, alignment: .leading)
         .background(Color.plushCard)
+    }
+}
+
+/// Views in a row with a faint dot between each, centred; a row with nothing in it takes no space.
+private struct DotLine<Content: View>: View {
+    @ViewBuilder let content: Content
+    var body: some View {
+        Group(subviews: content) { parts in
+            if !parts.isEmpty {
+                HStack(spacing: 7) {
+                    ForEach(Array(parts.enumerated()), id: \.element.id) { index, part in
+                        if index > 0 { Text("•").foregroundStyle(.white.opacity(0.4)) }
+                        part
+                    }
+                }
+                .lineLimit(1)
+            }
+        }
+    }
+}
+
+/// The cover's lower edge, blurred to a wash of its own colours behind the whole page: the banner
+/// fades into it, so the picture's colours carry on down instead of turning into one flat colour.
+private struct CoverWash: View {
+    let image: UIImage?
+    let aspect: CGFloat
+    let fallback: Color?
+    var body: some View {
+        ZStack {
+            fallback ?? Color.plushBackground
+            if let wash = image.flatMap({ FrostedArt.wash($0, aspect: aspect) }) {
+                Image(uiImage: wash).resizable().interpolation(.high)
+                    .transition(.opacity)
+            }
+            // Darker further down, so text stays readable on bright covers.
+            LinearGradient(stops: [.init(color: .black.opacity(0.2), location: 0), .init(color: .black.opacity(0.35), location: 0.4),
+                                   .init(color: .black.opacity(0.6), location: 1)], startPoint: .top, endPoint: .bottom)
+        }
+        .ignoresSafeArea()
+        .animation(.easeInOut(duration: 0.4), value: image != nil)
     }
 }
