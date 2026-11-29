@@ -1,6 +1,6 @@
 {
-  "build": 383,
-  "version": "1.0.383",
-  "notes": "Frosted-glass fade into the colours on Home and details",
+  "build": 384,
+  "version": "1.0.384",
+  "notes": "Covers show taller: the fade and frosting start lower",
   "ipa": "com.spotify.client.ipa"
 }

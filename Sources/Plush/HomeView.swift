@@ -320,7 +320,7 @@ struct HeroCarousel<Hero: HeroContent, Page: View, Actions: View>: View {
                     .frame(width: width, height: height)
                     // Sharp down most of the picture, then frosting over by degrees on the way down
                     // to the glow, so there's no line where the blur begins.
-                    .overlay { FrostedFade(image: artwork, from: 0.4, to: 0.86, dimming: 0.2) }
+                    .overlay { FrostedFade(image: artwork, from: 0.62, to: 0.94, dimming: 0.2) }
             } else {
                 // A title still on its way.
                 Color.plushCard.shimmer()
@@ -541,12 +541,13 @@ struct HeroBackdropFade: View {
         LinearGradient(
             stops: [
                 // A long, eased tail, so the artwork thins into the glow with no visible edge.
+                // Solid through most of the hero, so the cover keeps its height on screen.
                 .init(color: .black, location: 0),
-                .init(color: .black, location: 0.48),
-                .init(color: .black.opacity(0.82), location: 0.63),
-                .init(color: .black.opacity(0.52), location: 0.76),
-                .init(color: .black.opacity(0.24), location: 0.88),
-                .init(color: .black.opacity(0.07), location: 0.96),
+                .init(color: .black, location: 0.62),
+                .init(color: .black.opacity(0.82), location: 0.73),
+                .init(color: .black.opacity(0.52), location: 0.83),
+                .init(color: .black.opacity(0.24), location: 0.91),
+                .init(color: .black.opacity(0.07), location: 0.97),
                 .init(color: .clear, location: 1),
             ],
             startPoint: .top, endPoint: .bottom

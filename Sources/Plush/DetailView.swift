@@ -145,7 +145,7 @@ struct DetailView: View {
                             .scaledToFill()
                             .frame(maxWidth: .infinity, maxHeight: .infinity)
                             // Frosting over by degrees towards the bottom, into the wash behind.
-                            .overlay { FrostedFade(image: backdrop, from: 0.45, to: 0.92, dimming: 0.2) }
+                            .overlay { FrostedFade(image: backdrop, from: 0.64, to: 0.96, dimming: 0.2) }
                             .clipped()
                             .overlay(alignment: .top) {
                                 LinearGradient(colors: [.black.opacity(0.5), .clear], startPoint: .top, endPoint: .bottom)
@@ -184,8 +184,8 @@ struct DetailView: View {
         LinearGradient(
             stops: [
                 .init(color: .black, location: 0),
-                .init(color: .black, location: 0.6),
-                .init(color: .black.opacity(0.6), location: 0.8),
+                .init(color: .black, location: 0.72),
+                .init(color: .black.opacity(0.6), location: 0.88),
                 .init(color: .clear, location: 1),
             ],
             startPoint: .top, endPoint: .bottom
