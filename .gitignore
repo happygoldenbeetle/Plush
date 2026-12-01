@@ -17,3 +17,6 @@ firebase-debug.log*
 **/.dev.vars*
 **/node_modules/
 /temp
+
+# Apple fonts kept locally for reference; their licence doesn't allow sharing them.
+assets/fonts/
