@@ -196,7 +196,7 @@ import Observation
         browser = view
         stage = "home page"
         RemoteLog.info("netmirror", "Loading device verification home with iPhone WebKit identity")
-        var home = URLRequest(url: URL(string: "https://net52.cc/mobile/home?app=1")!)
+        var home = URLRequest(url: NetMirrorBrowserSite.mobile.home)
         home.setValue("", forHTTPHeaderField: "X-Requested-With")
         home.timeoutInterval = 30
         view.load(home)
@@ -258,9 +258,9 @@ import Observation
                let found = StreamTools.capture(#"data-addhash\s*=\s*["']([^"']+)"#, in: html),
                let query = StreamTools.capture(#"\bQury\s*=\s*["']([^"']+)"#, in: html),
                let server = StreamTools.capture(#"\bVsite2\s*=\s*["']([^"']+)"#, in: html),
-               NetMirrorVerificationPolicy.validHandshakeHost(server + ".net52.cc") {
+               NetMirrorVerificationPolicy.validHandshakeHost(server + "." + NetMirrorDomains.mobileHost) {
                 hash = found
-                let host = server + ".net52.cc"
+                let host = server + "." + NetMirrorDomains.mobileHost
                 policy.handshakeHost = host
                 stage = "challenge"
                 let url = try StreamTools.url("https://\(host)/", [query: found, "a": "y",
@@ -277,7 +277,7 @@ import Observation
         while Date.now < deadline {
             try check(ticket)
             try await Task.sleep(for: .seconds(2))
-            var request = URLRequest(url: URL(string: "https://net52.cc/mobile/verify2.php")!)
+            var request = URLRequest(url: NetMirrorBrowserSite.mobile.origin.appending(path: "mobile/verify2.php"))
             request.httpMethod = "POST"
             var form = URLComponents()
             form.queryItems = [URLQueryItem(name: "verify", value: hash)]
@@ -346,7 +346,7 @@ import Observation
         challenge = view; browser = view
         var request = URLRequest(url: url)
         request.setValue("", forHTTPHeaderField: "X-Requested-With")
-        request.setValue("https://net52.cc/mobile/home?app=1", forHTTPHeaderField: "Referer")
+        request.setValue(NetMirrorBrowserSite.mobile.home.absoluteString, forHTTPHeaderField: "Referer")
         view.load(request)
     }
 
@@ -480,6 +480,13 @@ import Observation
         guard let url = action.request.url else { decisionHandler(.cancel); return }
         if action.targetFrame != nil && url.absoluteString == "about:blank" { decisionHandler(.allow); return }
         let main = action.targetFrame?.isMainFrame ?? true
+        // NetMirror moved its mobile site to another netNN.cc address: follow it there. A session
+        // saved on the old address is dropped; the check saves a new one on the new address.
+        if main, working, url.scheme == "https", url.path.hasPrefix("/mobile/"), let host = url.host,
+           NetMirrorDomains.moveMobile(to: host) {
+            RemoteLog.info("netmirror", "NetMirror's mobile site moved to \(host); following it")
+            NetMirrorSessionStore.browser.write(nil); readyUntil = nil; acceptedSession = nil
+        }
         guard policy.permits(url, mainFrame: main) else {
             if main { RemoteLog.info("netmirror", "Blocked browser navigation outside verification routes: \(Self.destination(url))") }
             decisionHandler(.cancel); return

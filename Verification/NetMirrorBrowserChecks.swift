@@ -76,8 +76,18 @@ import FoundationNetworking
         try check(NetMirrorBrowserRoutes.use(moved), "take a served list")
         try check(policy.permits(URL(string: "https://net99.cc/home")!, mainFrame: true) && NetMirrorBrowserSite.matching(URL(string: "https://net99.cc/")!)?.isWeb == true,
                   "a served address is allowed without a new build")
-        try check(!policy.permits(URL(string: "https://net77.cc/home")!, mainFrame: true), "an address dropped from the list is blocked")
+        try check(policy.permits(URL(string: "https://net77.cc/home")!, mainFrame: true), "any NetMirror address stays allowed when the list changes")
         NetMirrorBrowserRoutes.use(.builtIn)
+        try check(policy.permits(URL(string: "https://net89.cc/home")!, mainFrame: true) && NetMirrorBrowserSite.matching(URL(string: "https://net89.cc/")!)?.isWeb == true,
+                  "an unlisted netNN.cc address is NetMirror's web site")
+        for raw in ["https://net.cc/home", "https://netx9.cc/home", "https://net89.co/home", "https://net89.cc.evil.test/home", "https://a.net89.cc/home"] {
+            try check(!policy.permits(URL(string: raw)!, mainFrame: true), "only netNN.cc itself counts as NetMirror")
+        }
+        try check(NetMirrorDomains.moveMobile(to: "net89.cc") && NetMirrorBrowserSite.mobile.origin.host == "net89.cc" &&
+                  NetMirrorVerificationPolicy(handshakeHost: nil).permits(URL(string: "https://net89.cc/mobile/home?app=1")!, mainFrame: true) &&
+                  NetMirrorVerificationPolicy.validHandshakeHost("userver.net89.cc") && !NetMirrorDomains.moveMobile(to: "evil.test"),
+                  "follow NetMirror's mobile site to a new address")
+        NetMirrorDomains.moveMobile(to: "net52.cc")
         let challenge = URL(string: "https://challenges.cloudflare.com/cdn-cgi/challenge-platform/")!
         try check(policy.permits(challenge, mainFrame: false), "allow real challenge frames")
         try check(!policy.permits(challenge, mainFrame: true), "challenge must remain embedded")

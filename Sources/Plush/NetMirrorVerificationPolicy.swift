@@ -5,8 +5,9 @@ import FoundationNetworking
 
 /// Where NetMirror's iPhone check may go. The Plush worker serves the list (`/v1/browser-routes`),
 /// so a new NetMirror address needs no new build: the app keeps the last copy it got, and falls
-/// back to the built-in one below. Only the iPhone web site and sign-in pages are listed here;
-/// the mobile site (net52.cc) and the check's handshake hosts stay fixed.
+/// back to the built-in one below. Only the iPhone web site and sign-in pages are listed here.
+/// Any other netNN.cc address is NetMirror's too (see `NetMirrorDomains`), so a move to a new
+/// number is followed without the list or a new build.
 struct NetMirrorBrowserRoutes: Codable, Sendable, Equatable {
     /// The iPhone web site's addresses (NetMirror sends iPhones to any of them).
     var webHosts: [String]
@@ -67,11 +68,42 @@ struct NetMirrorBrowserRoutes: Codable, Sendable, Equatable {
     }
 }
 
+/// NetMirror's own addresses: net followed by a number, .cc (net52.cc, net77.cc, net89.cc…). It moves
+/// between them, so any such address is allowed, and the mobile site is wherever NetMirror last
+/// sent the check's /mobile/ pages (kept for later launches).
+enum NetMirrorDomains {
+    static func isNetMirror(_ host: String) -> Bool {
+        host.lowercased().range(of: #"^net[0-9]{1,4}\.cc$"#, options: .regularExpression) != nil
+    }
+
+    private static let savedKey = "NetMirrorMobileHost"
+    private static let lock = NSLock()
+    nonisolated(unsafe) private static var stored: String = {
+        let saved = UserDefaults.standard.string(forKey: savedKey) ?? ""
+        return isNetMirror(saved) ? saved : "net52.cc"
+    }()
+    /// The mobile site's address.
+    static var mobileHost: String { lock.withLock { stored } }
+
+    /// Follows NetMirror to a new mobile address; true if it moved.
+    @discardableResult static func moveMobile(to host: String) -> Bool {
+        let host = host.lowercased()
+        guard isNetMirror(host) else { return false }
+        let moved: Bool = lock.withLock {
+            guard stored != host else { return false }
+            stored = host
+            return true
+        }
+        if moved { UserDefaults.standard.set(host, forKey: savedKey) }
+        return moved
+    }
+}
+
 /// The provider routes iPhone browsers to its web site, while the Android APK stays on mobile.
 /// The web site's addresses come from `NetMirrorBrowserRoutes`.
 struct NetMirrorBrowserSite: Sendable, Hashable {
     let origin: URL
-    static let mobile = NetMirrorBrowserSite(origin: URL(string: "https://net52.cc")!)
+    static var mobile: NetMirrorBrowserSite { NetMirrorBrowserSite(origin: URL(string: "https://" + NetMirrorDomains.mobileHost)!) }
     /// The first iPhone web address, for the checks.
     static let web = NetMirrorBrowserSite(origin: URL(string: "https://net77.cc")!)
     /// The mobile site and every iPhone web address in the current list.
@@ -86,13 +118,15 @@ struct NetMirrorBrowserSite: Sendable, Hashable {
     static func matching(_ url: URL) -> Self? {
         guard url.scheme == "https", url.user == nil, url.password == nil,
               url.port == nil || url.port == 443, let host = url.host?.lowercased() else { return nil }
-        return all.first { $0.origin.host == host }
+        if let listed = all.first(where: { $0.origin.host == host }) { return listed }
+        // Another NetMirror address: its iPhone web site, moved to a number not listed yet.
+        return NetMirrorDomains.isNetMirror(host) ? NetMirrorBrowserSite(origin: URL(string: "https://" + host)!) : nil
     }
 }
 
 /// Limits browser navigation without rewriting Cloudflare's scripts or opening Safari.
 struct NetMirrorVerificationPolicy: Sendable {
-    static let origin = URL(string: "https://net52.cc")!
+    static var origin: URL { NetMirrorBrowserSite.mobile.origin }
     var handshakeHost: String?
     /// Sign-in pages found by logging what the check was blocked on; nil uses the current list.
     /// They only add pages, never lift the rules below.
@@ -106,7 +140,7 @@ struct NetMirrorVerificationPolicy: Sendable {
     }
 
     static func validHandshakeHost(_ host: String) -> Bool {
-        let suffix = ".net52.cc"
+        let suffix = "." + NetMirrorDomains.mobileHost
         guard host.hasSuffix(suffix) else { return false }
         let name = String(host.dropLast(suffix.count))
         return !name.isEmpty && name.count <= 63 && name.allSatisfy { $0.isASCII && ($0.isLetter || $0.isNumber || $0 == "-") }
@@ -117,6 +151,8 @@ struct NetMirrorVerificationPolicy: Sendable {
         guard url.scheme == "https", url.user == nil, url.password == nil,
               url.port == nil || url.port == 443, let host = url.host?.lowercased() else { return false }
         if permitsExtra(url) { return true }
+        // The sign-in hand-back page, on whichever NetMirror address it's on.
+        if NetMirrorDomains.isNetMirror(host) && url.path == "/move.php" { return true }
         if !mainFrame && host == "challenges.cloudflare.com" { return true }
         if host == handshakeHost && Self.validHandshakeHost(host) { return true }
         if let site = NetMirrorBrowserSite.matching(url), site.isWeb {
