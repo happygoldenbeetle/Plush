@@ -1,5 +1,10 @@
 import Foundation
+#if canImport(os)
 import os
+#endif
+#if canImport(FoundationNetworking)
+import FoundationNetworking // Windows
+#endif
 
 /// Netflix's public Top 10 for Pakistan (netflix.com/tudum/top10), as the desktop app shows it: the
 /// week's ten most-watched films and series, matched to TMDB by name.
@@ -18,9 +23,7 @@ enum NetflixTop10 {
     }
 
     private static func file(_ page: String) -> URL {
-        FileManager.default.urls(for: .cachesDirectory, in: .userDomainMask)[0]
-            .appending(path: "Feeds", directoryHint: .isDirectory)
-            .appending(path: "Netflix-Pakistan-\(page).json")
+        FeedStore.folder.appending(path: "Netflix-Pakistan-\(page).json")
     }
 
     /// The saved list, from memory or else from disk, if it's less than a day old.
@@ -30,7 +33,8 @@ enum NetflixTop10 {
             if let saved { kept.withLock { $0[page] = saved } }
             return saved
         }
-        guard let saved, Date.now.timeIntervalSince(saved.saved) < lifetime else { return nil }
+        // One with titles missing is tried again after an hour.
+        guard let saved, Date.now.timeIntervalSince(saved.saved) < (saved.items.count < 10 ? 60 * 60 : lifetime) else { return nil }
         return saved.items
     }
 
@@ -86,9 +90,16 @@ enum NetflixTop10 {
             ? name.replacingOccurrences(of: #":\s*(Season|Part|Volume)\s+\d+$|:\s*Limited Series$"#, with: "",
                                         options: [.regularExpression, .caseInsensitive])
             : name
-        let results = try await TMDB.list(type == .movie ? "/search/movie" : "/search/tv",
-                                          ["query": query, "include_adult": "false"], type: type)
-            .filter { $0.posterPath != nil }
+        func search(_ query: String) async throws -> [MediaItem] {
+            try await TMDB.list(type == .movie ? "/search/movie" : "/search/tv",
+                                ["query": query, "include_adult": "false"], type: type)
+                .filter { $0.posterPath != nil }
+        }
+        var results = try await search(query)
+        // Not known by that name: without its last word, which may be a season's ("Roadies Rebirth",
+        // "Raat Abhi Baaki Hain 1").
+        let words = query.split(separator: " ")
+        if results.isEmpty, words.count > 1 { results = try await search(words.dropLast().joined(separator: " ")) }
         let wanted = simplified(query)
         return results.first { simplified($0.title) == wanted } ?? results.first
     }

@@ -1,4 +1,11 @@
+import Foundation
+import Observation
+#if canImport(SwiftUI)
 import SwiftUI
+#endif
+#if canImport(FoundationNetworking)
+import FoundationNetworking // Windows
+#endif
 
 /// IMDb ratings, shown in place of TMDB's user score. TMDB gives each title's IMDb id and OMDb
 /// gives its rating. OMDb's free key allows 1,000 lookups a day, so every answer is kept on disk
@@ -153,9 +160,11 @@ final class IMDb {
     }
 }
 
+#if canImport(SwiftUI)
 extension View {
     /// Fetches the title's IMDb rating while this view is on screen.
     func loadsIMDbRating(for item: MediaItem) -> some View {
         task(id: item.id) { await IMDb.shared.load(item) }
     }
 }
+#endif

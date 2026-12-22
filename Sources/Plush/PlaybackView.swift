@@ -22,17 +22,6 @@ extension PlaybackRequest {
     var open = false
 }
 
-struct PlaybackRequest: Identifiable {
-    let id = UUID()
-    let item: MediaItem
-    var season: Int? = nil
-    var episode: Int? = nil
-    var title: String {
-        if let season, let episode { return "\(item.title) · S\(season) E\(episode)" }
-        return item.title
-    }
-}
-
 struct PlaybackScreen: View {
     let request: PlaybackRequest
     @Environment(\.dismiss) private var dismiss

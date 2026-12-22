@@ -2,12 +2,6 @@ import SwiftUI
 import UIKit
 
 extension MyList {
-    /// Saves a title (if it isn't saved yet) and, given a folder, files it there.
-    func add(_ item: MediaItem, to folderID: UUID? = nil) {
-        if !contains(item) { toggle(item) }
-        if let folderID { move(item.id, into: folderID) }
-    }
-
     /// The hold menu's save entry: Add to My List with no folders, otherwise an Add to submenu
     /// offering the List itself and each folder. A saved title offers Remove from My List.
     func menuElement(for item: MediaItem, changed: @escaping @MainActor () -> Void = {}) -> UIMenuElement {

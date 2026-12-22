@@ -1,5 +1,8 @@
 import Foundation
-import Security
+import Observation
+#if canImport(FoundationNetworking)
+import FoundationNetworking // Windows
+#endif
 
 /// An optional account (Settings › Account) that keeps My List, Watched, the Watchlist's folders
 /// and Continue Watching in Firebase, so they survive a reinstall and follow you to another phone.
@@ -209,7 +212,9 @@ final class AccountSync {
         status = .syncing
         do {
             let remote = try await fetch()
-            if let remote, remote.updated > lastSynced, let library = try? JSONDecoder().decode(Library.self, from: Data(remote.library.utf8)) {
+            if let remote, remote.updated > lastSynced {
+                // Unreadable (say, from a newer version of the app): stop, rather than write over it.
+                let library = try JSONDecoder().decode(Library.self, from: Data(remote.library.utf8))
                 if dirty || lastSynced == 0 {
                     apply(Library.current.merged(with: library))
                     try await push()
@@ -234,7 +239,8 @@ final class AccountSync {
         let url = Self.database.appending(path: "users/\(userID).json").appending(queryItems: [URLQueryItem(name: "auth", value: token)])
         let (data, response) = try await URLSession.shared.data(from: url)
         try Self.check(data, response)
-        return try? JSONDecoder().decode(Document.self, from: data)
+        // "null" for an account with nothing saved yet.
+        return try JSONDecoder().decode(Document?.self, from: data)
     }
 
     private func push() async throws {
@@ -369,31 +375,5 @@ final class AccountSync {
         let object = try? JSONSerialization.jsonObject(with: data) as? [String: Any]
         let message = (object?["error"] as? [String: Any])?["message"] as? String ?? object?["error"] as? String
         throw SyncError.firebase(message ?? "Error \(status)")
-    }
-}
-
-/// Secrets kept in the Keychain (encrypted, and left out of backups) rather than in plain settings:
-/// the account's refresh token and the assistant's OpenRouter key. The password itself is never stored.
-enum Keychain {
-    private static func query(_ key: String) -> [String: Any] {
-        [kSecClass as String: kSecClassGenericPassword, kSecAttrService as String: "Plush", kSecAttrAccount as String: key]
-    }
-
-    static func set(_ value: String?, for key: String) {
-        SecItemDelete(query(key) as CFDictionary)
-        guard let value else { return }
-        var add = query(key)
-        add[kSecValueData as String] = Data(value.utf8)
-        add[kSecAttrAccessible as String] = kSecAttrAccessibleAfterFirstUnlockThisDeviceOnly
-        SecItemAdd(add as CFDictionary, nil)
-    }
-
-    static func get(_ key: String) -> String? {
-        var lookup = query(key)
-        lookup[kSecReturnData as String] = true
-        lookup[kSecMatchLimit as String] = kSecMatchLimitOne
-        var result: AnyObject?
-        guard SecItemCopyMatching(lookup as CFDictionary, &result) == errSecSuccess, let data = result as? Data else { return nil }
-        return String(decoding: data, as: UTF8.self)
     }
 }
