@@ -96,6 +96,8 @@ struct PlushApp: App {
 final class AppDelegate: NSObject, UIApplicationDelegate {
     func application(_ application: UIApplication, didFinishLaunchingWithOptions launchOptions: [UIApplication.LaunchOptionsKey: Any]? = nil) -> Bool {
         QuickActions.install()
+        // Also what keeps SiriWatchlist.swift in the app: nothing else refers to it.
+        SiriPhrases.updateAppShortcutParameters()
         return true
     }
     /// The scene delegate only hears the Home Screen's quick actions; SwiftUI still runs the window.

@@ -57,6 +57,14 @@ with open("xtool/Plush.app/Info.plist", "wb") as f:
 EOF
 fi
 
+# Siri's list of the app's actions, which Xcode would write (see SiriWatchlist.swift). The names in it
+# must be in the app, or Siri would offer an action that isn't there.
+for name in $(grep -oE '"5Plush[^"]+"' Siri/Metadata.appintents/extract.actionsdata | tr -d '"' | sort -u); do
+  grep -qaF "\$s$name" xtool/Plush.app/Plush || { echo "Siri action $name is not in the app" >&2; exit 1; }
+done
+rm -rf xtool/Plush.app/Metadata.appintents
+cp -r Siri/Metadata.appintents xtool/Plush.app/
+
 mkdir -p server
 rm -rf xtool/Payload
 mkdir xtool/Payload
